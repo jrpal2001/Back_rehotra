@@ -1,42 +1,32 @@
 import express from 'express';
-import cors from 'cors';
 import dotenv from 'dotenv';
+import corsMiddleware from './utils/cors.js';     // ✅ CORS setup
+import ApiError from './utils/ApiError.js';        // ✅ Custom error handler class
+import apiRoutes from './routes/routes.js';         // ✅ Import main API router
 
-import ApiError from './utils/ApiError.js';
-
+// Load environment variables
 dotenv.config();
 
+// Initialize express app
 const app = express();
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      const allowedOrigins = process.env.CORS_ORIGIN?.split(',').map(o => o.trim()) || [
-        'http://localhost:3000',
-        'http://localhost:5173',
-      ];
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error('Not allowed by CORS'));
-      }
-    },
-    credentials: true,
-  })
-);
+// ✅ Apply middlewares
+app.use(corsMiddleware); // Enable CORS
+app.use(express.json({ limit: '16kb' })); // Parse JSON bodies
+app.use(express.urlencoded({ extended: true, limit: '16kb' })); // Parse URL-encoded bodies
 
-app.use(express.json({ limit: '16kb' }));
-app.use(express.urlencoded({ extended: true, limit: '16kb' }));
-
-
+// ✅ Health check route
 app.get('/test', (req, res) => {
   res.json({
     success: true,
-    message: 'Rehotra Server is working! 🚀',
+    message: 'Rehotra Server is working!',
     timestamp: new Date().toISOString(),
   });
 });
 
+// ✅ Mount all versioned API routes
+app.use('/rehotra/api', apiRoutes);
+// ✅ Global error handling middleware
 app.use((err, req, res, next) => {
   console.error('❌ Error:', err);
 
@@ -51,4 +41,5 @@ app.use((err, req, res, next) => {
   });
 });
 
+// ✅ Export app for server.js or testing
 export default app;

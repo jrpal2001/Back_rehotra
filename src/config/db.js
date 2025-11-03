@@ -1,12 +1,17 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
-import { seedAdmin } from '../utils/seedAdmin.js'; 
+import { seedAdmin } from '../seed/adminSeed.js'; 
 
 dotenv.config();
 
 const connectDB = async () => {
   try {
-    const mongoURI = process.env.MONGODB_URI || '';
+     let mongoURI = process.env.MONGODB_URI_TEST || '';
+    if(process.env.production === 'prod'){
+      mongoURI = process.env.MONGODB_URI || '';
+      // console.log("prod");
+    }
+   
     const dbName = process.env.DB_NAME || 'Rehotra';
 
     if (!mongoURI) {
@@ -14,7 +19,6 @@ const connectDB = async () => {
     }
 
     const conn = await mongoose.connect(mongoURI, { dbName });
-
 
 
     // ✅ Run the Admin seeder after successful connection

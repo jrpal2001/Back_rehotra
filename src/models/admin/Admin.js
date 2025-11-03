@@ -1,48 +1,54 @@
-import mongoose from 'mongoose';
-import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
+import mongoose from "mongoose";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 
 const adminSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   phone: { type: String, required: true, unique: true, trim: true },
   password: { type: String, required: true },
-  userType: { type: String, default: 'Admin' }, // fixed user type
   refreshToken: { type: String, default: null },
   createdAt: { type: Date, default: Date.now },
 });
 
-// ✅ Hash password before save
-adminSchema.pre('save', async function (next) {
-  if (this.isModified('password')) {
+// ✅ Hash password before saving
+adminSchema.pre("save", async function (next) {
+  if (this.isModified("password")) {
     const salt = await bcrypt.genSalt(10);
     this.password = await bcrypt.hash(this.password, salt);
   }
   next();
 });
 
-// ✅ Method to compare passwords
+// ✅ Compare password
 adminSchema.methods.comparePassword = async function (password) {
   return bcrypt.compare(password, this.password);
 };
 
-// ✅ Method to generate Access Token
+// ✅ Generate Access Token
 adminSchema.methods.generateAccessToken = function () {
   return jwt.sign(
-    { _id: this._id, userType: this.userType },
+    {
+      _id: this._id,
+      userType: "admin", // ✅ hardcoded so verifyJWT knows it's an admin
+    },
     process.env.ACCESS_TOKEN_SECRET,
-    { expiresIn: '2d' }
+    { expiresIn: "2d" }
   );
 };
 
-// ✅ Method to generate Refresh Token
+// ✅ Generate Refresh Token
 adminSchema.methods.generateRefreshToken = function () {
   return jwt.sign(
-    { _id: this._id, email: this.email, userType: this.userType },
+    {
+      _id: this._id,
+      email: this.email,
+      userType: "admin", // ✅ must include this as well
+    },
     process.env.REFRESH_TOKEN_SECRET,
-    { expiresIn: '7d' }
+    { expiresIn: "7d" }
   );
 };
 
-export default mongoose.model('Admin', adminSchema);
-  
+const Admin = mongoose.model("Admin", adminSchema);
+export default Admin;
