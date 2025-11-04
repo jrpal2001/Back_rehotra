@@ -3,24 +3,10 @@ const { Schema } = mongoose;
 
 const flatServiceProvidedSchema = new Schema(
   {
-    // 🔗 Linked to Flat
-    flat: {
-      type: Schema.Types.ObjectId,
-      ref: "Flat",
-      required: true,
-    },
-
-    // 🔗 Linked to Building (optional, helps in reporting)
-    building: {
-      type: Schema.Types.ObjectId,
-      ref: "Building",
-      required: true,
-    },
-
-    // 🧾 Type of Service
+    flat: { type: Schema.Types.ObjectId, ref: "Flat", required: true },
+    building: { type: Schema.Types.ObjectId, ref: "Building", required: true },
     serviceType: {
       type: String,
-      required: true,
       enum: [
         "Water Supply",
         "Maintenance",
@@ -34,27 +20,11 @@ const flatServiceProvidedSchema = new Schema(
         "Waste Collection",
         "Other",
       ],
-    },
-
-    // 💰 Service Price
-    price: {
-      type: Number,
       required: true,
-      min: 0,
     },
-
-    // 📝 Optional note/remark
-    remark: {
-      type: String,
-      trim: true,
-      default: "",
-    },
-
-    // ✅ Checkbox — whether to include this cost in rent
-    includeInRent: {
-      type: Boolean,
-      default: false,
-    },
+    price: { type: Number, required: true },
+    includeInRent: { type: Boolean, default: false },
+    remark: { type: String, trim: true },
   },
   { timestamps: true }
 );

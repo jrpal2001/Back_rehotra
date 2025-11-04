@@ -1,6 +1,6 @@
 import express from 'express';
 import adminRoutes from './admin/admin.routes.js';
-import authRoutes from './auth/auth.routes.js';
+import authRoutes from './auth/user.routes.js';
 import buildingRoutes from './building/building.routes.js';
 import flatRoutes from './flat/flat.routes.js';
 import sellRoutes from './sell/sell.routes.js';

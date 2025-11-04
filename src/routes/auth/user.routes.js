@@ -3,7 +3,7 @@ import { ownerAuthController } from '../../controllers/owner/ownerAuth.controlle
 import { managerAuthController } from '../../controllers/manager/managerAuth.controller.js';
 import { tenantAuthController } from '../../controllers/tenant/tenantAuth.controller.js';
 import { ownerCreateController } from '../../controllers/owner/ownerCreate.controller.js';
-import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager } from '../../validation/ownerValidatior.validation.js';
+import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant } from '../../validation/ownerValidatior.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
 import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
@@ -12,22 +12,14 @@ import { commonController } from '../../controllers/common.controller.js';
 
 const router = express.Router();
 
-// ✅ Common OTP Routes (Public - No authentication required)
+// ✅ Public Routes (No authentication required)
+router.post('/owner/register', validateOwnerRegister , ownerAuthController.ownerRegister);
+// ✅ OTP Routes (Public - No authentication required)
 router.post('/send-otp', validateSendOtp, commonController.sendOtp);
 router.post('/verify-otp', validateVerifyOtp, commonController.verifyOtp);
 
-// ✅ Role-specific OTP Routes (Public - No authentication required)
-router.post('/owner/send-otp', validateSendOtp, commonController.sendOtp);
-router.post('/owner/verify-otp', validateVerifyOtp, commonController.verifyOtp);
-router.post('/manager/send-otp', validateSendOtp, commonController.sendOtp);
-router.post('/manager/verify-otp', validateVerifyOtp, commonController.verifyOtp);
-router.post('/tenant/send-otp', validateSendOtp, commonController.sendOtp);
-router.post('/tenant/verify-otp', validateVerifyOtp, commonController.verifyOtp);
-
-// ✅ Public Routes (No authentication required)
-// Owner Routes (Public)
-// router.post('/owner/login', ownerAuthController.ownerLogin);
-router.post('/owner/register', validateOwnerRegister , ownerAuthController.ownerRegister);
+router.post("/createRehotraid", commonController.createRehotraid);
+router.post("/verifyRehotraid", commonController.verifyRehotraid);
 
 // Manager Routes (Public)
 router.post('/manager/login', managerAuthController.managerLogin);
@@ -47,12 +39,13 @@ router.post(
   validateCreateManager,
   ownerCreateController.createManager
 );
-// router.get('/owner/createtenant', ownerCreateController.createTenant);
+router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.route('/owner/profile/:id').patch(ownerAuthController.ownerEditProfile).delete(ownerAuthController.ownerDeleteProfile);
 
 // Manager Routes (Protected)
 router.get('/manager/profile', managerAuthController.managerProfile);
 router.route('/manager/profile/:id').patch(managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
+router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 
 // Tenant Routes (Protected)
 router.get('/tenant/profile', tenantAuthController.tenantProfile);

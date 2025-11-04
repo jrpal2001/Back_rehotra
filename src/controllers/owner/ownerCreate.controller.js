@@ -2,6 +2,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import { Tenant } from "../../models/users/Tenant.model.js";
 
 const createManager = asyncHandler(async (req, res) => {
   // ✅ Check if user is authenticated
@@ -89,7 +90,78 @@ const createManager = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(cleanManager, "Manager created successfully"));
 });
 
+const createTenant = asyncHandler(async (req, res) => {
+  if (!req.user) {
+    throw new ApiError(401, "Unauthorized - Please login first");
+  }
+
+  const userRole = req.user.role;
+  if (!userRole || !["Owner", "Manager", "owner", "manager"].includes(userRole)) {
+    throw new ApiError(403, "Only owners or managers can create tenants");
+  }
+
+  const {
+    fullName,
+    phone,
+    email,
+    address,
+    city,
+    state,
+    pincode,
+    gender,
+    dateOfBirth,
+    religion,
+    flatNumber,
+    rentAmount,
+    leaseStart,
+    leaseEnd,
+  } = req.validatedBody || req.body;
+
+  if (!fullName || !phone) {
+    throw new ApiError(400, "Full name and phone number are required");
+  }
+
+  const existingTenant = await Tenant.findOne({ phone });
+  if (existingTenant) {
+    throw new ApiError(409, "Tenant already exists with this phone number");
+  }
+
+  const tenantData = {
+    fullName: fullName.trim(),
+    phone: phone.trim(),
+    ...(email && { email: email.toLowerCase().trim() }),
+    ...(address && { address: address.trim() }),
+    ...(city && { city: city.trim() }),
+    ...(state && { state: state.trim() }),
+    ...(pincode && { pincode: pincode.trim() }),
+    ...(gender && { gender }),
+    ...(dateOfBirth && { dateOfBirth }),
+    ...(religion && { religion }),
+    ...(flatNumber && { flatNumber: flatNumber.trim() }),
+    ...(rentAmount && { rentAmount }),
+    ...(leaseStart && { leaseStart }),
+    ...(leaseEnd && { leaseEnd }),
+  };
+
+  const uploads = req.s3Uploads || {};
+  if (uploads.idProof?.[0]?.url) tenantData.idProof = uploads.idProof[0].url;
+  if (uploads.addressProof?.[0]?.url) tenantData.addressProof = uploads.addressProof[0].url;
+  if (uploads.pancaCard?.[0]?.url) tenantData.pancaCard = uploads.pancaCard[0].url;
+  if (uploads.signature?.[0]?.url) {
+    tenantData.bankDetails = {
+      ...(tenantData.bankDetails || {}),
+      signature: uploads.signature[0].url,
+    };
+  }
+
+  const tenant = await Tenant.create(tenantData);
+  const cleanTenant = tenant.toObject();
+  delete cleanTenant.refreshToken;
+
+  return res.status(201).json(ApiResponse.success(cleanTenant, "Tenant created successfully"));
+});
+
 export const ownerCreateController = {
   createManager,
-  // createTenant,
+  createTenant,
 };
