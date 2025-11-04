@@ -11,11 +11,11 @@ const otpSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
-    // purpose: {
-    //   type: String,
-    //   enum: ["register", "login", "resetPassword", "verifyPhone"],
-    //   default: "verifyPhone",
-    // },
+    role: {
+      type: String,
+      enum: ["owner", "manager", "tenant"], // ✅ add user roles here
+      required: true,
+    },
     expiresAt: {
       type: Date,
       required: true,

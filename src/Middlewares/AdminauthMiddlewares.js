@@ -55,10 +55,12 @@ export const verifyJWT = asyncHandler(async (req, res, next) => {
   }
 
   // 3️⃣ Identify user role (from token payload)
-  const { _id, userType } = decoded;
+  // Admin tokens use 'userType', User model tokens use 'role'
+  const { _id, userType, role } = decoded;
+  const roleType = userType || role; // Support both token formats
 
   let user;
-  switch (userType) {
+  switch (roleType?.toLowerCase()) {
     case "admin":
       user = await Admin.findById(_id).select("-refreshToken");
       break;
@@ -81,7 +83,7 @@ export const verifyJWT = asyncHandler(async (req, res, next) => {
 
   // 4️⃣ Attach authenticated user to request
   req.user = user;
-  req.userType = userType;
+  req.userType = roleType?.toLowerCase() || user.role?.toLowerCase();
 
   next();
 });

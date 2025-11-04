@@ -1,135 +1,5 @@
-// import e from "express";
-// import mongoose from "mongoose";
-// const { Schema } = mongoose;
-
-// const userSchema = new Schema(
-
-
-//     profileImage: {
-//       type: String,
-//       default: null
-//     },
-//     refreshToken: {
-//       type: String,
-//       default: null
-//     },
-//     isBlocked: {
-//       type: Boolean,
-//       default: false
-//     },
-//     address: {
-//       type: String,
-//       default: null
-//     },
-//     aadharCard: {
-//       type: String,
-//       default: null
-//     },  
-//     // ✅ Bank Details (for all users)
-//     bankDetails: {
-//         bankName: {
-//           type: String,
-//           required: false,
-//           trim: true,
-//         },
-//         accountNumber: {
-//           type: String,
-//           required: false,
-//           trim: true,
-//         },
-//         ifscCode: {
-//           type: String,
-//           required: false,
-//           trim: true,
-//           uppercase: true,
-//         },
-//         accountHolderName: {
-//           type: String,
-//           required: false,
-//           trim: true,
-//         },
-//         upiId: {
-//           type: String,
-//           required: false,
-//           trim: true,
-//         },
-//         signature: {
-//           type: String, // store image URL (e.g., Cloudinary)
-//           default: null,
-//         },      
-//     },
-
-//     //owner specific fields
-
-//     education: {
-//       type: String,
-//       default: null
-//     },
-//     occupation: {
-//       type: String,
-//       default: null
-//     },
-//     //manager specific fields
-//     city: {
-//       type: String,
-//       default: null
-//     },
-//     state: {
-//       type: String,
-//       default: null
-//     },
-//     pinCode: {
-//       type: String,
-//       default: null
-//     },
-//     //tenant specific fields
-//     workaddress: {
-//       type: String,
-//       default: null
-//     },
-//     tenantPhoto: {
-//       type: String,
-//       default: null
-//     },
-//     familyDetails: {
-//       status: {
-//         type: String,
-//         enum: ['Single', 'Married', 'With Family'],
-//         default: null,
-//       },
-//       members: [
-//         {
-//           name: {
-//             type: String,
-//             required: true,
-//             trim: true,
-//           },
-//           relation: {
-//             type: String,
-//             enum: ['Spouse', 'Child', 'Parent', 'Sibling', 'Other'],
-//             required: true,
-//           },
-//           phone: {
-//             type: String,
-//             required: false,
-//             trim: true,
-//           },
-//           familyPhoto: {
-//             type: String,
-//             default: null,
-//           },
-//         },
-//       ],
-//     },
-
-//   },
-//       { timestamps: true }
-// );
-
-
-// export const User = mongoose.model("User", userSchema);
-
 import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
 
 const { Schema } = mongoose;
 
@@ -143,9 +13,10 @@ const userBaseOptions = {
 const UserSchema = new Schema(
   {
     fullName: { type: String, required: true, trim: true },
-    email: { type: String, required: false, unique: true, lowercase: true },
+    email: { type: String, required: false, lowercase: true },
     phone: { type: String, trim: true },
     address: { type: String },
+    udiquId: { type: String, },
     isActive: { type: Boolean, default: true },
     religion: {
       type: String,
@@ -178,9 +49,31 @@ const UserSchema = new Schema(
     upiId: { type: String, trim: true },
     signature: { type: String, default: null },
   },
+  refreshToken: { type: String, default: null },
   },
   userBaseOptions
 );
+
+
+UserSchema.methods.generateAccessToken = function () {
+  return jwt.sign(
+    {
+      _id: this._id,
+      phone: this.phone,
+      role: this.role,
+    },
+    process.env.ACCESS_TOKEN_SECRET,
+    { expiresIn: "1h" } // 1 hour validity
+  );
+};
+
+UserSchema.methods.generateRefreshToken = function () {
+  return jwt.sign(
+    { _id: this._id },
+    process.env.REFRESH_TOKEN_SECRET,
+    { expiresIn: "7d" } // 7 days validity
+  );
+};
 
 // Base model
 export const User = mongoose.model("User", UserSchema);
