@@ -32,6 +32,7 @@ const createManager = asyncHandler(async (req, res) => {
     gender,
     dateOfBirth,
     religion,
+    rehotraID,
   } = req.validatedBody || req.body;
 
   // ✅ Validate required fields
@@ -49,6 +50,7 @@ const createManager = asyncHandler(async (req, res) => {
   const managerData = {
     fullName: fullName.trim(),
     phone: phone.trim(),
+    owner: req.user._id, // Set owner from authenticated user
     ...(email && { email: email.toLowerCase().trim() }),
     ...(education && { education: education.trim() }),
     ...(occupation && { occupation: occupation.trim() }),
@@ -59,6 +61,7 @@ const createManager = asyncHandler(async (req, res) => {
     ...(gender && { gender }),
     ...(dateOfBirth && { dateOfBirth }),
     ...(religion && { religion }),
+    ...(rehotraID && { rehotraID: rehotraID.trim() }),
   };
 
   // ✅ Attach S3 uploaded document URLs if present
@@ -115,6 +118,7 @@ const createTenant = asyncHandler(async (req, res) => {
     rentAmount,
     leaseStart,
     leaseEnd,
+    rehotraID,
   } = req.validatedBody || req.body;
 
   if (!fullName || !phone) {
@@ -141,6 +145,7 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(rentAmount && { rentAmount }),
     ...(leaseStart && { leaseStart }),
     ...(leaseEnd && { leaseEnd }),
+    ...(rehotraID && { rehotraID: rehotraID.trim() }),
   };
 
   const uploads = req.s3Uploads || {};

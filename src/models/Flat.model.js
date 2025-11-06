@@ -72,8 +72,6 @@ const flatSchema = new Schema(
 
     // 📏 Flat Info
     areaInSqFt: { type: Number, required: true },
-    rentAmount: { type: Number, required: true },
-    depositAmount: { type: Number, default: 0 },
     isAvailable: { type: Boolean, default: true },
 
     // 🧾 Tenant (optional)

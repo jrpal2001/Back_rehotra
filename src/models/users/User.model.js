@@ -48,6 +48,9 @@ const UserSchema = new Schema(
 
     // ✅ Add refresh token storage
     refreshToken: { type: String, default: null },
+
+    // ✅ Rehotra ID
+    rehotraID: { type: String, trim: true, default: null },
   },
   userBaseOptions
 );

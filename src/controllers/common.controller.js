@@ -9,6 +9,9 @@ import { Tenant } from "../models/users/Tenant.model.js";
 import { validateVerifyOtp } from "../validation/ownerValidatior.validation.js";
 import { Rehotraid } from "../models/users/Rehotraid.model.js";
 import { User } from "../models/users/User.model.js";
+// import { Service }  from "../models/Services.js";
+import Service from "../models/Services.js";
+
 
 
 const sendOtp = asyncHandler(async (req, res) => {
@@ -83,7 +86,7 @@ const sendOtp = asyncHandler(async (req, res) => {
 });
 
 
-export const verifyOtp = asyncHandler(async (req, res) => {
+const verifyOtp = asyncHandler(async (req, res) => {
   try {
     const { phone, otp, role } = req.validatedBody || req.body;
     const currentTime = new Date();
@@ -140,12 +143,8 @@ export const verifyOtp = asyncHandler(async (req, res) => {
     }
 
     if (role === "manager" || role === "tenant") {
-      const model = role === "manager" ? Manager : Tenant;
-      const user = await model.findOne({ phone });
-      if (!user) {
-        return res.status(404).json(ApiResponse.error(`${role} record not found for this phone number`));
-      }
-
+      // For manager/tenant, just verify OTP success - don't return any data
+      // User will need to verify Rehotra ID in next step
       return res.json(
         ApiResponse.success(
           null,
@@ -168,92 +167,353 @@ export const verifyOtp = asyncHandler(async (req, res) => {
 const createTenant = asyncHandler(async (req, res) => {
 });
 
-
-const createRehotraid = async (req, res) => {
+const createRehotraid = asyncHandler(async (req, res) => {
   try {
     const { aadharCard, role } = req.body;
+    const user = req.user; // Added from verifyJWT middleware
 
-    // ✅ Basic validation
-    if (!aadharCard || !role) {
-      return res.status(400).json({ message: "Aadhar card and role are required" });
+    // ✅ Step 1: Check if user is logged in
+    if (!user) {
+      return res
+        .status(401)
+        .json(ApiResponse.error("Unauthorized. Please log in first."));
     }
 
-    // ✅ Role validation
+    // ✅ Step 2: Only allow Owners to create Rehotra IDs
+    if (user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can create Rehotra IDs."));
+    }
+
+    // ✅ Step 3: Basic validation
+    if (!aadharCard || !role) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Aadhar card and role are required."));
+    }
+
+    // ✅ Step 4: Validate role (Rehotra ID can be for Owner/Manager/Tenant)
     const roleMap = { owner: "O", manager: "M", tenant: "T" };
     if (!roleMap[role]) {
-      return res.status(400).json({ message: "Invalid role" });
+      return res.status(400).json(ApiResponse.error("Invalid role."));
     }
 
-    // ✅ Step 1: Check if Rehotra ID already exists for this Aadhaar & Role
+    // ✅ Step 5: Check for existing Rehotra ID
     const existingRehotra = await Rehotraid.findOne({
       aaddharCard: aadharCard,
       role,
     });
 
     if (existingRehotra) {
-      return res.status(200).json({
-        message: "Existing Rehotra ID already exists for this Aadhaar & role",
-        data: existingRehotra,
-      });
+      return res
+        .status(200)
+        .json(ApiResponse.success(existingRehotra, "Existing Rehotra ID already exists for this Aadhaar & role."));
     }
 
-    // ✅ Step 2: Generate a new Rehotra ID
+    // ✅ Step 6: Generate new Rehotra ID
     const totalUsers = await Rehotraid.countDocuments();
     const last4 = aadharCard.slice(-4);
     const rehotraidId = `${last4}R${roleMap[role]}${(totalUsers + 1)
       .toString()
       .padStart(3, "0")}`;
 
-    // ✅ Step 3: Save new record
+    // ✅ Step 7: Save to DB
     const newRehotraid = await Rehotraid.create({
       rehotraidId,
       role,
       aaddharCard: aadharCard,
+      createdBy: user._id, // 👈 optional — track which owner created it
     });
 
-    return res.status(201).json({
-      message: "New Rehotra ID created successfully",
-      data: newRehotraid,
-    });
+    return res
+      .status(201)
+      .json(ApiResponse.success(newRehotraid, "New Rehotra ID created successfully"));
   } catch (error) {
-    console.error("Error creating Rehotra ID:", error);
-    return res.status(500).json({
-      message: "Server error while creating Rehotra ID",
-      error: error.message,
-    });
+    console.error("❌ Error creating Rehotra ID:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Server error while creating Rehotra ID"));
   }
-};
+});
 
-const verifyRehotraid = async (req, res) => {
+const verifyRehotraid = asyncHandler(async (req, res) => {
   try {
-    const { rehotraidId } = req.body;
+    // ✅ Get validated data from request
+    const { rehotraID } = req.validatedBody || req.body;
 
     // ✅ Basic validation
-    if (!rehotraidId) {
-      return res.status(400).json({ message: "Rehotra ID is required" });
+    if (!rehotraID) {
+      return res.status(400).json(ApiResponse.error("Rehotra ID is required"));
     }
 
-    // ✅ Check if Rehotra ID exists
-    const rehotraRecord = await Rehotraid.findOne({ rehotraidId });
+    // ✅ Find Rehotra ID record
+    const rehotraRecord = await Rehotraid.findOne({ 
+      rehotraidId: rehotraID.trim()
+    });
 
     if (!rehotraRecord) {
-      return res
-        .status(404)
-        .json({ message: "Invalid Rehotra ID. Please check and try again." });
+      return res.status(404).json(ApiResponse.error("Invalid Rehotra ID. Please check and try again."));
     }
 
-    // ✅ If found
+    const normalizedRole = rehotraRecord.role.toLowerCase();
+
+    // ✅ Only allow manager and tenant roles
+    if (!["manager", "tenant"].includes(normalizedRole)) {
+      return res.status(403).json(ApiResponse.error("Rehotra ID verification is only for manager or tenant"));
+    }
+
+    // ✅ Find the user by matching rehotraID with the role
+    const UserModel = normalizedRole === "manager" ? Manager : Tenant;
+    const user = await UserModel.findOne({ 
+      rehotraID: rehotraID.trim()
+    }).select("-refreshToken -__v");
+
+    if (!user) {
+      return res.status(404).json(ApiResponse.error(`${normalizedRole} record not found for this Rehotra ID`));
+    }
+
+    // ✅ Generate tokens
+    const accessToken = user.generateAccessToken();
+    const refreshToken = user.generateRefreshToken();
+
+    user.refreshToken = refreshToken;
+    await user.save();
+
+    // ✅ Prepare response data
+    const cleanUser = user.toObject();
+    delete cleanUser.refreshToken;
+
+    const responseData = {
+      [normalizedRole]: cleanUser,
+      accessToken,
+    };
+
+    return res.json(
+      ApiResponse.success(
+        responseData,
+        `Rehotra ID verified successfully. Welcome, ${cleanUser.fullName}!`
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in verifyRehotraid:", error);
+    return res.status(500).json(ApiResponse.error("Failed to verify Rehotra ID"));
+  }
+});
+
+
+
+
+
+
+/**
+ * 🧾 Create Service Provider (Auth Required)
+ */
+const createServices = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // from verifyJWT middleware
+
+    // ✅ Allow only logged-in users (Owner, Manager, Admin)
+    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Please login to create a service provider."));
+    }
+
+    // 🧠 Helper to safely parse JSON strings
+    const parseMaybeJSON = (value) => {
+      if (typeof value === "string") {
+        try {
+          return JSON.parse(value);
+        } catch {
+          return value;
+        }
+      }
+      return value;
+    };
+
+    // 🧩 Normalize nested fields for form-data uploads
+    req.body.serviceCharges = parseMaybeJSON(req.body.serviceCharges);
+    req.body.workingHours = parseMaybeJSON(req.body.workingHours);
+
+    // convert number fields if they come as strings
+    if (req.body.serviceRangeKm) {
+      req.body.serviceRangeKm = Number(req.body.serviceRangeKm);
+    }
+
+    const {
+      fullName,
+      phoneNumber,
+      dateOfBirth,
+      gender,
+      religion,
+      serviceProvided,
+      serviceType,
+      serviceCharges,
+      workingHours,
+      serviceAreaAvailability,
+      serviceRangeKm,
+    } = req.body;
+
+    // ✅ Validate required fields
+    if (
+      !fullName ||
+      !phoneNumber ||
+      !serviceProvided ||
+      !serviceType ||
+      !serviceCharges ||
+      !workingHours ||
+      !serviceAreaAvailability ||
+      !serviceRangeKm
+    ) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("All required service fields must be provided."));
+    }
+
+    // ✅ Handle uploaded images (S3)
+    const uploads = req.s3Uploads || {};
+    const profileImage = uploads.profileImage?.[0]?.url || null;
+    const idProof = uploads.idProof?.[0]?.url || null;
+    const addressProof = uploads.addressProof?.[0]?.url || null;
+    const licenseNumberImage = uploads.licenseNumberImage?.[0]?.url || null;
+    const panCard = uploads.panCard?.[0]?.url || null;
+
+    // ✅ Create service record
+    const newService = await Service.create({
+      fullName,
+      phoneNumber,
+      dateOfBirth,
+      gender,
+      religion,
+      profileImage,
+      idProof,
+      addressProof,
+      licenseNumberImage,
+      panCard,
+      serviceProvided,
+      serviceType,
+      serviceCharges,
+      workingHours,
+      serviceAreaAvailability,
+      serviceRangeKm,
+      isVerified: user.role.toLowerCase() === "admin", // auto verify if admin adds
+    });
+
+    return res
+      .status(201)
+      .json(ApiResponse.success("Service provider added successfully", newService));
+  } catch (error) {
+    console.error("❌ Error creating service:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to create service", error.message));
+  }
+});
+
+
+/**
+ * 📋 Get All Services (Auth Required)
+ */
+const getServices = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+      return res.status(403).json(ApiResponse.error("Unauthorized access"));
+    }
+
+    const filters = {};
+    if (req.query.serviceProvided)
+      filters.serviceProvided = req.query.serviceProvided;
+    if (req.query.isAvailable !== undefined)
+      filters.isAvailable = req.query.isAvailable === "true";
+
+    const services = await Service.find(filters).sort({ createdAt: -1 });
+
     return res
       .status(200)
-      .json({ message: "Rehotra ID verified successfully" });
+      .json(ApiResponse.success("Services fetched successfully", services));
   } catch (error) {
-    console.error("Error verifying Rehotra ID:", error);
-    return res.status(500).json({
-      message: "Server error while verifying Rehotra ID",
-      error: error.message,
-    });
+    console.error("❌ Error fetching services:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch services", error.message));
   }
-};
+});
+
+/**
+ * 🛠️ Update Service (Auth Required)
+ */
+const updateServices = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;
+
+    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+      return res.status(403).json(ApiResponse.error("Unauthorized access"));
+    }
+
+    const existingService = await Service.findById(id);
+    if (!existingService)
+      return res.status(404).json(ApiResponse.error("Service not found"));
+
+    const uploads = req.s3Uploads || {};
+    const updatedData = {
+      ...req.body,
+      profileImage: uploads.profileImage?.[0]?.url || existingService.profileImage,
+      idProof: uploads.idProof?.[0]?.url || existingService.idProof,
+      addressProof: uploads.addressProof?.[0]?.url || existingService.addressProof,
+      licenseNumberImage:
+        uploads.licenseNumberImage?.[0]?.url || existingService.licenseNumberImage,
+      panCard: uploads.panCard?.[0]?.url || existingService.panCard,
+    };
+
+    const updatedService = await Service.findByIdAndUpdate(id, updatedData, {
+      new: true,
+      runValidators: true,
+    });
+
+    return res
+      .status(200)
+      .json(ApiResponse.success("Service updated successfully", updatedService));
+  } catch (error) {
+    console.error("❌ Error updating service:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to update service", error.message));
+  }
+});
+
+/**
+ * 🗑️ Delete Service (Auth Required)
+ */
+const deleteServices = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;
+
+    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+      return res.status(403).json(ApiResponse.error("Unauthorized access"));
+    }
+
+    const service = await Service.findById(id);
+    if (!service)
+      return res.status(404).json(ApiResponse.error("Service not found"));
+
+    await service.deleteOne();
+
+    return res
+      .status(200)
+      .json(ApiResponse.success("Service deleted successfully"));
+  } catch (error) {
+    console.error("❌ Error deleting service:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to delete service", error.message));
+  }
+});
+
 
 
 
@@ -262,5 +522,9 @@ export const commonController = {
   verifyOtp,
   createTenant,
   createRehotraid,
-  verifyRehotraid
+  verifyRehotraid,
+  createServices,
+  getServices,
+  updateServices,
+  deleteServices,
 };

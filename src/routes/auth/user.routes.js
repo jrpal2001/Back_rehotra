@@ -3,7 +3,7 @@ import { ownerAuthController } from '../../controllers/owner/ownerAuth.controlle
 import { managerAuthController } from '../../controllers/manager/managerAuth.controller.js';
 import { tenantAuthController } from '../../controllers/tenant/tenantAuth.controller.js';
 import { ownerCreateController } from '../../controllers/owner/ownerCreate.controller.js';
-import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant } from '../../validation/ownerValidatior.validation.js';
+import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant, validateVerifyRehotraid, validateOwnerEditProfile } from '../../validation/ownerValidatior.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
 import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
@@ -18,8 +18,7 @@ router.post('/owner/register', validateOwnerRegister , ownerAuthController.owner
 router.post('/send-otp', validateSendOtp, commonController.sendOtp);
 router.post('/verify-otp', validateVerifyOtp, commonController.verifyOtp);
 
-router.post("/createRehotraid", commonController.createRehotraid);
-router.post("/verifyRehotraid", commonController.verifyRehotraid);
+router.post("/verifyRehotraid", validateVerifyRehotraid, commonController.verifyRehotraid);
 
 // Manager Routes (Public)
 router.post('/manager/login', managerAuthController.managerLogin);
@@ -31,16 +30,11 @@ router.post('/tenant/login', tenantAuthController.tenantLogin);
 router.use(verifyJWT); 
 
 // Owner Routes (Protected)
+router.post("/createRehotraid", commonController.createRehotraid);
 router.get('/owner/profile', ownerAuthController.ownerProfile);
-router.post(
-  '/owner/createmanager',
-  upload.any(), // accept any file fields
-  uploadManagerDocsToS3,
-  validateCreateManager,
-  ownerCreateController.createManager
-);
+router.post('/owner/createmanager',upload.any(),uploadManagerDocsToS3,validateCreateManager,ownerCreateController.createManager);
 router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
-router.route('/owner/profile/:id').patch(ownerAuthController.ownerEditProfile).delete(ownerAuthController.ownerDeleteProfile);
+router.route('/owner/profile/:id').patch(upload.any(), uploadManagerDocsToS3, validateOwnerEditProfile, ownerAuthController.ownerEditProfile).delete(ownerAuthController.ownerDeleteProfile);
 
 // Manager Routes (Protected)
 router.get('/manager/profile', managerAuthController.managerProfile);

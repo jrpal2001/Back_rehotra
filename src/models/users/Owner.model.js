@@ -2,7 +2,6 @@ import { User } from "./User.model.js";
 import mongoose from "mongoose";
 
 const OwnerSchema = new mongoose.Schema({
-  rehotraId: { type: String, unique: true },
   buildings: [{ type: mongoose.Schema.Types.ObjectId, ref: "Building" }],
   managers: [{ type: mongoose.Schema.Types.ObjectId, ref: "Manager" }],
   tenants: [{ type: mongoose.Schema.Types.ObjectId, ref: "Tenant" }],

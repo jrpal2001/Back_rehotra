@@ -1,10 +1,23 @@
 import express from 'express';
 import { flatController } from '../../controllers/flat/flat.controller.js';
+import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
+import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
+import { upload } from '../../Middlewares/multerMiddleware.js';
 
 const router = express.Router();
+router.use(verifyJWT);
 
-// Flat Routes
-router.route('/').post(flatController.createFlat).get(flatController.getFlat);
-router.route('/:id').patch(flatController.updateFlat).delete(flatController.deleteFlat);
+// ✅ Create or Get Flats
+router
+  .route("/")
+  .post(upload.any(), uploadManagerDocsToS3, flatController.createFlat)
+  .get(flatController.getFlat);
+
+// ✅ Update/Delete Flat by ID
+router
+  .route("/:id")
+  .patch(upload.any(), uploadManagerDocsToS3, flatController.updateFlat)
+  .delete(flatController.deleteFlat);
+
 
 export default router;

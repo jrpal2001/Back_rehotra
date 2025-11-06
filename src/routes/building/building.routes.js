@@ -1,10 +1,16 @@
 import express from 'express';
 import { buildingController } from '../../controllers/building/building.controller.js';
+import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
+import { upload } from '../../Middlewares/multerMiddleware.js';
+import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 
 const router = express.Router();
 
 // Building Routes
-router.route('/').post(buildingController.createBuilding).get(buildingController.getBuilding);
-router.route('/:id').patch(buildingController.updateBuilding).delete(buildingController.deleteBuilding);
+router.route("/").post(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.createBuilding)
+    .get(verifyJWT, buildingController.getBuilding);
+
+router.route("/:id").patch(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.updateBuilding)
+  .delete(verifyJWT, buildingController.deleteBuilding);
 
 export default router;
