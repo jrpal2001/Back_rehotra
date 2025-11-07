@@ -30,6 +30,25 @@ const ManagerSchema = new mongoose.Schema(
     flatCount: { type: Number, default: 0 },
     tenantCount: { type: Number, default: 0 },
 
+
+    responsibilities: {
+    rentCollection: { type: Boolean, default: false },
+    maintenanceOversight: { type: Boolean, default: false },
+    tenantCommunication: { type: Boolean, default: false },
+    propertyInspection: { type: Boolean, default: false },
+    tenantAdd: { type: Boolean, default: false },
+    tenantAssign: { type: Boolean, default: false },
+    moveTenant: { type: Boolean, default: false },
+    removeTenant: { type: Boolean, default: false },
+  },
+
+  // 🏢 Track assigned buildings/flats
+  assignedProperties: [
+    {
+      building: { type: mongoose.Schema.Types.ObjectId, ref: "Building" },
+      flats: [{ type: mongoose.Schema.Types.ObjectId, ref: "Flat" }],
+    },
+  ],
     // ⚙️ Status
     isActive: { type: Boolean, default: true },
     lastLogin: { type: Date, default: null },

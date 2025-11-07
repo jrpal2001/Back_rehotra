@@ -3,6 +3,7 @@ import { flatController } from '../../controllers/flat/flat.controller.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
+import { commonController } from '../../controllers/common.controller.js';
 
 const router = express.Router();
 router.use(verifyJWT);
@@ -18,6 +19,8 @@ router
   .route("/:id")
   .patch(upload.any(), uploadManagerDocsToS3, flatController.updateFlat)
   .delete(flatController.deleteFlat);
+
+  router.get('/getFlatsByBuilding/:buildingId',commonController.getFlatsByBuilding);
 
 
 export default router;

@@ -3,6 +3,7 @@ import { ownerAuthController } from '../../controllers/owner/ownerAuth.controlle
 import { managerAuthController } from '../../controllers/manager/managerAuth.controller.js';
 import { tenantAuthController } from '../../controllers/tenant/tenantAuth.controller.js';
 import { ownerCreateController } from '../../controllers/owner/ownerCreate.controller.js';
+import { buildingController } from '../../controllers/building/building.controller.js';
 import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant, validateVerifyRehotraid, validateOwnerEditProfile } from '../../validation/ownerValidatior.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
@@ -35,15 +36,21 @@ router.get('/owner/profile', ownerAuthController.ownerProfile);
 router.post('/owner/createmanager',upload.any(),uploadManagerDocsToS3,validateCreateManager,ownerCreateController.createManager);
 router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.route('/owner/profile/:id').patch(upload.any(), uploadManagerDocsToS3, validateOwnerEditProfile, ownerAuthController.ownerEditProfile).delete(ownerAuthController.ownerDeleteProfile);
+router.post('/owner/assign-property', ownerAuthController.assignPropertyToManager);
+router.post("/owner/unassign-property",ownerAuthController.unassignProperty);
+router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
+
 
 // Manager Routes (Protected)
 router.get('/manager/profile', managerAuthController.managerProfile);
-router.route('/manager/profile/:id').patch(managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
+router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
+router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 
 // Tenant Routes (Protected)
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
 router.route('/tenant/profile/:id').patch(tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
+
 
 
 export default router;

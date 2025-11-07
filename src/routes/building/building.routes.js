@@ -10,6 +10,8 @@ const router = express.Router();
 router.route("/").post(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.createBuilding)
     .get(verifyJWT, buildingController.getBuilding);
 
+router.get("/owner", verifyJWT, buildingController.getBuildingbyowner);    
+
 router.route("/:id").patch(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.updateBuilding)
   .delete(verifyJWT, buildingController.deleteBuilding);
 

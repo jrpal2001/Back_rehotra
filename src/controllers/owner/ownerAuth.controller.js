@@ -5,6 +5,9 @@ import { Owner } from "../../models/users/Owner.model.js";
 import Otp from "../../models/users/Otp.model.js";
 import { generateSMSOtp } from "../../utils/sms/generateRandomCode.js";
 import { validateVerifyOtp } from "../../validation/ownerValidatior.validation.js";
+import { Manager } from "../../models/users/Manager.model.js";
+import BuildingModel from "../../models/Building.model.js";
+import FlatModel from "../../models/Flat.model.js";
 
  const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
@@ -32,7 +35,7 @@ import { validateVerifyOtp } from "../../validation/ownerValidatior.validation.j
 });
 
 
-export const ownerProfile = asyncHandler(async (req, res) => {
+const ownerProfile = asyncHandler(async (req, res) => {
   // ✅ Get owner ID from the decoded JWT (middleware should set req.user)
   const ownerId = req.user?._id;
   console.log("🚀 ~ ownerId:", ownerId)
@@ -52,7 +55,7 @@ export const ownerProfile = asyncHandler(async (req, res) => {
 });
 
 
-export const ownerEditProfile = asyncHandler(async (req, res) => {
+const ownerEditProfile = asyncHandler(async (req, res) => {
   // ✅ Get owner ID from authenticated user (more secure than params)
   const ownerId = req.user?._id;
 
@@ -171,10 +174,224 @@ export const ownerEditProfile = asyncHandler(async (req, res) => {
 const ownerDeleteProfile = asyncHandler(async (req, res) => {
 });
 
+const assignPropertyToManager = asyncHandler(async (req, res) => {
+  try {
+    const owner = req.user;
+    const { managerId, buildingId, flatIds, responsibilities } = req.body;
+
+    // ✅ Validate required fields
+    if (!managerId || !buildingId || !flatIds?.length) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("managerId, buildingId, and flatIds are required."));
+    }
+
+    // ✅ 1. Verify Manager belongs to this Owner
+    const manager = await Manager.findOne({
+      _id: managerId,
+      owner: owner._id,
+    });
+    if (!manager) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Invalid or unauthorized manager."));
+    }
+
+    // ✅ 2. Verify Building belongs to this Owner
+    const building = await BuildingModel.findOne({
+      _id: buildingId,
+      owner: owner._id,
+    });
+    if (!building) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Building not found or not owned by you."));
+    }
+
+    // ✅ 3. Check if any of the selected flats already have a different manager
+    const flatsWithDifferentManager = await FlatModel.find({
+      _id: { $in: flatIds },
+      owner: owner._id,
+      manager: { $ne: null, $ne: managerId },
+    }).populate("manager", "fullName");
+
+    if (flatsWithDifferentManager.length > 0) {
+      const conflictFlats = flatsWithDifferentManager.map((f) => ({
+        flatNumber: f.flatNumber,
+        currentManager: f.manager?.fullName || "Unknown",
+      }));
+      return res.status(400).json(
+        ApiResponse.error(
+          "Some flats are already assigned to another manager. Please unassign them first.",
+          { conflictFlats }
+        )
+      );
+    }
+
+    // ✅ 4. Assign Manager to Flats (only unassigned ones)
+    const updatedFlats = await FlatModel.updateMany(
+      { _id: { $in: flatIds }, owner: owner._id },
+      { $set: { manager: managerId } }
+    );
+
+    // ✅ 5. Update Manager's managedBuildings and managedFlats
+    if (!manager.managedBuildings.includes(buildingId)) {
+      manager.managedBuildings.push(buildingId);
+    }
+
+    const flatSet = new Set([
+      ...manager.managedFlats.map((f) => f.toString()),
+      ...flatIds,
+    ]);
+    manager.managedFlats = Array.from(flatSet);
+
+    if (responsibilities) manager.responsibilities = responsibilities;
+
+    await manager.save();
+
+    // ✅ 6. Update Building’s manager field (if not already linked)
+    if (!building.manager) {
+      building.manager = managerId;
+      await building.save();
+    }
+
+    // ✅ 7. Response
+    return res.status(200).json(
+      ApiResponse.success("Property assigned successfully", {
+        managerId,
+        buildingId,
+        assignedFlats: flatIds,
+        updatedFlatsCount: updatedFlats.modifiedCount,
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error assigning property:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to assign property", error.message));
+  }
+});
+
+const unassignProperty = asyncHandler(async (req, res) => {
+  try {
+    const owner = req.user;
+    const { managerId, buildingId, flatIds } = req.body;
+
+    // ✅ 1. Validate input
+    if (!managerId || !buildingId || !flatIds?.length) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("managerId, buildingId, and flatIds are required."));
+    }
+
+    // ✅ 2. Verify manager belongs to this owner
+    const manager = await Manager.findOne({
+      _id: managerId,
+      owner: owner._id,
+    });
+
+    if (!manager) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Invalid or unauthorized manager."));
+    }
+
+    // ✅ 3. Verify building belongs to this owner
+    const building = await BuildingModel.findOne({
+      _id: buildingId,
+      owner: owner._id,
+    });
+
+    if (!building) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Building not found or not owned by you."));
+    }
+
+    // ✅ 4. Unassign manager from selected flats
+    const updatedFlats = await FlatModel.updateMany(
+      {
+        _id: { $in: flatIds },
+        owner: owner._id,
+        manager: managerId,
+      },
+      { $set: { manager: null } }
+    );
+
+    // ✅ 5. Remove these flats from manager’s managedFlats
+    manager.managedFlats = manager.managedFlats.filter(
+      (flatId) => !flatIds.includes(flatId.toString())
+    );
+
+    // ✅ 6. If manager no longer manages any flat from this building, remove building from manager
+    const remainingFlatsInBuilding = await FlatModel.countDocuments({
+      building: buildingId,
+      manager: managerId,
+    });
+
+    if (remainingFlatsInBuilding === 0) {
+      manager.managedBuildings = manager.managedBuildings.filter(
+        (b) => b.toString() !== buildingId.toString()
+      );
+    }
+
+    await manager.save();
+
+    // ✅ 7. If building.manager matches this manager and now no flats are managed, reset it
+    if (building.manager?.toString() === managerId.toString() && remainingFlatsInBuilding === 0) {
+      building.manager = null;
+      await building.save();
+    }
+
+    // ✅ 8. Success Response
+    return res.status(200).json(
+      ApiResponse.success("Manager unassigned successfully", {
+        managerId,
+        buildingId,
+        unassignedFlatsCount: updatedFlats.modifiedCount,
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error unassigning manager:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to unassign manager", error.message));
+  }
+});
+
+const getManagersByOwner = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // from verifyJWT
+    if (!user || user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can view managers."));
+    }
+
+    const managers = await Manager.find({ owner: user._id })
+      .select("_id fullName rehotraID phone isActive")
+      .sort({ createdAt: -1 });
+
+    return res
+      .status(200)
+      .json(ApiResponse.success("Managers fetched successfully", managers));
+  } catch (error) {
+    console.error("❌ Error fetching managers:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch managers", error.message));
+  }
+});
+
 
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,
   ownerEditProfile,
-  ownerDeleteProfile
+  ownerDeleteProfile,
+  assignPropertyToManager,
+  getManagersByOwner,
+  unassignProperty
+
+
 };

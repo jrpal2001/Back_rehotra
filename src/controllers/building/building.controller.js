@@ -3,18 +3,22 @@ import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
 import Building from "../../models/Building.model.js";
 import { uploadManagerDocsToS3 } from "../../Middlewares/s3UploadMiddleware.js";
+import BuildingModel from "../../models/Building.model.js";
+import { Manager } from "../../models/users/Manager.model.js";
 
 
 const createBuilding = asyncHandler(async (req, res) => {
   try {
-    const user = req.user; // decoded from verifyJWT middleware
+    const user = req.user; // ✅ decoded from verifyJWT middleware
 
+    // 🧩 Only Owner can create buildings
     if (!user || user.role !== "Owner") {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only owners can create buildings."));
     }
 
+    // 🧠 Extract data from body
     const {
       buildingName,
       phoneNumber,
@@ -24,11 +28,11 @@ const createBuilding = asyncHandler(async (req, res) => {
       buildingPinCode,
       buildingLocation,
       numberOfFloors,
+      flatsPerFloor,
       amenities,
-      utilities,
     } = req.body;
 
-    // 🧠 Validate basic fields
+    // ✅ Validate required fields
     if (
       !buildingName ||
       !phoneNumber ||
@@ -44,14 +48,14 @@ const createBuilding = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("All required fields must be provided."));
     }
 
-    // 📸 If image uploaded to S3
+    // 📸 Handle S3 upload if exists
     let buildingImage = null;
     if (req.s3Uploads && req.s3Uploads.buildingImage?.length) {
       buildingImage = req.s3Uploads.buildingImage[0].url;
     }
 
-    // 🏗️ Create building
-    const newBuilding = await Building.create({
+    // 🏗️ Create Building instance
+    const newBuilding = new Building({
       owner: user._id,
       manager: req.body.manager || null,
       buildingName,
@@ -62,15 +66,23 @@ const createBuilding = asyncHandler(async (req, res) => {
       buildingState,
       buildingPinCode,
       buildingLocation,
-      numberOfFloors,
+      numberOfFloors: Number(numberOfFloors),
+      flatsPerFloor: flatsPerFloor ? Number(flatsPerFloor) : 0,
       amenities: amenities || {},
-      utilities: utilities || {},
     });
 
-    // 🧾 Response
-    return res
-      .status(201)
-      .json(ApiResponse.success("Building created successfully", newBuilding));
+    // 🚀 Save to DB (triggers pre('save') hook → auto floors generation)
+    await newBuilding.save();
+
+    // 🧾 Success response
+    return res.status(201).json(
+      ApiResponse.success("Building created successfully", {
+        buildingId: newBuilding._id,
+        buildingName: newBuilding.buildingName,
+        numberOfFloors: newBuilding.numberOfFloors,
+        floors: newBuilding.floors,
+      })
+    );
   } catch (error) {
     console.error("❌ Error creating building:", error);
     return res
@@ -78,6 +90,7 @@ const createBuilding = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Internal server error", error.message));
   }
 });
+
 
 const getBuilding = asyncHandler(async (req, res) => {
   try {
@@ -114,31 +127,54 @@ const updateBuilding = asyncHandler(async (req, res) => {
     const user = req.user;
     const { id } = req.params;
 
+    // 🔍 1️⃣ Check if building exists
     const building = await Building.findById(id);
     if (!building) {
-      return res.status(404).json(ApiResponse.error("Building not found"));
+      return res.status(404).json(ApiResponse.error("Building not found."));
     }
 
-    // 🧩 Only Owner who created it or assigned Manager can update
-    if (
-      user.role?.toLowerCase() !== "owner" ||
-      building.owner.toString() !== user._id.toString()
-    ) {
+    // 🧩 2️⃣ Authorization: only Owner (who created) or assigned Manager can update
+    const isOwner =
+      user.role?.toLowerCase() === "owner" &&
+      building.owner.toString() === user._id.toString();
+
+    const isManager =
+      user.role?.toLowerCase() === "manager" &&
+      building.manager?.toString() === user._id.toString();
+
+    if (!isOwner && !isManager) {
       return res
         .status(403)
         .json(ApiResponse.error("You are not authorized to update this building."));
     }
 
-    // 📸 Handle new image if uploaded
+    // 🪣 3️⃣ Handle new S3 image upload if provided
     if (req.s3Uploads && req.s3Uploads.buildingImage?.length) {
       req.body.buildingImage = req.s3Uploads.buildingImage[0].url;
     }
 
+    // 🧹 4️⃣ Disallow updating immutable fields
+    const disallowedFields = [
+      "owner",
+      "flats",
+      "tenants",
+      "totalFlats",
+      "occupiedFlats",
+      "vacantFlats",
+      "floors",
+      "_id",
+      "createdAt",
+      "updatedAt",
+    ];
+    disallowedFields.forEach((field) => delete req.body[field]);
+
+    // 🛠️ 5️⃣ Perform update
     const updatedBuilding = await Building.findByIdAndUpdate(id, req.body, {
       new: true,
       runValidators: true,
     });
 
+    // ✅ 6️⃣ Success response
     return res
       .status(200)
       .json(ApiResponse.success("Building updated successfully", updatedBuilding));
@@ -183,9 +219,119 @@ const deleteBuilding = asyncHandler(async (req, res) => {
   }
 });
 
+
+const getBuildingbyowner = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // from verifyJWT middleware
+
+    // 🧩 Ensure only Owner can access this route
+    if (!user || user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can view their buildings."));
+    }
+
+    // 🏢 Fetch all buildings created by this owner
+    const buildings = await Building.find({ owner: user._id })
+      .populate("manager", "fullName phone email")
+      .populate("flats", "_id flatNumber floorLabel isAvailable rent")
+      .sort({ createdAt: -1 }); // latest first
+
+    // 🔍 If no building found
+    if (!buildings.length) {
+      return res
+        .status(404)
+        .json(ApiResponse.error("No buildings found for this owner."));
+    }
+
+    // 🧾 Format clean response
+    const formatted = buildings.map((b) => ({
+      _id: b._id,
+      buildingName: b.buildingName,
+      buildingImage: b.buildingImage,
+      address: `${b.buildingAddress}, ${b.buildingCity}, ${b.buildingState}, ${b.buildingPinCode}`,
+      totalFlats: b.totalFlats,
+      occupiedFlats: b.occupiedFlats,
+      vacantFlats: b.vacantFlats,
+      numberOfFloors: b.numberOfFloors,
+      manager: b.manager || null,
+      createdAt: b.createdAt,
+    }));
+
+    // ✅ Success response
+    return res
+      .status(200)
+      .json(ApiResponse.success("Owner buildings fetched successfully", formatted));
+
+  } catch (error) {
+    console.error("❌ Error fetching owner buildings:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch owner buildings", error.message));
+  }
+});
+
+const getBuildingbymanager = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // ✅ Ensure the logged-in user is a Manager
+    if (!user || user.role !== "Manager") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only Managers can access this."));
+    }
+
+    // ✅ Fetch manager details
+    const manager = await Manager.findById(user._id)
+      .populate("owner", "fullName phone")
+      .lean();
+
+    if (!manager) {
+      return res.status(404).json(ApiResponse.error("Manager not found."));
+    }
+
+    // ✅ Fetch buildings assigned to this manager
+    const buildings = await BuildingModel.find({
+      _id: { $in: manager.managedBuildings },
+    })
+      .populate("owner", "fullName phone")
+      .populate({
+        path: "flats",
+        match: { manager: manager._id },
+        select: "flatNumber floorLabel isAvailable rent securityDeposit",
+      })
+      .lean();
+
+    if (!buildings.length) {
+      return res
+        .status(200)
+        .json(ApiResponse.success("No buildings assigned yet.", []));
+    }
+
+    // ✅ Response
+    return res.status(200).json(
+      ApiResponse.success("Assigned buildings fetched successfully", {
+        managerId: manager._id,
+        managerName: manager.fullName,
+        assignedBuildingsCount: buildings.length,
+        buildings,
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching buildings by manager:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch assigned buildings", error.message));
+  }
+});
+
+
 export const buildingController = {
   createBuilding,
   getBuilding,
   updateBuilding,
-  deleteBuilding
+  deleteBuilding,
+  getBuildingbyowner,
+  getBuildingbymanager
 };

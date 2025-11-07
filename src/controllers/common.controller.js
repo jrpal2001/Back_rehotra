@@ -9,8 +9,9 @@ import { Tenant } from "../models/users/Tenant.model.js";
 import { validateVerifyOtp } from "../validation/ownerValidatior.validation.js";
 import { Rehotraid } from "../models/users/Rehotraid.model.js";
 import { User } from "../models/users/User.model.js";
-// import { Service }  from "../models/Services.js";
 import Service from "../models/Services.js";
+import FlatModel from "../models/Flat.model.js";
+import BuildingModel from "../models/Building.model.js";
 
 
 
@@ -301,7 +302,46 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
   }
 });
 
+const getFlatsByBuilding = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { buildingId } = req.params;
 
+    if (!buildingId) {
+      return res.status(400).json(ApiResponse.error("Building ID is required."));
+    }
+
+    const building = await BuildingModel.findOne({
+      _id: buildingId,
+      owner: user._id,
+    });
+    if (!building)
+      return res
+        .status(404)
+        .json(ApiResponse.error("Building not found or not owned by you."));
+
+    const flats = await FlatModel.find({ building: buildingId })
+      .select("_id flatNumber floorNumber floorLabel isAvailable")
+      .sort({ floorNumber: 1, flatNumber: 1 });
+
+    // Group flats by floor for UI
+    const grouped = flats.reduce((acc, flat) => {
+      const floorKey = flat.floorLabel || `Floor ${flat.floorNumber}`;
+      if (!acc[floorKey]) acc[floorKey] = [];
+      acc[floorKey].push(flat);
+      return acc;
+    }, {});
+
+    return res
+      .status(200)
+      .json(ApiResponse.success("Flats fetched successfully", grouped));
+  } catch (error) {
+    console.error("❌ Error fetching flats:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flats", error.message));
+  }
+});
 
 
 
@@ -527,4 +567,5 @@ export const commonController = {
   getServices,
   updateServices,
   deleteServices,
+  getFlatsByBuilding,
 };

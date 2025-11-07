@@ -4,61 +4,119 @@ import {ApiError} from"../../utils/ApiError.js";
 import Flat from "../../models/Flat.model.js";
 import Building from "../../models/Building.model.js";
 
-const createFlat = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user; // from verifyJWT
+// 🧠 Helper: safely parse JSON in case fields come as string (form-data from Postman)
+//
+const parseMaybeJSON = (value) => {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+};
 
-    // ✅ Step 1: Only Owner can create flats
-    if (!user || user.role !== "Owner") {
+export const createFlat = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // from verifyJWT middleware
+
+    // ✅ Step 1: Only Owners can create flats
+    if (!user || user.role?.toLowerCase() !== "owner") {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only owners can create flats."));
     }
 
-    const {
-      building, floorNumber, flatNumber, flatType, layoutDetails,
-      areaInSqFt, rent, securityDeposit, rentNegotiable,
-      maintenanceCharges, membersAllowed, preferences, electricity,
-      water, appliances, kitchenAppliances, furnitureItems,
-      entertainment, decorations, securityItems, otherItems
+    // ✅ Step 2: Extract fields
+    let {
+      building,
+      floorNumber,
+      flatNumber,
+      flatType,
+      layoutDetails,
+      areaInSqFt,
+      rent,
+      securityDeposit,
+      rentNegotiable,
+      maintenanceCharges,
+      membersAllowed,
+      preferences,
+      electricity,
+      water,
+      appliances,
+      kitchenAppliances,
+      furnitureItems,
+      entertainment,
+      decorations,
+      securityItems,
+      otherItems,
     } = req.body;
 
-    // ✅ Step 2: Validate required fields
-    if (!building || !flatNumber || !floorNumber || !flatType || !areaInSqFt || !rent || !securityDeposit) {
+    // ✅ Step 3: Parse JSON fields if coming from multipart/form-data
+    layoutDetails = parseMaybeJSON(layoutDetails);
+    preferences = parseMaybeJSON(preferences);
+    electricity = parseMaybeJSON(electricity);
+    water = parseMaybeJSON(water);
+    appliances = parseMaybeJSON(appliances);
+    kitchenAppliances = parseMaybeJSON(kitchenAppliances);
+    furnitureItems = parseMaybeJSON(furnitureItems);
+    entertainment = parseMaybeJSON(entertainment);
+    decorations = parseMaybeJSON(decorations);
+    securityItems = parseMaybeJSON(securityItems);
+    otherItems = parseMaybeJSON(otherItems);
+
+    // ✅ Step 4: Validate required fields
+    if (
+      !building ||
+      !floorNumber?.toString().trim() ||
+      !flatNumber ||
+      !flatType ||
+      !areaInSqFt ||
+      !rent ||
+      !securityDeposit
+    ) {
       return res
         .status(400)
         .json(ApiResponse.error("Required fields missing. Please check flat details."));
     }
 
-    // ✅ Step 3: Verify building exists
+    // ✅ Step 5: Validate building
     const buildingRecord = await Building.findById(building);
     if (!buildingRecord) {
-      return res
-        .status(404)
-        .json(ApiResponse.error("Building not found."));
+      return res.status(404).json(ApiResponse.error("Building not found."));
     }
 
-    // ✅ Step 4: Handle Flat image from S3 (if uploaded)
+    // ✅ Step 6: Check for duplicate flat in same floor & building
+    const existingFlat = await Flat.findOne({ building, floorNumber, flatNumber });
+    if (existingFlat) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Flat with same number already exists on this floor."));
+    }
+
+    // ✅ Step 7: Handle Flat Image (from S3)
     let flatImage = null;
     if (req.s3Uploads && req.s3Uploads.flatImage?.length) {
       flatImage = req.s3Uploads.flatImage[0].url;
     }
 
-    // ✅ Step 5: Create Flat
+    // ✅ Step 8: Create Flat
     const newFlat = await Flat.create({
       building,
       owner: user._id,
       manager: req.body.manager || buildingRecord.manager || null,
-      floorNumber,
-      flatNumber,
+      floorNumber: Number(floorNumber),
+      flatNumber: flatNumber.trim(),
       flatType,
       layoutDetails: flatType === "BHK" ? layoutDetails : undefined,
-      areaInSqFt,
-      rent,
-      securityDeposit,
-      rentNegotiable: rentNegotiable === "true" || rentNegotiable === true,
-      maintenanceCharges: maintenanceCharges || 0,
-      membersAllowed: membersAllowed || 1,
+      areaInSqFt: Number(areaInSqFt),
+      rent: Number(rent),
+      securityDeposit: Number(securityDeposit),
+      rentNegotiable:
+        rentNegotiable === "true" || rentNegotiable === true ? true : false,
+      maintenanceCharges: Number(maintenanceCharges) || 0,
+      membersAllowed: Number(membersAllowed) || 1,
       preferences,
       electricity,
       water,
@@ -72,18 +130,14 @@ const createFlat = asyncHandler(async (req, res) => {
       flatImage,
     });
 
-    // ✅ Step 6: Link Flat with Building
+    // ✅ Step 9: Link Flat with Building
     buildingRecord.flats.push(newFlat._id);
-    await buildingRecord.save();
-
-    // ✅ Step 7: Auto update building stats
     await buildingRecord.updateFlatStats();
 
-    // ✅ Step 8: Return success response
+    // ✅ Step 10: Return Success Response
     return res
       .status(201)
       .json(ApiResponse.success("Flat created successfully", newFlat));
-
   } catch (error) {
     console.error("❌ Error creating flat:", error);
     return res
