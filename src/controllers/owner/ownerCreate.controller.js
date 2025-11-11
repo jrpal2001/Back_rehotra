@@ -72,8 +72,8 @@ const createManager = asyncHandler(async (req, res) => {
   if (uploads.addressProof?.url) {
     managerData.addressProof = uploads.addressProof.url;
   }
-  if (uploads.pancaCard?.url) {
-    managerData.pancaCard = uploads.pancaCard.url;
+  if (uploads.panCard?.url) {
+    managerData.panCard = uploads.panCard.url;
   }
   if (uploads.signature?.url) {
     managerData.bankDetails = {
@@ -114,11 +114,15 @@ const createTenant = asyncHandler(async (req, res) => {
     gender,
     dateOfBirth,
     religion,
-    flatNumber,
     rentAmount,
     leaseStart,
     leaseEnd,
     rehotraID,
+    building,
+    flat,
+    workAddress,
+    owner, // ✅ Optional: manually specify owner ID
+    manager, // ✅ Optional: manually specify manager ID
   } = req.validatedBody || req.body;
 
   if (!fullName || !phone) {
@@ -130,9 +134,40 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(409, "Tenant already exists with this phone number");
   }
 
+  // ✅ Determine owner and manager - use provided IDs or auto-detect from logged-in user
+  let ownerId;
+  let managerId = null;
+  let createdBy = {
+    role: userRole,
+    userId: req.user._id,
+    userName: req.user.fullName,
+  };
+
+  if (owner) {
+    // ✅ Manual owner ID provided
+    ownerId = owner;
+  } else if (userRole.toLowerCase() === "manager") {
+    // ✅ Manager creating tenant - get owner from manager record
+    const managerRecord = await Manager.findById(req.user._id);
+    if (!managerRecord) {
+      throw new ApiError(404, "Manager not found");
+    }
+    ownerId = managerRecord.owner;
+    managerId = manager || req.user._id; // Use provided manager ID or current user
+  } else {
+    // ✅ Owner creating tenant
+    ownerId = req.user._id;
+    managerId = manager || null; // Use provided manager ID if any
+  }
+
   const tenantData = {
     fullName: fullName.trim(),
     phone: phone.trim(),
+    role: "Tenant", // ✅ Set role explicitly
+    owner: ownerId, // ✅ Assign owner
+    ...(managerId && { manager: managerId }), // ✅ Assign manager if provided
+    ...(building && { building }),
+    ...(flat && { flat }),
     ...(email && { email: email.toLowerCase().trim() }),
     ...(address && { address: address.trim() }),
     ...(city && { city: city.trim() }),
@@ -141,29 +176,53 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(gender && { gender }),
     ...(dateOfBirth && { dateOfBirth }),
     ...(religion && { religion }),
-    ...(flatNumber && { flatNumber: flatNumber.trim() }),
+    ...(workAddress && { workAddress: workAddress.trim() }),
     ...(rentAmount && { rentAmount }),
     ...(leaseStart && { leaseStart }),
     ...(leaseEnd && { leaseEnd }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
   };
 
+  // ✅ Handle file uploads (fix: check for .url, not [0].url)
   const uploads = req.s3Uploads || {};
-  if (uploads.idProof?.[0]?.url) tenantData.idProof = uploads.idProof[0].url;
-  if (uploads.addressProof?.[0]?.url) tenantData.addressProof = uploads.addressProof[0].url;
-  if (uploads.pancaCard?.[0]?.url) tenantData.pancaCard = uploads.pancaCard[0].url;
-  if (uploads.signature?.[0]?.url) {
+  if (uploads.idProof?.url) tenantData.idProof = uploads.idProof.url;
+  if (uploads.addressProof?.url) tenantData.addressProof = uploads.addressProof.url;
+  if (uploads.panCard?.url) tenantData.panCard = uploads.panCard.url;
+  if (uploads.aadharCard?.url) tenantData.aadharCard = uploads.aadharCard.url;
+  if (uploads.profilePhoto?.url) tenantData.profilePhoto = uploads.profilePhoto.url;
+  
+  if (uploads.signature?.url) {
     tenantData.bankDetails = {
       ...(tenantData.bankDetails || {}),
-      signature: uploads.signature[0].url,
+      signature: uploads.signature.url,
     };
   }
 
   const tenant = await Tenant.create(tenantData);
-  const cleanTenant = tenant.toObject();
-  delete cleanTenant.refreshToken;
+  const tenantObj = tenant.toObject();
+  
+  // ✅ Remove sensitive and undefined fields for cleaner response
+  delete tenantObj.refreshToken;
+  delete tenantObj.__v;
+  
+  // ✅ Remove rental-specific fields that should only appear after flat assignment
+  const cleanTenant = Object.fromEntries(
+    Object.entries(tenantObj).filter(([_, value]) => 
+      value !== undefined && value !== null && 
+      !(typeof value === 'object' && Object.keys(value).length === 0)
+    )
+  );
 
-  return res.status(201).json(ApiResponse.success(cleanTenant, "Tenant created successfully"));
+  // ✅ Include creator information in response
+  return res.status(201).json(
+    ApiResponse.success(
+      {
+        tenant: cleanTenant,
+        createdBy: createdBy, // ✅ Shows who created this tenant
+      },
+      "Tenant created successfully"
+    )
+  );
 });
 
 export const ownerCreateController = {

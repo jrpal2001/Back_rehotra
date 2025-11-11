@@ -3,7 +3,7 @@ const { Schema } = mongoose;
 
 const paymentSchema = new Schema(
   {
-    // 🔗 Linked to rent & people
+    // 🔗 Linked entities
     rent: { type: Schema.Types.ObjectId, ref: "Rent", required: true },
     tenant: { type: Schema.Types.ObjectId, ref: "Tenant", required: true },
     flat: { type: Schema.Types.ObjectId, ref: "Flat", required: true },
@@ -11,34 +11,76 @@ const paymentSchema = new Schema(
     owner: { type: Schema.Types.ObjectId, ref: "Owner", required: true },
     manager: { type: Schema.Types.ObjectId, ref: "Manager", default: null },
 
-    // 💰 Payment details
-    paymentDate: { type: Date, required: true },
-    amountPaid: { type: Number, required: true },
+    // 💵 Payment info
+    paymentDate: { type: Date, required: true, default: Date.now },
+    amount: { type: Number, required: true, min: 1 },
     paymentMethod: {
       type: String,
-      enum: ["Cash", "UPI", "PhonePe", "Google Pay", "Paytm", "Bank Transfer", "Other"],
+      enum: [
+        "Cash",
+        "UPI",
+        "PhonePe",
+        "Google Pay",
+        "Paytm",
+        "Bank Transfer",
+        "Other",
+      ],
       required: true,
     },
     transactionId: { type: String, default: null },
     remarks: { type: String, trim: true },
 
     // 🧾 Tracking
-    receivedBy: { type: String, default: "Owner" }, // who collected (Owner/Manager)
+    receivedBy: { type: String, enum: ["Owner", "Manager"], default: "Owner" },
+
+    // 💸 Carry-forward (if overpaid)
+    carryForwardAmount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
 
-// 🔁 After saving payment, auto-update rent record
-paymentSchema.post("save", async function (doc, next) {
-  const Rent = mongoose.model("Rent");
-  const rent = await Rent.findById(doc.rent);
-  if (rent) {
-    rent.totalPaid += doc.amountPaid;
-    rent.lastPaymentDate = doc.paymentDate;
-    rent.payments.push(doc._id);
+//
+// 🧠 Pre-save: Auto-update Rent totals
+//
+paymentSchema.pre("save", async function (next) {
+  try {
+    const Rent = mongoose.model("Rent");
+    const rent = await Rent.findById(this.rent);
+    if (!rent) return next();
+
+    // 1️⃣ Update totals
+    rent.totalPaid += this.amount;
+    rent.lastPaymentDate = this.paymentDate;
+
+    // 2️⃣ Calculate remaining
+    rent.remainingBalance = Math.max(0, rent.totalPayable - rent.totalPaid);
+
+    // 3️⃣ Update payment status
+    if (rent.totalPaid >= rent.totalPayable) {
+      rent.paymentStatus = "Paid";
+    } else if (rent.totalPaid > 0) {
+      rent.paymentStatus = "Partially Paid";
+    } else {
+      rent.paymentStatus = "Pending";
+    }
+
+    // 4️⃣ Handle overpayment (advance)
+    if (rent.totalPaid > rent.totalPayable) {
+      this.carryForwardAmount = rent.totalPaid - rent.totalPayable;
+      rent.remainingBalance = 0;
+    }
+
+    // 5️⃣ Add payment reference (avoid duplicates)
+    if (!rent.payments.some((p) => p.toString() === this._id?.toString())) {
+      rent.payments.push(this._id);
+    }
+
     await rent.save();
+    next();
+  } catch (err) {
+    console.error("❌ Payment pre-save error:", err);
+    next(err);
   }
-  next();
 });
 
 export default mongoose.model("Payment", paymentSchema);

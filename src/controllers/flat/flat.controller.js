@@ -97,8 +97,10 @@ export const createFlat = asyncHandler(async (req, res) => {
 
     // ✅ Step 7: Handle Flat Image (from S3)
     let flatImage = null;
-    if (req.s3Uploads && req.s3Uploads.flatImage?.length) {
-      flatImage = req.s3Uploads.flatImage[0].url;
+    if (req.s3Uploads && req.s3Uploads.flatImage) {
+      flatImage = Array.isArray(req.s3Uploads.flatImage)
+        ? req.s3Uploads.flatImage[0].url
+        : req.s3Uploads.flatImage.url;
     }
 
     // ✅ Step 8: Create Flat
@@ -134,10 +136,42 @@ export const createFlat = asyncHandler(async (req, res) => {
     buildingRecord.flats.push(newFlat._id);
     await buildingRecord.updateFlatStats();
 
-    // ✅ Step 10: Return Success Response
+    // ✅ Step 10: Return Success Response with complete flat details
+    const flatResponse = {
+      _id: newFlat._id,
+      building: newFlat.building,
+      owner: newFlat.owner,
+      manager: newFlat.manager,
+      floorNumber: newFlat.floorNumber,
+      flatNumber: newFlat.flatNumber,
+      flatType: newFlat.flatType,
+      layoutDetails: newFlat.layoutDetails,
+      areaInSqFt: newFlat.areaInSqFt,
+      rent: newFlat.rent,
+      securityDeposit: newFlat.securityDeposit,
+      rentNegotiable: newFlat.rentNegotiable,
+      maintenanceCharges: newFlat.maintenanceCharges,
+      membersAllowed: newFlat.membersAllowed,
+      preferences: newFlat.preferences,
+      electricity: newFlat.electricity,
+      water: newFlat.water,
+      appliances: newFlat.appliances,
+      kitchenAppliances: newFlat.kitchenAppliances,
+      furnitureItems: newFlat.furnitureItems,
+      entertainment: newFlat.entertainment,
+      decorations: newFlat.decorations,
+      securityItems: newFlat.securityItems,
+      otherItems: newFlat.otherItems,
+      flatImage: newFlat.flatImage,
+      isAvailable: newFlat.isAvailable,
+      tenant: newFlat.tenant,
+      createdAt: newFlat.createdAt,
+      updatedAt: newFlat.updatedAt,
+    };
+
     return res
       .status(201)
-      .json(ApiResponse.success("Flat created successfully", newFlat));
+      .json(ApiResponse.success(flatResponse, "Flat created successfully"));
   } catch (error) {
     console.error("❌ Error creating flat:", error);
     return res
@@ -194,13 +228,41 @@ const updateFlat = asyncHandler(async (req, res) => {
 
     // ✅ Handle image update if new one uploaded
     let flatImage = flat.flatImage;
-    if (req.s3Uploads && req.s3Uploads.flatImage?.length) {
-      flatImage = req.s3Uploads.flatImage[0].url;
+    if (req.s3Uploads && req.s3Uploads.flatImage) {
+      flatImage = Array.isArray(req.s3Uploads.flatImage)
+        ? req.s3Uploads.flatImage[0].url
+        : req.s3Uploads.flatImage.url;
+    }
+
+    // ✅ Parse JSON fields if they come from form-data
+    const parsedBody = { ...req.body };
+    const jsonFields = [
+      'layoutDetails', 'preferences', 'electricity', 'water', 
+      'appliances', 'kitchenAppliances', 'furnitureItems', 
+      'entertainment', 'decorations', 'securityItems', 'otherItems'
+    ];
+    
+    jsonFields.forEach(field => {
+      if (parsedBody[field]) {
+        parsedBody[field] = parseMaybeJSON(parsedBody[field]);
+      }
+    });
+
+    // ✅ Coerce numeric/boolean fields
+    if (parsedBody.areaInSqFt !== undefined) parsedBody.areaInSqFt = Number(parsedBody.areaInSqFt);
+    if (parsedBody.rent !== undefined) parsedBody.rent = Number(parsedBody.rent);
+    if (parsedBody.securityDeposit !== undefined) parsedBody.securityDeposit = Number(parsedBody.securityDeposit);
+    if (parsedBody.maintenanceCharges !== undefined) parsedBody.maintenanceCharges = Number(parsedBody.maintenanceCharges);
+    if (parsedBody.membersAllowed !== undefined) parsedBody.membersAllowed = Number(parsedBody.membersAllowed);
+    if (parsedBody.floorNumber !== undefined) parsedBody.floorNumber = Number(parsedBody.floorNumber);
+    if (parsedBody.membersAllowed && parsedBody.membersAllowed < 1) parsedBody.membersAllowed = 1;
+    if (parsedBody.rentNegotiable !== undefined) {
+      parsedBody.rentNegotiable = parsedBody.rentNegotiable === 'true' || parsedBody.rentNegotiable === true;
     }
 
     // ✅ Update data
     const updatedData = {
-      ...req.body,
+      ...parsedBody,
       flatImage,
     };
 
@@ -211,7 +273,7 @@ const updateFlat = asyncHandler(async (req, res) => {
 
     return res
       .status(200)
-      .json(ApiResponse.success("Flat updated successfully", updatedFlat));
+      .json(ApiResponse.success(updatedFlat, "Flat updated successfully"));
   } catch (error) {
     console.error("❌ Error updating flat:", error);
     return res

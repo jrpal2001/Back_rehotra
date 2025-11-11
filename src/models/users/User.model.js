@@ -42,7 +42,6 @@ const UserSchema = new Schema(
       ifscCode: String,
       accountHolderName: String,
       upiId: String,
-      qrCode: String,
       signature: String,
     },
 

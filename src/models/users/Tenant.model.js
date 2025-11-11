@@ -1,60 +1,67 @@
 import { User } from "./User.model.js";
 import mongoose from "mongoose";
 
-const familyRelations = [
-  // Immediate Family
-  "Father", "Mother", "Son", "Daughter", "Brother", "Sister", "Wife", "Husband",
+// const familyRelations = [
+//   // Immediate Family
+//   "Father", "Mother", "Son", "Daughter", "Brother", "Sister", "Wife", "Husband",
 
-  // Extended Family
-  "Grandfather", "Grandmother", "Grandson", "Granddaughter",
+//   // Extended Family
+//   "Grandfather", "Grandmother", "Grandson", "Granddaughter",
 
-  // In-laws
-  "Father-in-law", "Mother-in-law", "Son-in-law", "Daughter-in-law",
-  "Brother-in-law", "Sister-in-law", "Co-brother", "Co-sister",
+//   // In-laws
+//   "Father-in-law", "Mother-in-law", "Son-in-law", "Daughter-in-law",
+//   "Brother-in-law", "Sister-in-law", "Co-brother", "Co-sister",
 
-  // Nephews, Nieces, Cousins
-  "Nephew", "Niece", "Cousin", "Cousin-in-law",
+//   // Nephews, Nieces, Cousins
+//   "Nephew", "Niece", "Cousin", "Cousin-in-law",
 
-  // Uncles & Aunts
-  "Uncle", "Aunt", "Great-uncle", "Great-aunt",
+//   // Uncles & Aunts
+//   "Uncle", "Aunt", "Great-uncle", "Great-aunt",
 
-  // Step Family
-  "Stepfather", "Stepmother", "Stepson", "Stepdaughter", "Stepbrother", "Stepsister",
+//   // Step Family
+//   "Stepfather", "Stepmother", "Stepson", "Stepdaughter", "Stepbrother", "Stepsister",
 
-  // Adoptive / Foster / Guardian
-  "Adoptive father", "Adoptive mother", "Adoptive child",
-  "Foster parent", "Foster child", "Guardian", "Ward",
+//   // Adoptive / Foster / Guardian
+//   "Adoptive father", "Adoptive mother", "Adoptive child",
+//   "Foster parent", "Foster child", "Guardian", "Ward",
 
-  // Other social relations
-  "Godparent", "Godchild", "Family friend", "Companion", "Caretaker",
+//   // Other social relations
+//   "Godparent", "Godchild", "Family friend", "Companion", "Caretaker",
 
-  // Romantic / Partner types
-  "Fiancé", "Fiancée", "Boyfriend", "Girlfriend", "Partner", "Spouse",
+//   // Romantic / Partner types
+//   "Fiancé", "Fiancée", "Boyfriend", "Girlfriend", "Partner", "Spouse",
 
-  // Others / Misc
-  "Ex-husband", "Ex-wife", "Other"
-];
+//   // Others / Misc
+//   "Ex-husband", "Ex-wife", "Other"
+// ];
 
 const TenantSchema = new mongoose.Schema(
   {
-    // 🏢 Interlinks
-    owner: { type: mongoose.Schema.Types.ObjectId, ref: "Owner", required: true },
+    // 🏢 Interlinks (optional during creation, can be assigned later)
+    owner: { type: mongoose.Schema.Types.ObjectId, ref: "Owner", default: null },
     manager: { type: mongoose.Schema.Types.ObjectId, ref: "Manager", default: null },
-    building: { type: mongoose.Schema.Types.ObjectId, ref: "Building", required: true },
-    flat: { type: mongoose.Schema.Types.ObjectId, ref: "Flat", required: true },
+    building: { type: mongoose.Schema.Types.ObjectId, ref: "Building", default: null },
+    flat: { type: mongoose.Schema.Types.ObjectId, ref: "Flat", default: null },
+    
+    // 👤 Marital Status (used for bachelor-sharing rules)
+    maritalStatus: {
+      type: String,
+      enum: ["Bachelor", "Family"],
+      default: null,
+    },
 
     // 🧾 Work Info
     workAddress: { type: String, trim: true, default: null },
 
     // 👨‍👩‍👧‍👦 Family Details
-    familyDetails: [
-      {
-        name: { type: String, trim: true },
-        relation: { type: String, enum: familyRelations },
-        phone: { type: String, trim: true },
-        familyPhoto: { type: String, default: null },
-      },
-    ],
+    // familyDetails: [
+    //   {
+    //     name: { type: String, trim: true },
+    //     relation: { type: String, enum: familyRelations },
+    //     phone: { type: String, trim: true },
+    //     familyPhoto: { type: String, default: null },
+    //   },
+    // ],
 
     // 📞 Emergency Contact
     emergencyContact: {
@@ -63,46 +70,70 @@ const TenantSchema = new mongoose.Schema(
       phone: { type: String, trim: true },
     },
 
-    // 💰 Rent & Lease Info
-    rentAmount: { type: Number, required: true },
-    leaseStart: { type: Date, required: true },
-    leaseEnd: { type: Date, required: true },
-    rentDueDay: { type: Number, default: 5 }, // rent due on 5th by default
+    // 💰 Rent & Lease Info (set only when assigned to flat)
+    rentAmount: { type: Number },
+    leaseStart: { type: Date },
+    leaseEnd: { type: Date },
+    rentDueDay: { type: Number }, // rent due day (e.g., 5th of month)
 
-    // 💵 Security Deposit (auto from Flat)
+    // 💵 Security Deposit (auto from Flat when assigned)
     securityDeposit: {
-      totalDeposit: { type: Number, required: true, default: 0 }, // auto-filled from Flat
-      paidDeposit: { type: Number, default: 0 },
-      remainingDeposit: { type: Number, default: 0 },
+      totalDeposit: { type: Number },
+      paidDeposit: { type: Number },
+      remainingDeposit: { type: Number },
     },
 
     // 🧾 Rent Payment Tracking
     rentHistory: [{ type: mongoose.Schema.Types.ObjectId, ref: "Rent" }],
 
-    // 🚘 Parking Info
+    // 🚘 Parking Info (set when assigned to flat)
     parking: {
-      car: { type: Boolean, default: false },
-      bike: { type: Boolean, default: false },
-      auto: { type: Boolean, default: false },
+      car: { type: Boolean },
+      bike: { type: Boolean },
+      auto: { type: Boolean },
     },
 
-    // 🏠 Stay Info
-    totalMembers: { type: Number, default: 1 },
-    petsAllowed: { type: Boolean, default: false },
+    // 🏠 Stay Info (set when assigned to flat)
+    totalMembers: { type: Number },
+    petsAllowed: { type: Boolean },
     foodPreference: {
       type: String,
       enum: ["No Preference", "Vegetarian", "Non-Vegetarian", "Vegan"],
-      default: "No Preference",
     },
 
-    // ⚙️ Status
-    isActiveTenant: { type: Boolean, default: true },
+    // ⚙️ Status (set when assigned to flat)
+    isActiveTenant: { type: Boolean, default: false }, // false until assigned to flat
     rentStatus: {
       type: String,
       enum: ["Pending", "Paid", "Overdue", "Late Paid"],
-      default: "Pending",
     },
+
+    conditions: {
+    rentIncreaseAfterMonths: { type: Number },
+    rentIncreaseType: { type: String, enum: ["Flat", "Percent"] },
+    rentIncreaseValue: { type: Number }, // e.g., 500 or 5%
+    paymentMode: { type: String, enum: ["Prepaid", "Postpaid"] },
+    advanceAmount: { type: Number },
+    advanceDate: { type: Date },
+    moveInDate: { type: Date },
+    rentStartDate: { type: Date },
+    leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
+    lastIncreaseDate: { type: Date }, // track last rent hike date
+    },
+
+    rentIncreaseHistory: [
+    {
+    previousRent: { type: Number },
+    newRent: { type: Number },
+    increaseType: { type: String, enum: ["Percent", "Flat"] },
+    increaseValue: { type: Number },
+    increasedOn: { type: Date, default: Date.now },
+    },
+   ],
+
   },
+
+  
   { timestamps: true }
 );
 

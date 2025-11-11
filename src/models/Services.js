@@ -12,9 +12,6 @@ const serviceSchema = new Schema(
     phoneNumber: {
       type: String,
       required: true,
-      unique: true,
-      sparse: true,
-      index: true,
       trim: true,
     },
     dateOfBirth: {

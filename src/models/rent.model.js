@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import moment from "moment"; // 📦 for date calculations
 const { Schema } = mongoose;
 
 const rentSchema = new Schema(
@@ -24,10 +25,10 @@ const rentSchema = new Schema(
     rentEndDate: { type: Date, required: true },
 
     // 💰 Rent details
-    baseRent: { type: Number, required: true }, // e.g. ₹19,900
-    previousBalance: { type: Number, default: 0 }, // unpaid from last month
-    expenses: { type: Number, default: 0 }, // maintenance, services, etc.
-    totalPayable: { type: Number, default: 0 }, // auto-calculated
+    baseRent: { type: Number, required: true },
+    previousBalance: { type: Number, default: 0 },
+    expenses: { type: Number, default: 0 },
+    totalPayable: { type: Number, default: 0 },
 
     // 📅 Payment tracking
     totalPaid: { type: Number, default: 0 },
@@ -38,12 +39,12 @@ const rentSchema = new Schema(
       default: "Pending",
     },
 
-    // 📆 Due and delay info
+    // 📆 Due & delay info
     rentDueDate: { type: Date, required: true },
     lastPaymentDate: { type: Date, default: null },
     delayDays: { type: Number, default: 0 },
 
-    // 📜 Notes
+    // 🧾 Notes
     remarks: { type: String, trim: true },
 
     // 💳 Linked payments
@@ -52,28 +53,95 @@ const rentSchema = new Schema(
   { timestamps: true }
 );
 
-// ✅ Index to ensure unique record per tenant per month
-rentSchema.index({ tenant: 1, month: 1, year: 1 }, { unique: true });
+//
+// ✅ Index (not unique — allows multiple payments per month)
+//
+rentSchema.index({ tenant: 1, month: 1, year: 1 });
 
-// 🧠 Auto calculations before saving
+//
+// 🧠 Step 1: Core calculations before saving
+//
 rentSchema.pre("save", function (next) {
-  // calculate total payable
-  this.totalPayable = this.baseRent + this.previousBalance + this.expenses;
-  // calculate remaining
-  this.remainingBalance = Math.max(0, this.totalPayable - this.totalPaid);
+  try {
+    // Calculate total payable (base + previous + expenses)
+    this.totalPayable = this.baseRent + this.previousBalance + this.expenses;
 
-  // update payment status
-  if (this.totalPaid >= this.totalPayable) this.paymentStatus = "Paid";
-  else if (this.totalPaid > 0) this.paymentStatus = "Partially Paid";
-  else this.paymentStatus = "Pending";
+    // Remaining balance logic
+    this.remainingBalance = Math.max(0, this.totalPayable - this.totalPaid);
 
-  // delay calculation
-  if (this.lastPaymentDate && this.rentDueDate) {
-    const diff = this.lastPaymentDate - this.rentDueDate;
-    this.delayDays = diff > 0 ? Math.ceil(diff / (1000 * 60 * 60 * 24)) : 0;
+    // Update payment status
+    if (this.totalPaid >= this.totalPayable) this.paymentStatus = "Paid";
+    else if (this.totalPaid > 0) this.paymentStatus = "Partially Paid";
+    else this.paymentStatus = "Pending";
+
+    // Delay days (if rent was paid after due date)
+    if (this.lastPaymentDate && this.rentDueDate) {
+      const diff = this.lastPaymentDate - this.rentDueDate;
+      this.delayDays = diff > 0 ? Math.ceil(diff / (1000 * 60 * 60 * 24)) : 0;
+    }
+
+    next();
+  } catch (err) {
+    console.error("❌ Rent pre-save calc error:", err);
+    next(err);
   }
+});
 
-  next();
+//
+// ⚡ Step 2: Auto Rent Increase Logic (applied when saving a new rent or monthly refresh)
+//
+rentSchema.pre("save", async function (next) {
+  try {
+    const Tenant = mongoose.model("Tenant");
+    const tenant = await Tenant.findById(this.tenant);
+    if (!tenant || !tenant.conditions) return next();
+
+    const {
+      rentIncreaseAfterMonths,
+      rentStartDate,
+      lastIncreaseDate,
+      rentIncreaseType,
+      rentIncreaseValue,
+    } = tenant.conditions;
+
+    // Calculate months since last increase
+    const lastDate = lastIncreaseDate || rentStartDate;
+    const monthsPassed = moment().diff(moment(lastDate), "months");
+
+    if (monthsPassed >= rentIncreaseAfterMonths) {
+      // Import helper only when needed (avoids circular import)
+      const { calculateRentIncrease } = await import("../utils/rentUtils.js");
+
+      const previousRent = tenant.rentAmount;
+      const newRent = calculateRentIncrease(tenant);
+
+      // ✅ Apply updated rent to this month's record
+      this.baseRent = newRent;
+
+      // ✅ Record rent change history
+      const rentIncreaseRecord = {
+        previousRent,
+        newRent,
+        increaseType: rentIncreaseType,
+        increaseValue: rentIncreaseValue,
+        increasedOn: new Date(),
+      };
+
+      // ✅ Update tenant directly (atomic update)
+      await Tenant.findByIdAndUpdate(tenant._id, {
+        $set: {
+          rentAmount: newRent,
+          "conditions.lastIncreaseDate": new Date(),
+        },
+        $push: { rentIncreaseHistory: rentIncreaseRecord },
+      });
+    }
+
+    next();
+  } catch (err) {
+    console.error("❌ Rent auto-increase error:", err);
+    next(err);
+  }
 });
 
 export default mongoose.model("Rent", rentSchema);

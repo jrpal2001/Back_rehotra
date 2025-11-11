@@ -1,0 +1,256 @@
+import moment from "moment";
+import Rent from "../models/rent.model.js";
+import Payment from "../models/payment.model.js";
+import { Tenant } from "../models/users/Tenant.model.js";
+import ApiResponse from "../utils/ApiResponse.js";
+
+/* ============================================================
+   🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
+============================================================ */
+function makePeriod(tenant, baseDate = new Date()) {
+  const mode = tenant?.conditions?.paymentMode || "Postpaid";
+  const m = moment(baseDate);
+
+  // Prepaid means rent period starts from next month
+  const start =
+    mode === "Prepaid"
+      ? m.clone().add(1, "month").startOf("month")
+      : m.clone().startOf("month");
+
+  const end = start.clone().endOf("month");
+  const dueDay = tenant?.rentDueDay || 5;
+
+  return {
+    month: start.format("MMMM"),
+    year: start.year(),
+    rentStartDate: start.toDate(),
+    rentEndDate: end.toDate(),
+    rentDueDate: start.clone().date(dueDay).toDate(),
+  };
+}
+
+/* ============================================================
+   🏠 Ensure rent doc exists (for current month)
+============================================================ */
+async function ensureCurrentRent(tenantId, baseDate = new Date()) {
+  const tenant = await Tenant.findById(tenantId)
+    .populate("flat building owner manager")
+    .exec();
+  if (!tenant) throw new Error("Tenant not found");
+
+  const period = makePeriod(tenant, baseDate);
+
+  let rent = await Rent.findOne({
+    tenant: tenant._id,
+    month: period.month,
+    year: period.year,
+  });
+
+  if (!rent) {
+    rent = await Rent.create({
+      tenant: tenant._id,
+      flat: tenant.flat,
+      building: tenant.building,
+      owner: tenant.owner,
+      manager: tenant.manager || null,
+      ...period,
+      baseRent: tenant.rentAmount,
+      previousBalance: 0,
+      expenses: 0,
+      totalPaid: 0,
+      totalPayable: tenant.rentAmount,
+      remainingBalance: tenant.rentAmount,
+      paymentStatus: "Pending",
+    });
+  }
+
+  return rent;
+}
+
+/* ============================================================
+   ✅ HTTP: Ensure Current Rent API
+============================================================ */
+export const ensureCurrentRentHttp = async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const rent = await ensureCurrentRent(tenantId, new Date());
+    return res
+      .status(200)
+      .json(ApiResponse.success("Current rent ensured successfully", rent));
+  } catch (err) {
+    console.error("❌ ensureCurrentRentHttp error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to ensure current rent", err.message));
+  }
+};
+
+/* ============================================================
+   💰 Add Payment API
+============================================================ */
+export const addPayment = async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const {
+      amount,
+      paymentMethod,
+      paymentDate,
+      remarks,
+      transactionId,
+      rentId,
+    } = req.body;
+
+    if (!amount || !paymentMethod)
+      return res
+        .status(400)
+        .json(ApiResponse.error("Amount and paymentMethod are required."));
+
+    // ✅ Fetch or ensure rent
+    let rent = rentId ? await Rent.findById(rentId) : null;
+    if (!rent)
+      rent = await ensureCurrentRent(tenantId, paymentDate || new Date());
+
+    // ✅ Role validation
+    const user = req.user;
+    const isOwner = user?.role === "Owner" && String(rent.owner) === String(user._id);
+    const isManager =
+      user?.role === "Manager" && String(rent.manager) === String(user._id);
+    if (!isOwner && !isManager)
+      return res
+        .status(403)
+        .json(ApiResponse.error("Not authorized to record this payment."));
+
+    // ✅ Create payment
+    const payment = await Payment.create({
+      rent: rent._id,
+      tenant: rent.tenant,
+      flat: rent.flat,
+      building: rent.building,
+      owner: rent.owner,
+      manager: isManager ? user._id : null,
+      amount: Number(amount),
+      paymentMethod,
+      paymentDate: paymentDate || new Date(),
+      transactionId: transactionId || null,
+      remarks: remarks || "",
+      receivedBy: isOwner ? "Owner" : "Manager",
+    });
+
+    // ✅ Update totals
+    rent.totalPaid += Number(amount);
+    rent.remainingBalance = Math.max(0, rent.totalPayable - rent.totalPaid);
+    rent.paymentStatus =
+      rent.remainingBalance <= 0 ? "Paid" : "PartiallyPaid";
+    await rent.save();
+
+    const updatedRent = await Rent.findById(rent._id).populate("payments");
+
+    return res.status(201).json(
+      ApiResponse.success("Payment recorded successfully", {
+        rent: updatedRent,
+        payment,
+      })
+    );
+  } catch (err) {
+    console.error("❌ addPayment error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to add payment", err.message));
+  }
+};
+
+/* ============================================================
+   🔁 Generate Next Month Rent
+============================================================ */
+export const generateNextMonthRent = async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const baseDate = req.body.baseDate || new Date();
+    const tenant = await Tenant.findById(tenantId).exec();
+
+    if (!tenant)
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+
+    // ✅ Calculate next period
+    const currentPeriod = makePeriod(tenant, baseDate);
+    const nextStart = moment(currentPeriod.rentStartDate).add(1, "month").toDate();
+    const nextPeriod = makePeriod(tenant, nextStart);
+
+    // Prevent duplicates
+    const existingRent = await Rent.findOne({
+      tenant: tenantId,
+      month: nextPeriod.month,
+      year: nextPeriod.year,
+    });
+    if (existingRent)
+      return res
+        .status(200)
+        .json(ApiResponse.success("Next month's rent already exists", existingRent));
+
+    // ✅ Carry forward unpaid / adjust advance
+    const lastMonth = moment(nextStart).subtract(1, "month");
+    const lastRent = await Rent.findOne({
+      tenant: tenantId,
+      month: lastMonth.format("MMMM"),
+      year: lastMonth.year(),
+    });
+
+    let previousBalance = 0;
+    let adjustedBaseRent = tenant.rentAmount;
+
+    if (lastRent) {
+      if (lastRent.remainingBalance > 0)
+        previousBalance = lastRent.remainingBalance;
+    }
+
+    // ✅ Create next month rent
+    const newRent = await Rent.create({
+      tenant: tenant._id,
+      flat: tenant.flat,
+      building: tenant.building,
+      owner: tenant.owner,
+      manager: tenant.manager || null,
+      ...nextPeriod,
+      baseRent: adjustedBaseRent,
+      previousBalance,
+      expenses: 0,
+      totalPaid: 0,
+      totalPayable: adjustedBaseRent + previousBalance,
+      remainingBalance: adjustedBaseRent + previousBalance,
+      paymentStatus: "Pending",
+    });
+
+    return res
+      .status(201)
+      .json(ApiResponse.success("Next month's rent generated", newRent));
+  } catch (err) {
+    console.error("❌ generateNextMonthRent error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to generate next rent", err.message));
+  }
+};
+
+/* ============================================================
+   📅 Get Current Rent
+============================================================ */
+export const getCurrentRent = async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const rent = await ensureCurrentRent(tenantId, new Date());
+    const populated = await Rent.findById(rent._id).populate("payments");
+    return res.status(200).json(ApiResponse.success("Current rent", populated));
+  } catch (err) {
+    console.error("❌ getCurrentRent error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch current rent", err.message));
+  }
+};
+
+export const rentController = {
+  ensureCurrentRentHttp,
+  addPayment,
+  generateNextMonthRent,
+  getCurrentRent,
+};

@@ -1,12 +1,17 @@
 import dotenv from 'dotenv';
 import connectDB from './src/config/db.js';
 import app from './src/app.js';
+import { startRentCron } from './src/utils/cron/rentCron.js';
 
 dotenv.config();
 
 const startServer = async () => {
   try {
     await connectDB();
+
+    // ✅ 2. Start your cron job AFTER DB connection
+    startRentCron(); 
+    console.log("🕒 Rent cron initialized successfully.");
 
     const port = process.env.PORT || 5000;
 

@@ -30,7 +30,25 @@ const createBuilding = asyncHandler(async (req, res) => {
       numberOfFloors,
       flatsPerFloor,
       amenities,
+      utilities,
     } = req.body;
+
+    // 🧩 Parse amenities and utilities if they're JSON strings (from form-data)
+    let parsedAmenities = {};
+    let parsedUtilities = {};
+
+    try {
+      if (amenities) {
+        parsedAmenities = typeof amenities === 'string' ? JSON.parse(amenities) : amenities;
+      }
+      if (utilities) {
+        parsedUtilities = typeof utilities === 'string' ? JSON.parse(utilities) : utilities;
+      }
+    } catch (parseError) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Invalid JSON format for amenities or utilities"));
+    }
 
     // ✅ Validate required fields
     if (
@@ -49,9 +67,17 @@ const createBuilding = asyncHandler(async (req, res) => {
     }
 
     // 📸 Handle S3 upload if exists
+    console.log("🔍 S3 Uploads:", JSON.stringify(req.s3Uploads, null, 2));
+    console.log("🔍 Files:", req.files);
+    
     let buildingImage = null;
-    if (req.s3Uploads && req.s3Uploads.buildingImage?.length) {
-      buildingImage = req.s3Uploads.buildingImage[0].url;
+    if (req.s3Uploads && req.s3Uploads.buildingImage) {
+      buildingImage = Array.isArray(req.s3Uploads.buildingImage)
+        ? req.s3Uploads.buildingImage[0].url
+        : req.s3Uploads.buildingImage.url;
+      console.log("✅ Building image URL:", buildingImage);
+    } else {
+      console.log("❌ No buildingImage found in req.s3Uploads");
     }
 
     // 🏗️ Create Building instance
@@ -68,20 +94,35 @@ const createBuilding = asyncHandler(async (req, res) => {
       buildingLocation,
       numberOfFloors: Number(numberOfFloors),
       flatsPerFloor: flatsPerFloor ? Number(flatsPerFloor) : 0,
-      amenities: amenities || {},
+      amenities: parsedAmenities,
+      utilities: parsedUtilities,
     });
 
     // 🚀 Save to DB (triggers pre('save') hook → auto floors generation)
     await newBuilding.save();
 
-    // 🧾 Success response
+    // 🧾 Success response with complete building details
     return res.status(201).json(
-      ApiResponse.success("Building created successfully", {
+      ApiResponse.success({
         buildingId: newBuilding._id,
         buildingName: newBuilding.buildingName,
+        phoneNumber: newBuilding.phoneNumber,
+        buildingImage: newBuilding.buildingImage,
+        buildingAddress: newBuilding.buildingAddress,
+        buildingCity: newBuilding.buildingCity,
+        buildingState: newBuilding.buildingState,
+        buildingPinCode: newBuilding.buildingPinCode,
+        buildingLocation: newBuilding.buildingLocation,
         numberOfFloors: newBuilding.numberOfFloors,
+        flatsPerFloor: newBuilding.flatsPerFloor,
+        amenities: newBuilding.amenities,
+        utilities: newBuilding.utilities,
         floors: newBuilding.floors,
-      })
+        owner: newBuilding.owner,
+        manager: newBuilding.manager,
+        isActive: newBuilding.isActive,
+        createdAt: newBuilding.createdAt,
+      }, "Building created successfully")
     );
   } catch (error) {
     console.error("❌ Error creating building:", error);
@@ -149,8 +190,31 @@ const updateBuilding = asyncHandler(async (req, res) => {
     }
 
     // 🪣 3️⃣ Handle new S3 image upload if provided
-    if (req.s3Uploads && req.s3Uploads.buildingImage?.length) {
-      req.body.buildingImage = req.s3Uploads.buildingImage[0].url;
+    if (req.s3Uploads && req.s3Uploads.buildingImage) {
+      req.body.buildingImage = Array.isArray(req.s3Uploads.buildingImage)
+        ? req.s3Uploads.buildingImage[0].url
+        : req.s3Uploads.buildingImage.url;
+    }
+
+    // 🧩 Parse amenities and utilities if they're JSON strings (from form-data)
+    if (req.body.amenities && typeof req.body.amenities === 'string') {
+      try {
+        req.body.amenities = JSON.parse(req.body.amenities);
+      } catch (parseError) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Invalid JSON format for amenities"));
+      }
+    }
+
+    if (req.body.utilities && typeof req.body.utilities === 'string') {
+      try {
+        req.body.utilities = JSON.parse(req.body.utilities);
+      } catch (parseError) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Invalid JSON format for utilities"));
+      }
     }
 
     // 🧹 4️⃣ Disallow updating immutable fields
@@ -177,7 +241,7 @@ const updateBuilding = asyncHandler(async (req, res) => {
     // ✅ 6️⃣ Success response
     return res
       .status(200)
-      .json(ApiResponse.success("Building updated successfully", updatedBuilding));
+      .json(ApiResponse.success(updatedBuilding, "Building updated successfully"));
   } catch (error) {
     console.error("❌ Error updating building:", error);
     return res

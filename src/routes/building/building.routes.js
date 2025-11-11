@@ -7,8 +7,8 @@ import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 const router = express.Router();
 
 // Building Routes
-router.route("/").post(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.createBuilding)
-    .get(verifyJWT, buildingController.getBuilding);
+router.route("/").post(verifyJWT,upload.any(),uploadManagerDocsToS3,buildingController.createBuilding)
+  .get(verifyJWT,buildingController.getBuilding);
 
 router.get("/owner", verifyJWT, buildingController.getBuildingbyowner);    
 

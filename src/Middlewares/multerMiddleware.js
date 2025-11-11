@@ -15,13 +15,29 @@ const allowedTypes = [
   "image/jpeg",
   "image/png",
   "image/jpg",
+  "image/webp",
+  "image/gif",
+  "image/bmp",
+  "image/svg+xml",
   "application/pdf",
 ];
 
 // ====== 4️⃣ File filter for security ======
 const fileFilter = (req, file, cb) => {
-  if (allowedTypes.includes(file.mimetype)) cb(null, true);
-  else cb(new Error("Invalid file type. Only JPG, PNG, and PDF are allowed."), false);
+  console.log("📎 File received:", {
+    fieldname: file.fieldname,
+    originalname: file.originalname,
+    mimetype: file.mimetype,
+    size: file.size
+  });
+  
+  if (allowedTypes.includes(file.mimetype)) {
+    console.log("✅ File accepted:", file.originalname);
+    cb(null, true);
+  } else {
+    console.log("❌ File rejected:", file.mimetype, "- Not in allowed types");
+    cb(new Error(`Invalid file type: ${file.mimetype}. Only JPG, PNG, WEBP, GIF, SVG, and PDF are allowed.`), false);
+  }
 };
 
 // ====== 5️⃣ Multer configuration ======

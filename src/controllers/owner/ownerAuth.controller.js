@@ -56,19 +56,25 @@ const ownerProfile = asyncHandler(async (req, res) => {
 
 
 const ownerEditProfile = asyncHandler(async (req, res) => {
-  // ✅ Get owner ID from authenticated user (more secure than params)
-  const ownerId = req.user?._id;
+  const { id } = req.params; // ✅ Get ID from URL
+  const user = req.user; // ✅ Authenticated user (from JWT)
 
-  if (!ownerId) {
+  // ✅ Step 1: Authentication check
+  if (!user?._id) {
     throw new ApiError(401, "Unauthorized - Please login first");
   }
 
-  // ✅ Ensure user is an owner
-  if (req.user.role !== "Owner" && req.user.role?.toLowerCase() !== "owner") {
+  // ✅ Step 2: Role validation
+  if (user.role !== "Owner" && user.role?.toLowerCase() !== "owner") {
     throw new ApiError(403, "Access denied - Only owners can update owner profiles");
   }
 
-  // ✅ Get validated data from request
+  // ✅ Step 3: Ensure user can only update their own profile
+  if (user._id.toString() !== id.toString()) {
+    throw new ApiError(403, "Access denied - You can only update your own profile");
+  }
+
+  // ✅ Step 4: Extract and sanitize body
   const {
     fullName,
     phone,
@@ -89,24 +95,24 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
     bankDetails,
   } = req.validatedBody || req.body;
 
-  // ✅ Find the owner
-  const owner = await Owner.findById(ownerId);
+  // ✅ Step 5: Find owner in DB
+  const owner = await Owner.findById(id);
   if (!owner) {
     throw new ApiError(404, "Owner not found");
   }
 
-  // ✅ Check if phone number is being updated and if it's already taken
+  // ✅ Step 6: Check for duplicate phone number
   if (phone && phone !== owner.phone) {
     const existingOwner = await Owner.findOne({ phone });
-    if (existingOwner && existingOwner._id.toString() !== ownerId.toString()) {
+    if (existingOwner && existingOwner._id.toString() !== id.toString()) {
       throw new ApiError(409, "Phone number already exists");
     }
   }
 
-  // ✅ Build update object with only provided fields
+  // ✅ Step 7: Build update object
   const updateData = {};
 
-  // Basic fields
+  // Basic info
   if (fullName !== undefined) updateData.fullName = fullName.trim();
   if (phone !== undefined) updateData.phone = phone.trim();
   if (email !== undefined) updateData.email = email ? email.toLowerCase().trim() : email;
@@ -117,7 +123,7 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
   if (dateOfBirth !== undefined) updateData.dateOfBirth = dateOfBirth || null;
   if (education !== undefined) updateData.education = education ? education.trim() : education;
   if (occupation !== undefined) updateData.occupation = occupation ? occupation.trim() : occupation;
-  
+
   // Identity proofs
   if (idProof !== undefined) updateData.idProof = idProof || null;
   if (addressProof !== undefined) updateData.addressProof = addressProof || null;
@@ -126,7 +132,7 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
   if (profilePhoto !== undefined) updateData.profilePhoto = profilePhoto || null;
   if (rehotraID !== undefined) updateData.rehotraID = rehotraID || null;
 
-  // ✅ Handle nested bankDetails object
+  // ✅ Bank details
   if (bankDetails !== undefined) {
     updateData.bankDetails = {
       ...(owner.bankDetails || {}),
@@ -135,42 +141,59 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
       ...(bankDetails.ifscCode !== undefined && { ifscCode: bankDetails.ifscCode || null }),
       ...(bankDetails.accountHolderName !== undefined && { accountHolderName: bankDetails.accountHolderName || null }),
       ...(bankDetails.upiId !== undefined && { upiId: bankDetails.upiId || null }),
-      ...(bankDetails.qrCode !== undefined && { qrCode: bankDetails.qrCode || null }),
       ...(bankDetails.signature !== undefined && { signature: bankDetails.signature || null }),
     };
   }
 
-  // ✅ Handle S3 uploaded files if present
+  // ✅ Step 8: Handle S3 file uploads (supports nested keys)
   const uploads = req.s3Uploads || {};
-  if (uploads.idProof?.url) updateData.idProof = uploads.idProof.url;
-  if (uploads.addressProof?.url) updateData.addressProof = uploads.addressProof.url;
-  if (uploads.pancaCard?.url) updateData.panCard = uploads.pancaCard.url;
-  if (uploads.profilePhoto?.url) updateData.profilePhoto = uploads.profilePhoto.url;
-  if (uploads.signature?.url) {
-    updateData.bankDetails = {
-      ...(updateData.bankDetails || owner.bankDetails || {}),
-      signature: uploads.signature.url,
-    };
+  console.log("🚀 ~ req.s3Uploads:", JSON.stringify(uploads, null, 2));
+
+  for (const [key, value] of Object.entries(uploads)) {
+    // Handle nested bankDetails object (from middleware)
+    if (key === "bankDetails" && typeof value === "object" && !value.url) {
+      // Iterate through nested fields (e.g., signature, etc.)
+      for (const [nestedKey, nestedFile] of Object.entries(value)) {
+        if (nestedFile?.url) {
+          updateData.bankDetails = {
+            ...(owner.bankDetails || {}),
+            ...(updateData.bankDetails || {}),
+            [nestedKey]: nestedFile.url,
+          };
+        }
+      }
+    }
+    // Handle flat signature field
+    else if (key === "signature" && value?.url) {
+      updateData.bankDetails = {
+        ...(owner.bankDetails || {}),
+        ...(updateData.bankDetails || {}),
+        signature: value.url,
+      };
+    }
+    // Handle top-level file uploads (idProof, panCard, etc.)
+    else if (value?.url) {
+      updateData[key] = value.url;
+    }
   }
 
-  // ✅ Update the owner
+  console.log("🚀 ~ updateData.bankDetails:", JSON.stringify(updateData.bankDetails, null, 2));
+
+  // ✅ Step 9: Save updates
   const updatedOwner = await Owner.findByIdAndUpdate(
-    ownerId,
+    id,
     { $set: updateData },
-    {
-      new: true, // return updated document
-      runValidators: true, // apply schema validation
-    }
+    { new: true, runValidators: true }
   ).select("-refreshToken -__v");
 
   if (!updatedOwner) {
     throw new ApiError(404, "Owner not found");
   }
 
-  return res.json(
-    ApiResponse.success(updatedOwner, "Owner profile updated successfully")
-  );
+  // ✅ Step 10: Respond
+  return res.json(ApiResponse.success(updatedOwner, "Owner profile updated successfully"));
 });
+
 const ownerDeleteProfile = asyncHandler(async (req, res) => {
 });
 
@@ -212,7 +235,9 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
     const flatsWithDifferentManager = await FlatModel.find({
       _id: { $in: flatIds },
       owner: owner._id,
-      manager: { $ne: null, $ne: managerId },
+      building: buildingId,
+      // Exclude unassigned (null) and the same managerId from conflicts
+      manager: { $nin: [null, managerId] },
     }).populate("manager", "fullName");
 
     if (flatsWithDifferentManager.length > 0) {
@@ -230,12 +255,12 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
 
     // ✅ 4. Assign Manager to Flats (only unassigned ones)
     const updatedFlats = await FlatModel.updateMany(
-      { _id: { $in: flatIds }, owner: owner._id },
+      { _id: { $in: flatIds }, owner: owner._id, building: buildingId },
       { $set: { manager: managerId } }
     );
 
     // ✅ 5. Update Manager's managedBuildings and managedFlats
-    if (!manager.managedBuildings.includes(buildingId)) {
+    if (!manager.managedBuildings.some((b) => b.toString() === buildingId.toString())) {
       manager.managedBuildings.push(buildingId);
     }
 

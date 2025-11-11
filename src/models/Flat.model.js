@@ -109,7 +109,6 @@ const flatSchema = new Schema(
     // 🧘 Tenant Preferences
     preferences: {
       religionPreferenceEnabled: { type: Boolean, default: false },
-      maritalStatusPreferenceEnabled: { type: Boolean, default: false },
       foodPreferenceEnabled: { type: Boolean, default: false },
       religion: {
         hindu: { type: Boolean, default: false },
@@ -120,8 +119,8 @@ const flatSchema = new Schema(
         other: { type: Boolean, default: false },
       },
       maritalStatus: {
-        single: { type: Boolean, default: false },
-        married: { type: Boolean, default: false },
+        Bachelor: { type: Boolean, default: false },
+        Family: { type: Boolean, default: false },
       },
       food: {
         vegetarian: { type: Boolean, default: false },

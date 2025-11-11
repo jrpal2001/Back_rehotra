@@ -343,11 +343,210 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
   }
 });
 
+const assignTenant = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // owner or manager
+    const { buildingId, flatId, tenantId, rentAmount, leaseEnd, conditions, parking } = req.body;
+
+    if (!buildingId || !flatId || !tenantId || !rentAmount) {
+      return res.status(400).json(ApiResponse.error("Required fields missing."));
+    }
+
+    // 🧩 Check building and flat
+    const building = await BuildingModel.findById(buildingId);
+    const flat = await FlatModel.findById(flatId);
+
+    if (!building || !flat) {
+      return res.status(404).json(ApiResponse.error("Building or Flat not found."));
+    }
+
+    // 🧩 Check permission
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.tenantAssign) {
+        return res.status(403).json(ApiResponse.error("Access denied: tenant assignment not allowed for this manager."));
+      }
+    }
+
+    // 🧩 Prepare tenant record
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant) return res.status(404).json(ApiResponse.error("Tenant not found."));
+    if (!tenant.maritalStatus) {
+      return res
+        .status(400)
+        .json(
+          ApiResponse.error(
+            "Tenant maritalStatus is required (Bachelor or Family) before assignment."
+          )
+        );
+    }
+
+    // ==============================
+    // 👥 Bachelor-sharing logic
+    // ==============================
+    // Allow multiple tenants only if flat.preferences.maritalStatus.Bachelor === true
+    const prefs = flat.preferences || {};
+    const allowsBachelorShare = prefs?.maritalStatus?.Bachelor === true;
+    const allowsFamily = prefs?.maritalStatus?.Family === true;
+    const enforceMaritalRules = allowsBachelorShare || allowsFamily;
+
+    // Validate tenant marital status against preferences when enabled
+    if (enforceMaritalRules) {
+      if (tenant.maritalStatus === "Bachelor" && !allowsBachelorShare) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Bachelors are not allowed for this flat as per preferences."));
+      }
+      if (tenant.maritalStatus === "Family" && !allowsFamily) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Family tenants are not allowed for this flat as per preferences."));
+      }
+    }
+
+    // Count current active occupants using totalMembers to respect capacity
+    const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select(
+      "maritalStatus totalMembers"
+    );
+    const currentMembers = activeTenants.reduce(
+      (sum, t) => sum + (Number(t.totalMembers) || 1),
+      0
+    );
+
+    const incomingMembers = Number(conditions?.totalMembers) || 1;
+    const newTotalMembers = currentMembers + incomingMembers;
+
+    // If flat is already partially or fully occupied
+    if (activeTenants.length > 0) {
+      // If bachelor sharing not allowed, then any existing tenant makes the flat unavailable
+      if (!allowsBachelorShare) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("This flat is already occupied and does not allow bachelor sharing."));
+      }
+
+      // Shared flats must only host bachelors
+      const hasFamilyOccupant = activeTenants.some((t) => t.maritalStatus === "Family");
+      if (hasFamilyOccupant) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("This flat is occupied by a family. Additional tenants are not allowed."));
+      }
+
+      if (tenant.maritalStatus !== "Bachelor") {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Only Bachelor tenants can be assigned to a shared flat."));
+      }
+    } else {
+      // First occupant rules
+      if (tenant.maritalStatus === "Family") {
+        // For family, ensure total members do not exceed capacity
+        if (incomingMembers > flat.membersAllowed) {
+          return res
+            .status(400)
+            .json(
+              ApiResponse.error(
+                `Members allowed exceeded. Capacity: ${flat.membersAllowed}, requested: ${incomingMembers}`
+              )
+            );
+        }
+      } else if (tenant.maritalStatus === "Bachelor") {
+        // For first bachelor, require that bachelor sharing be on
+        if (!allowsBachelorShare) {
+          return res
+            .status(400)
+            .json(ApiResponse.error("Bachelor sharing is not enabled for this flat."));
+        }
+      }
+    }
+
+    // Capacity check for all cases (sum of members cannot exceed allowed)
+    if (newTotalMembers > flat.membersAllowed) {
+      return res
+        .status(400)
+        .json(
+          ApiResponse.error(
+            `Members allowed exceeded. Capacity: ${flat.membersAllowed}, current: ${currentMembers}, incoming: ${incomingMembers}`
+          )
+        );
+    }
+
+    // ✅ Assign flat and building
+    tenant.building = buildingId;
+    tenant.flat = flatId;
+    tenant.owner = flat.owner;
+    tenant.manager = flat.manager || null;
+    
+    // ✅ Set rent details
+    tenant.rentAmount = rentAmount;
+    tenant.leaseStart = conditions?.rentStartDate || new Date();
+    tenant.leaseEnd = leaseEnd || null;
+    tenant.rentDueDay = conditions?.rentDueDay || 5;
+    
+    // ✅ Set parking info with defaults
+    tenant.parking = {
+      car: parking?.car || false,
+      bike: parking?.bike || false,
+      auto: parking?.auto || false,
+    };
+    
+    // ✅ Set stay info with defaults
+    tenant.totalMembers = conditions?.totalMembers || 1;
+    tenant.petsAllowed = conditions?.petsAllowed || false;
+    tenant.foodPreference = conditions?.foodPreference || "No Preference";
+    
+    // ✅ Set conditions with defaults
+    tenant.conditions = {
+      rentIncreaseAfterMonths: conditions?.rentIncreaseAfterMonths || 12,
+      rentIncreaseType: conditions?.rentIncreaseType || "Percent",
+      rentIncreaseValue: conditions?.rentIncreaseValue || 0,
+      paymentMode: conditions?.paymentMode || "Postpaid",
+      advanceAmount: conditions?.advanceAmount || 0,
+      advanceDate: conditions?.advanceDate || null,
+      moveInDate: conditions?.moveInDate || new Date(),
+      rentStartDate: conditions?.rentStartDate || new Date(),
+      leaseType: conditions?.leaseType || "Until Tenant Leaves",
+      lastIncreaseDate: null,
+    };
+    
+    // ✅ Set status
+    tenant.isActiveTenant = true;
+    tenant.rentStatus = "Pending";
+
+    await tenant.save();
+
+    // ✅ Update flat status based on capacity and rules
+    // If family assigned, make flat unavailable for further tenants
+    if (tenant.maritalStatus === "Family") {
+      flat.isAvailable = false;
+    } else {
+      // Bachelor sharing: available until capacity is fully reached
+      flat.isAvailable = newTotalMembers < flat.membersAllowed;
+    }
+    flat.tenant = tenant._id; // keep latest tenant reference for compatibility
+    await flat.save();
+
+    // 🧩 Update building stats
+    await building.updateFlatStats();
+
+    return res.status(200).json(ApiResponse.success("Tenant assigned successfully", {
+      tenantId: tenant._id,
+      flatId: flat._id,
+      buildingId: building._id,
+      rentAmount,
+      conditions,
+    }));
+  } catch (error) {
+    console.error("❌ Error assigning tenant:", error);
+    return res.status(500).json(ApiResponse.error("Failed to assign tenant", error.message));
+  }
+});
 
 
 
 /**
- * 🧾 Create Service Provider (Auth Required)
+ *Create Service Provider (Auth Required)
  */
 const createServices = asyncHandler(async (req, res) => {
   try {
@@ -453,7 +652,7 @@ const createServices = asyncHandler(async (req, res) => {
 
 
 /**
- * 📋 Get All Services (Auth Required)
+ * Get All Services (Auth Required)
  */
 const getServices = asyncHandler(async (req, res) => {
   try {
@@ -568,4 +767,5 @@ export const commonController = {
   updateServices,
   deleteServices,
   getFlatsByBuilding,
+  assignTenant
 };

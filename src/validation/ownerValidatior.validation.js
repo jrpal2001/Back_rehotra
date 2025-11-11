@@ -1,7 +1,8 @@
 import Joi from "joi";
 import { validate } from "./validator.validation.js";
 
- const ownerRegisterSchema = Joi.object({
+/* ------------------------ OWNER REGISTRATION ------------------------ */
+const ownerRegisterSchema = Joi.object({
   fullName: Joi.string().trim().min(3).max(50).required().label("Full Name"),
   phone: Joi.string()
     .trim()
@@ -9,13 +10,16 @@ import { validate } from "./validator.validation.js";
     .required()
     .label("Phone Number"),
 });
+export const validateOwnerRegister = validate(ownerRegisterSchema);
 
-// ✅ Validation Schemas
+/* ----------------------------- SEND OTP ----------------------------- */
 const sendOtpSchema = Joi.object({
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
-  role: Joi.string().valid('owner', 'manager', 'tenant').required().label("Role")
+  role: Joi.string().valid("owner", "manager", "tenant").required().label("Role"),
 });
+export const validateSendOtp = validate(sendOtpSchema);
 
+/* ----------------------------- VERIFY OTP --------------------------- */
 const verifyOtpSchema = Joi.object({
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
   otp: Joi.string().length(6).required().label("OTP"),
@@ -28,14 +32,12 @@ const verifyOtpSchema = Joi.object({
       "string.empty": "Role is required",
     }),
 });
+export const validateVerifyOtp = validate(verifyOtpSchema);
 
+/* -------------------------- CREATE MANAGER -------------------------- */
 const createManagerSchema = Joi.object({
   fullName: Joi.string().trim().min(3).max(50).required().label("Full Name"),
-  phone: Joi.string()
-    .trim()
-    .pattern(/^[0-9]{10}$/)
-    .required()
-    .label("Phone Number"),
+  phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
   email: Joi.string().email().lowercase().trim().optional().allow("", null).label("Email"),
   education: Joi.string().trim().optional().allow("", null).label("Education"),
   occupation: Joi.string().trim().optional().allow("", null).label("Occupation"),
@@ -43,74 +45,118 @@ const createManagerSchema = Joi.object({
   city: Joi.string().trim().optional().allow("", null).label("City"),
   state: Joi.string().trim().optional().allow("", null).label("State"),
   pincode: Joi.string().trim().optional().allow("", null).label("Pincode"),
-  gender: Joi.string().valid('Male', 'Female', 'Other').optional().allow("", null).label("Gender"),
+  gender: Joi.string().valid("Male", "Female", "Other").optional().allow("", null).label("Gender"),
   dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
-  religion: Joi.string().valid('Hindu', 'Muslim', 'Christian', 'Sikh', 'Taoism/Shinto', 'Judaism', 'Buddhism', 'Other').optional().allow("", null).label("Religion"),
+  religion: Joi.string()
+    .valid(
+      "Hindu",
+      "Muslim",
+      "Christian",
+      "Sikh",
+      "Taoism/Shinto",
+      "Judaism",
+      "Buddhism",
+      "Other"
+    )
+    .optional()
+    .allow("", null)
+    .label("Religion"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 });
-
-export const validateOwnerRegister = validate(ownerRegisterSchema);
-export const validateSendOtp = validate(sendOtpSchema);
-export const validateVerifyOtp = validate(verifyOtpSchema);
 export const validateCreateManager = validate(createManagerSchema);
 
-// ✅ Tenant creation schema
+/* --------------------------- CREATE TENANT -------------------------- */
 const createTenantSchema = Joi.object({
   fullName: Joi.string().trim().min(3).max(50).required().label("Full Name"),
-  phone: Joi.string()
-    .trim()
-    .pattern(/^[0-9]{10}$/)
-    .required()
-    .label("Phone Number"),
+  phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
   email: Joi.string().email().lowercase().trim().optional().allow("", null).label("Email"),
   address: Joi.string().trim().optional().allow("", null).label("Address"),
   city: Joi.string().trim().optional().allow("", null).label("City"),
   state: Joi.string().trim().optional().allow("", null).label("State"),
   pincode: Joi.string().trim().optional().allow("", null).label("Pincode"),
-  gender: Joi.string().valid('Male', 'Female', 'Other').optional().allow("", null).label("Gender"),
+  gender: Joi.string().valid("Male", "Female", "Other").optional().allow("", null).label("Gender"),
   dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
-  religion: Joi.string().valid('Hindu', 'Muslim', 'Christian', 'Sikh', 'Taoism/Shinto', 'Judaism', 'Buddhism', 'Other').optional().allow("", null).label("Religion"),
+  religion: Joi.string()
+    .valid(
+      "Hindu",
+      "Muslim",
+      "Christian",
+      "Sikh",
+      "Taoism/Shinto",
+      "Judaism",
+      "Buddhism",
+      "Other"
+    )
+    .optional()
+    .allow("", null)
+    .label("Religion"),
   flatNumber: Joi.string().trim().optional().allow("", null).label("Flat Number"),
   rentAmount: Joi.number().optional().allow(null).label("Rent Amount"),
   leaseStart: Joi.date().optional().allow(null).label("Lease Start"),
   leaseEnd: Joi.date().optional().allow(null).label("Lease End"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 });
+export const validateCreateTenant = validate(createTenantSchema);
 
+/* -------------------------- VERIFY REHOTRA ID ------------------------ */
 const verifyRehotraidSchema = Joi.object({
   rehotraID: Joi.string().trim().required().label("Rehotra ID"),
 });
-
-export const validateCreateTenant = validate(createTenantSchema);
 export const validateVerifyRehotraid = validate(verifyRehotraidSchema);
 
-// ✅ Owner Edit Profile Schema
+/* --------------------------- OWNER EDIT PROFILE ---------------------- */
 const ownerEditProfileSchema = Joi.object({
   fullName: Joi.string().trim().min(3).max(50).optional().label("Full Name"),
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).optional().label("Phone Number"),
   email: Joi.string().email().lowercase().trim().optional().allow("", null).label("Email"),
   address: Joi.string().trim().optional().allow("", null).label("Address"),
   isActive: Joi.boolean().optional().label("Is Active"),
-  religion: Joi.string().valid('Hindu', 'Muslim', 'Christian', 'Sikh', 'Buddhist', 'Other').optional().allow("", null).label("Religion"),
-  gender: Joi.string().valid('Male', 'Female', 'Other').optional().allow("", null).label("Gender"),
+  religion: Joi.string()
+    .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Other")
+    .optional()
+    .allow("", null)
+    .label("Religion"),
+  gender: Joi.string()
+    .valid("Male", "Female", "Other")
+    .optional()
+    .allow("", null)
+    .label("Gender"),
   dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
   education: Joi.string().trim().optional().allow("", null).label("Education"),
   occupation: Joi.string().trim().optional().allow("", null).label("Occupation"),
-  idProof: Joi.string().trim().optional().allow("", null).label("ID Proof"),
-  addressProof: Joi.string().trim().optional().allow("", null).label("Address Proof"),
-  panCard: Joi.string().trim().optional().allow("", null).label("PAN Card"),
-  aadharCard: Joi.string().trim().optional().allow("", null).label("Aadhar Card"),
-  profilePhoto: Joi.string().trim().optional().allow("", null).label("Profile Photo"),
+
+  // 🧾 Proofs and media (S3 URLs)
+  idProof: Joi.string().uri().optional().allow("", null).label("ID Proof"),
+  addressProof: Joi.string().uri().optional().allow("", null).label("Address Proof"),
+  panCard: Joi.string().uri().optional().allow("", null).label("PAN Card"),
+  aadharCard: Joi.string().uri().optional().allow("", null).label("Aadhar Card"),
+  profilePhoto: Joi.string().uri().optional().allow("", null).label("Profile Photo"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
+
+  // 🏦 Bank Details (no QR code)
   bankDetails: Joi.object({
     bankName: Joi.string().trim().optional().allow("", null).label("Bank Name"),
-    accountNumber: Joi.string().trim().optional().allow("", null).label("Account Number"),
-    ifscCode: Joi.string().trim().optional().allow("", null).label("IFSC Code"),
-    accountHolderName: Joi.string().trim().optional().allow("", null).label("Account Holder Name"),
+    accountNumber: Joi.string()
+      .trim()
+      .pattern(/^[0-9]{6,18}$/)
+      .optional()
+      .allow("", null)
+      .label("Account Number"),
+    ifscCode: Joi.string()
+      .trim()
+      .pattern(/^[A-Z]{4}0[A-Z0-9]{6}$/)
+      .optional()
+      .allow("", null)
+      .label("IFSC Code"),
+    accountHolderName: Joi.string()
+      .trim()
+      .optional()
+      .allow("", null)
+      .label("Account Holder Name"),
     upiId: Joi.string().trim().optional().allow("", null).label("UPI ID"),
-    qrCode: Joi.string().trim().optional().allow("", null).label("QR Code"),
-    signature: Joi.string().trim().optional().allow("", null).label("Signature"),
-  }).optional().label("Bank Details"),
+    signature: Joi.string().uri().optional().allow("", null).label("Signature"),
+  })
+    .optional()
+    .label("Bank Details"),
 });
-
 export const validateOwnerEditProfile = validate(ownerEditProfileSchema);

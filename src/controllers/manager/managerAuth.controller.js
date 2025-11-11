@@ -1,10 +1,11 @@
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
+import { Manager } from "../../models/users/Manager.model.js";
 
 
-const managerLogin = asyncHandler(async (req, res) => {
-});
+// const managerLogin = asyncHandler(async (req, res) => {
+// });
 const managerProfile = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // from verifyJWT
@@ -37,9 +38,9 @@ const managerProfile = asyncHandler(async (req, res) => {
   }
 });
 
-//
-// ✏️ 2️⃣ Edit Manager Profile (by ID)
-//
+
+//Edit Manager Profile (by ID)
+
 const managerEditProfile = asyncHandler(async (req, res) => {
   try {
     const { id } = req.params;
@@ -51,9 +52,46 @@ const managerEditProfile = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. You can edit only your profile."));
     }
 
-    // ✅ Handle file uploads (optional)
-    if (req.s3Uploads && req.s3Uploads.profilePhoto?.length) {
-      req.body.profilePhoto = req.s3Uploads.profilePhoto[0].url;
+    // ✅ Handle file uploads (all document types)
+    if (req.s3Uploads) {
+      // Handle direct file fields
+      if (req.s3Uploads.profilePhoto) {
+        req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto) 
+          ? req.s3Uploads.profilePhoto[0].url 
+          : req.s3Uploads.profilePhoto.url;
+      }
+      
+      if (req.s3Uploads.panCard) {
+        req.body.panCard = Array.isArray(req.s3Uploads.panCard) 
+          ? req.s3Uploads.panCard[0].url 
+          : req.s3Uploads.panCard.url;
+      }
+      
+      if (req.s3Uploads.aadharCard) {
+        req.body.aadharCard = Array.isArray(req.s3Uploads.aadharCard) 
+          ? req.s3Uploads.aadharCard[0].url 
+          : req.s3Uploads.aadharCard.url;
+      }
+      
+      if (req.s3Uploads.idProof) {
+        req.body.idProof = Array.isArray(req.s3Uploads.idProof) 
+          ? req.s3Uploads.idProof[0].url 
+          : req.s3Uploads.idProof.url;
+      }
+      
+      if (req.s3Uploads.addressProof) {
+        req.body.addressProof = Array.isArray(req.s3Uploads.addressProof) 
+          ? req.s3Uploads.addressProof[0].url 
+          : req.s3Uploads.addressProof.url;
+      }
+
+      // Handle nested bankDetails.signature
+      if (req.s3Uploads.bankDetails?.signature) {
+        if (!req.body.bankDetails) req.body.bankDetails = {};
+        req.body.bankDetails.signature = Array.isArray(req.s3Uploads.bankDetails.signature)
+          ? req.s3Uploads.bankDetails.signature[0].url
+          : req.s3Uploads.bankDetails.signature.url;
+      }
     }
 
     // ✅ Update manager data
@@ -111,7 +149,7 @@ const managerDeleteProfile = asyncHandler(async (req, res) => {
 });
 
 export const managerAuthController = {
-  managerLogin,
+  // managerLogin,
   managerProfile,
   managerEditProfile,
   managerDeleteProfile,
