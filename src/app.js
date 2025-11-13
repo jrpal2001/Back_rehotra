@@ -19,7 +19,7 @@ app.use(express.urlencoded({ extended: true, limit: '16kb' })); // Parse URL-enc
 app.get('/test', (req, res) => {
   res.json({
     success: true,
-    message: 'Rehotra Server is working! q',
+    message: `${process.env.PORT}Rehotra Server is working! q`,
     timestamp: new Date().toISOString(),
   });
 });
