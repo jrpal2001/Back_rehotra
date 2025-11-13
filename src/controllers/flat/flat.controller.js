@@ -17,6 +17,23 @@ const parseMaybeJSON = (value) => {
   return value;
 };
 
+
+const getFlatTypes = asyncHandler(async (req, res) => {
+  try {
+    // 🔥 Dynamically extract enum values from schema
+    const flatTypeList = Flat.schema.path("flatType").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(flatTypeList, "Flat types fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error in getFlatTypes:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flat types"));
+  }
+});
+
 export const createFlat = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // from verifyJWT middleware
@@ -318,6 +335,7 @@ const deleteFlat = asyncHandler(async (req, res) => {
 });
 
 export const flatController = {
+  getFlatTypes,
   createFlat,
   getFlat,
   updateFlat,

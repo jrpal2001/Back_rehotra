@@ -11,7 +11,7 @@ const rehotraidSchema = new Schema(
     },
     role: {
       type: String,
-      enum: ["owner", "manager", "tenant"],
+      enum: ["Owner", "Manager", "Tenant"],
       required: true,
     },
     aaddharCard: {

@@ -30,24 +30,29 @@ const createBuilding = asyncHandler(async (req, res) => {
       numberOfFloors,
       flatsPerFloor,
       amenities,
-      utilities,
+      electricity,
+      water,
     } = req.body;
 
-    // Parse amenities & utilities if JSON string (from form-data)
+    // Parse amenities, electricity & water if JSON string (from form-data)
     let parsedAmenities = {};
-    let parsedUtilities = {};
+    let parsedElectricity = {};
+    let parsedWater = {};
 
     try {
       if (amenities) {
         parsedAmenities = typeof amenities === "string" ? JSON.parse(amenities) : amenities;
       }
-      if (utilities) {
-        parsedUtilities = typeof utilities === "string" ? JSON.parse(utilities) : utilities;
+      if (electricity) {
+        parsedElectricity = typeof electricity === "string" ? JSON.parse(electricity) : electricity;
+      }
+      if (water) {
+        parsedWater = typeof water === "string" ? JSON.parse(water) : water;
       }
     } catch (parseError) {
       return res
         .status(400)
-        .json(ApiResponse.error("Invalid JSON format for amenities or utilities"));
+        .json(ApiResponse.error("Invalid JSON format for amenities, electricity or water"));
     }
 
     // Validate required fields
@@ -100,7 +105,8 @@ const createBuilding = asyncHandler(async (req, res) => {
       numberOfFloors: Number(numberOfFloors),
       flatsPerFloor: flatsPerFloor ? Number(flatsPerFloor) : 0,
       amenities: parsedAmenities,
-      utilities: parsedUtilities,
+      electricity: parsedElectricity,
+      water: parsedWater,
     });
 
     // Save to DB
@@ -123,7 +129,8 @@ const createBuilding = asyncHandler(async (req, res) => {
           numberOfFloors: newBuilding.numberOfFloors,
           flatsPerFloor: newBuilding.flatsPerFloor,
           amenities: newBuilding.amenities,
-          utilities: newBuilding.utilities,
+          electricity: newBuilding.electricity,
+          water: newBuilding.water,
           floors: newBuilding.floors,
           owner: newBuilding.owner,
           manager: newBuilding.manager,
@@ -331,7 +338,7 @@ const updateBuilding = asyncHandler(async (req, res) => {
         : req.s3Uploads.buildingImage.url;
     }
 
-    // 🧩 Parse amenities and utilities if they're JSON strings (from form-data)
+    // 🧩 Parse amenities, electricity and water if they're JSON strings (from form-data)
     if (req.body.amenities && typeof req.body.amenities === 'string') {
       try {
         req.body.amenities = JSON.parse(req.body.amenities);
@@ -342,13 +349,23 @@ const updateBuilding = asyncHandler(async (req, res) => {
       }
     }
 
-    if (req.body.utilities && typeof req.body.utilities === 'string') {
+    if (req.body.electricity && typeof req.body.electricity === 'string') {
       try {
-        req.body.utilities = JSON.parse(req.body.utilities);
+        req.body.electricity = JSON.parse(req.body.electricity);
       } catch (parseError) {
         return res
           .status(400)
-          .json(ApiResponse.error("Invalid JSON format for utilities"));
+          .json(ApiResponse.error("Invalid JSON format for electricity"));
+      }
+    }
+
+    if (req.body.water && typeof req.body.water === 'string') {
+      try {
+        req.body.water = JSON.parse(req.body.water);
+      } catch (parseError) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Invalid JSON format for water"));
       }
     }
 

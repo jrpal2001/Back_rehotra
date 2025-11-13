@@ -64,6 +64,20 @@ const buildingSchema = new Schema(
       schoolNearby: { type: Boolean, default: false },
     },
 
+    // ⚡ Electricity Info (Building Level)
+    electricity: {
+      billIncluded: { type: Boolean, default: true },
+      rrNumber: { type: String, default: null },
+      customerId: { type: String, default: null },
+    },
+
+    // 💧 Water Info (Building Level)
+    water: {
+      billIncluded: { type: Boolean, default: true },
+      rrNumber: { type: String, default: null },
+      customerId: { type: String, default: null },
+    },
+
     // 🔗 Linked Collections
     flats: [{ type: Schema.Types.ObjectId, ref: "Flat" }],
     tenants: [{ type: Schema.Types.ObjectId, ref: "Tenant" }],

@@ -260,43 +260,49 @@ const verifyOtp = asyncHandler(async (req, res) => {
 const createTenant = asyncHandler(async (req, res) => {
 });
 
+
 const createRehotraid = asyncHandler(async (req, res) => {
   try {
     const { aadharCard, role } = req.body;
-    const user = req.user; // Added from verifyJWT middleware
+    const user = req.user;
 
-    // ✅ Step 1: Check if user is logged in
     if (!user) {
       return res
         .status(401)
         .json(ApiResponse.error("Unauthorized. Please log in first."));
     }
 
-    // ✅ Step 2: Only allow Owners to create Rehotra IDs
     if (user.role !== "Owner") {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only owners can create Rehotra IDs."));
     }
 
-    // ✅ Step 3: Basic validation
     if (!aadharCard || !role) {
       return res
         .status(400)
         .json(ApiResponse.error("Aadhar card and role are required."));
     }
 
-    // ✅ Step 4: Validate role (Rehotra ID can be for Owner/Manager/Tenant)
-    const roleMap = { owner: "O", manager: "M", tenant: "T" };
+    // Normalize role string
     const normalizedRole = role.toLowerCase();
-    if (!roleMap[normalizedRole]) {
+
+    // Correct mapping to match schema enum
+    const roleMap = {
+      owner: "Owner",
+      manager: "Manager",
+      tenant: "Tenant",
+    };
+
+    const mappedRole = roleMap[normalizedRole];
+    if (!mappedRole) {
       return res.status(400).json(ApiResponse.error("Invalid role."));
     }
 
-    // ✅ Step 5: Check for existing Rehotra ID
+    // Check for existing Rehotra ID
     const existingRehotra = await Rehotraid.findOne({
       aaddharCard: aadharCard,
-      role: normalizedRole,
+      role: mappedRole,
     });
 
     if (existingRehotra) {
@@ -305,19 +311,19 @@ const createRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.success(existingRehotra, "Existing Rehotra ID already exists for this Aadhaar & role."));
     }
 
-    // ✅ Step 6: Generate new Rehotra ID
+    // Generate Rehotra ID
     const totalUsers = await Rehotraid.countDocuments();
     const last4 = aadharCard.slice(-4);
-    const rehotraidId = `${last4}R${roleMap[normalizedRole]}${(totalUsers + 1)
+    const rehotraidId = `${last4}R${mappedRole[0]}${(totalUsers + 1)
       .toString()
       .padStart(3, "0")}`;
 
-    // ✅ Step 7: Save to DB
+    // Save new record
     const newRehotraid = await Rehotraid.create({
       rehotraidId,
-      role: normalizedRole,
+      role: mappedRole,
       aaddharCard: aadharCard,
-      createdBy: user._id, // 👈 optional — track which owner created it
+      createdBy: user._id,
     });
 
     return res
@@ -330,6 +336,77 @@ const createRehotraid = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Server error while creating Rehotra ID"));
   }
 });
+
+// const createRehotraid = asyncHandler(async (req, res) => {
+//   try {
+//     const { aadharCard, role } = req.body;
+//     const user = req.user; // Added from verifyJWT middleware
+
+//     // ✅ Step 1: Check if user is logged in
+//     if (!user) {
+//       return res
+//         .status(401)
+//         .json(ApiResponse.error("Unauthorized. Please log in first."));
+//     }
+
+//     // ✅ Step 2: Only allow Owners to create Rehotra IDs
+//     if (user.role !== "Owner") {
+//       return res
+//         .status(403)
+//         .json(ApiResponse.error("Access denied. Only owners can create Rehotra IDs."));
+//     }
+
+//     // ✅ Step 3: Basic validation
+//     if (!aadharCard || !role) {
+//       return res
+//         .status(400)
+//         .json(ApiResponse.error("Aadhar card and role are required."));
+//     }
+
+//     // ✅ Step 4: Validate role (Rehotra ID can be for Owner/Manager/Tenant)
+//     const roleMap = { owner: "O", manager: "M", tenant: "T" };
+//     const normalizedRole = role.toLowerCase();
+//     if (!roleMap[normalizedRole]) {
+//       return res.status(400).json(ApiResponse.error("Invalid role."));
+//     }
+
+//     // ✅ Step 5: Check for existing Rehotra ID
+//     const existingRehotra = await Rehotraid.findOne({
+//       aaddharCard: aadharCard,
+//       role: normalizedRole,
+//     });
+
+//     if (existingRehotra) {
+//       return res
+//         .status(200)
+//         .json(ApiResponse.success(existingRehotra, "Existing Rehotra ID already exists for this Aadhaar & role."));
+//     }
+
+//     // ✅ Step 6: Generate new Rehotra ID
+//     const totalUsers = await Rehotraid.countDocuments();
+//     const last4 = aadharCard.slice(-4);
+//     const rehotraidId = `${last4}R${roleMap[normalizedRole]}${(totalUsers + 1)
+//       .toString()
+//       .padStart(3, "0")}`;
+
+//     // ✅ Step 7: Save to DB
+//     const newRehotraid = await Rehotraid.create({
+//       rehotraidId,
+//       role: normalizedRole,
+//       aaddharCard: aadharCard,
+//       createdBy: user._id, // 👈 optional — track which owner created it
+//     });
+
+//     return res
+//       .status(201)
+//       .json(ApiResponse.success(newRehotraid, "New Rehotra ID created successfully"));
+//   } catch (error) {
+//     console.error("❌ Error creating Rehotra ID:", error);
+//     return res
+//       .status(500)
+//       .json(ApiResponse.error("Server error while creating Rehotra ID"));
+//   }
+// });
 
 const verifyRehotraid = asyncHandler(async (req, res) => {
   try {

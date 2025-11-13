@@ -129,35 +129,16 @@ const flatSchema = new Schema(
       },
     },
 
-    // ⚡ Electricity Info
+    // ⚡ Electricity Info (Flat Level - Optional)
     electricity: {
-      billIncluded: { type: Boolean, default: true }, // ✅ assume included by default
-      rrNumber: {
-        type: String,
-        required: function () {
-          return this.electricity?.billIncluded === false;
-        },
-        default: null,
-      },
-      customerId: {
-        type: String,
-        required: function () {
-          return this.electricity?.billIncluded === false;
-        },
-        default: null,
-      },
+      rrNumber: { type: String, default: null },
+      customerId: { type: String, default: null },
     },
 
-    // 💧 Water Info
+    // 💧 Water Info (Flat Level - Optional)
     water: {
-      billIncluded: { type: Boolean, default: true }, // ✅ assume included by default
-      meterNumber: {
-        type: String,
-        required: function () {
-          return this.water?.billIncluded === false;
-        },
-        default: null,
-      },
+      rrNumber: { type: String, default: null },
+      customerId: { type: String, default: null },
     },
 
 

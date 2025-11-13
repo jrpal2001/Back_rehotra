@@ -6,6 +6,10 @@ import { upload } from '../../Middlewares/multerMiddleware.js';
 import { commonController } from '../../controllers/common.controller.js';
 
 const router = express.Router();
+
+router.get("/types", flatController.getFlatTypes);
+
+
 router.use(verifyJWT);
 
 // ✅ Create or Get Flats
