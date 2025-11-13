@@ -66,12 +66,6 @@ export const tenantEditProfile = asyncHandler(async (req, res) => {
           : req.s3Uploads.panCard.url;
       }
       
-      if (req.s3Uploads.aadharCard) {
-        req.body.aadharCard = Array.isArray(req.s3Uploads.aadharCard) 
-          ? req.s3Uploads.aadharCard[0].url 
-          : req.s3Uploads.aadharCard.url;
-      }
-      
       if (req.s3Uploads.idProof) {
         req.body.idProof = Array.isArray(req.s3Uploads.idProof) 
           ? req.s3Uploads.idProof[0].url 

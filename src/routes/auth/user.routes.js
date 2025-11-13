@@ -11,6 +11,7 @@ import { upload } from '../../Middlewares/multerMiddleware.js';
 import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 import { commonController } from '../../controllers/common.controller.js';
 import { rentController } from '../../controllers/rent.controller.js';
+// import { currencyController } from '../../controllers/currency.controller.js';
 
 
 const router = express.Router();
@@ -92,5 +93,9 @@ router.get("/location/me", locationController.getUserLocation);
 // 🗺️ Nearby Service Providers
 router.post("/services/nearby", locationController.getNearbyServiceProviders);
 router.get("/services/nearby/profile", locationController.getNearbyServiceProvidersFromProfile);
+
+// Currency Converter
+// router.post("/convert", verifyJWT, currencyController.convert);
+
 
 export default router;

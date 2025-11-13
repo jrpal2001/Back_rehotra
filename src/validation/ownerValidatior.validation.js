@@ -129,7 +129,6 @@ const ownerEditProfileSchema = Joi.object({
   idProof: Joi.string().uri().optional().allow("", null).label("ID Proof"),
   addressProof: Joi.string().uri().optional().allow("", null).label("Address Proof"),
   panCard: Joi.string().uri().optional().allow("", null).label("PAN Card"),
-  aadharCard: Joi.string().uri().optional().allow("", null).label("Aadhar Card"),
   profilePhoto: Joi.string().uri().optional().allow("", null).label("Profile Photo"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 

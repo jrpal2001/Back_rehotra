@@ -116,7 +116,6 @@ const verifyOtp = asyncHandler(async (req, res) => {
         return res.status(400).json(ApiResponse.error("OTP has expired. Please request a new one."));
       }
 
-      // Mark OTP as verified and cleanup
       otpRecord.verified = true;
       await otpRecord.save();
       await Otp.deleteMany({ phone, role, _id: { $ne: otpRecord._id } });
@@ -124,31 +123,44 @@ const verifyOtp = asyncHandler(async (req, res) => {
       console.log("⚙️ Using demo OTP 123456 (skip DB check)");
     }
 
-    // === Role-specific handling ===
+    // ============================================
+    //            ROLE-SPECIFIC HANDLING
+    // ============================================
     if (role === "Owner") {
-      const user = await Owner.findOne({ phone }).select("-refreshToken -__v");
+      const user = await Owner.findOne({ phone }).select("-__v");
+
       if (!user) return res.status(404).json(ApiResponse.error("Owner record not found"));
 
+      // Generate tokens
       const accessToken = user.generateAccessToken();
       const refreshToken = user.generateRefreshToken();
 
+      // Save refresh token
       user.refreshToken = refreshToken;
       await user.save();
 
       const cleanUser = user.toObject();
       delete cleanUser.refreshToken;
 
+      // Add rehotraID logic
+      cleanUser.rehotraID = user.rehotraID ? user.rehotraID : null;
+
       return res.json(
         ApiResponse.success(
-          { owner: cleanUser, accessToken },
-          isDemoOtp ? "✅ Demo OTP verified successfully (Owner)" : "OTP verified successfully (Owner)"
+          {
+            owner: cleanUser,
+            accessToken,
+            rehotraID: cleanUser.rehotraID, // 👈 send rehotraID here
+          },
+          isDemoOtp
+            ? "✅ Demo OTP verified successfully (Owner)"
+            : "OTP verified successfully (Owner)"
         )
       );
     }
 
+    // Manager + Tenant → OTP Verified Only
     if (role === "Manager" || role === "Tenant") {
-      // For manager/tenant, just verify OTP success - don't return any data
-      // User will need to verify Rehotra ID in next step
       return res.json(
         ApiResponse.success(
           null,
@@ -165,6 +177,83 @@ const verifyOtp = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
   }
 });
+
+
+// const verifyOtp = asyncHandler(async (req, res) => {
+//   try {
+//     const { phone, otp, role } = req.validatedBody || req.body;
+//     const currentTime = new Date();
+
+//     console.log('🔑 Verifying OTP with:', { phone, otp, role, currentTime });
+
+//     // Allow fixed demo OTP
+//     const isDemoOtp = otp === "123456";
+//     let otpRecord = null;
+
+//     if (!isDemoOtp) {
+//       otpRecord = await Otp.findOne({ phone, otp, role });
+//       if (!otpRecord) {
+//         return res.status(400).json(ApiResponse.error("Invalid OTP or already used"));
+//       }
+
+//       if (otpRecord.verified) {
+//         return res.status(400).json(ApiResponse.error("This OTP has already been used. Please request a new one."));
+//       }
+
+//       if (otpRecord.expiresAt < currentTime) {
+//         await Otp.findByIdAndDelete(otpRecord._id);
+//         return res.status(400).json(ApiResponse.error("OTP has expired. Please request a new one."));
+//       }
+
+//       // Mark OTP as verified and cleanup
+//       otpRecord.verified = true;
+//       await otpRecord.save();
+//       await Otp.deleteMany({ phone, role, _id: { $ne: otpRecord._id } });
+//     } else {
+//       console.log("⚙️ Using demo OTP 123456 (skip DB check)");
+//     }
+
+//     // === Role-specific handling ===
+//     if (role === "Owner") {
+//       const user = await Owner.findOne({ phone }).select("-refreshToken -__v");
+//       if (!user) return res.status(404).json(ApiResponse.error("Owner record not found"));
+
+//       const accessToken = user.generateAccessToken();
+//       const refreshToken = user.generateRefreshToken();
+
+//       user.refreshToken = refreshToken;
+//       await user.save();
+
+//       const cleanUser = user.toObject();
+//       delete cleanUser.refreshToken;
+
+//       return res.json(
+//         ApiResponse.success(
+//           { owner: cleanUser, accessToken },
+//           isDemoOtp ? "✅ Demo OTP verified successfully (Owner)" : "OTP verified successfully (Owner)"
+//         )
+//       );
+//     }
+
+//     if (role === "Manager" || role === "Tenant") {
+//       // For manager/tenant, just verify OTP success - don't return any data
+//       // User will need to verify Rehotra ID in next step
+//       return res.json(
+//         ApiResponse.success(
+//           null,
+//           isDemoOtp
+//             ? "✅ Demo OTP verified successfully. Please verify the Rehotra ID."
+//             : "OTP verified successfully. Please verify the Rehotra ID."
+//         )
+//       );
+//     }
+
+//     return res.status(400).json(ApiResponse.error("Invalid role"));
+//   } catch (error) {
+//     console.error("❌ Error in verifyOtp:", error);
+//     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
+//   }
+// });
 
 
 

@@ -36,23 +36,66 @@ import FlatModel from "../../models/Flat.model.js";
 
 
 const ownerProfile = asyncHandler(async (req, res) => {
-  // ✅ Get owner ID from the decoded JWT (middleware should set req.user)
-  const ownerId = req.user?._id;
-  console.log("🚀 ~ ownerId:", ownerId)
+  try {
+    const ownerId = req.user?._id;
 
-  if (!ownerId) {
-    return res.status(401).json(ApiResponse.error("Unauthorized access"));
+    if (!ownerId) {
+      return res.status(401).json(ApiResponse.error("Unauthorized access"));
+    }
+
+    // Fetch owner WITH refreshToken (do NOT exclude it)
+    const owner = await Owner.findById(ownerId)
+      .select(
+        "fullName phone email address role religion gender dateOfBirth bankDetails rehotraID " +
+        "isActive buildings managers tenants totalFlats addressProof idProof panCard profilePhoto " +
+        "createdAt updatedAt refreshToken"
+      )
+      .lean();
+
+    if (!owner) {
+      return res.status(404).json(ApiResponse.error("Owner not found"));
+    }
+
+    // Ensure bankDetails object always exists
+    owner.bankDetails = owner.bankDetails || {
+      bankName: null,
+      accountNumber: null,
+      ifscCode: null,
+      accountHolderName: null,
+      upiId: null,
+      signature: null,
+    };
+
+    return res.json(
+      ApiResponse.success(owner, "Owner profile fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error in ownerProfile:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch owner profile"));
   }
-
-  // ✅ Find owner and exclude sensitive data
-  const owner = await Owner.findById(ownerId).select("-refreshToken -__v");
-
-  if (!owner) {
-    return res.status(404).json(ApiResponse.error("Owner not found"));
-  }
-
-  res.json(ApiResponse.success(owner, "Owner profile fetched successfully"));
 });
+
+
+// const ownerProfile = asyncHandler(async (req, res) => {
+//   // ✅ Get owner ID from the decoded JWT (middleware should set req.user)
+//   const ownerId = req.user?._id;
+//   console.log("🚀 ~ ownerId:", ownerId)
+
+//   if (!ownerId) {
+//     return res.status(401).json(ApiResponse.error("Unauthorized access"));
+//   }
+
+//   // ✅ Find owner and exclude sensitive data
+//   const owner = await Owner.findById(ownerId).select("-refreshToken -__v");
+
+//   if (!owner) {
+//     return res.status(404).json(ApiResponse.error("Owner not found"));
+//   }
+
+//   res.json(ApiResponse.success(owner, "Owner profile fetched successfully"));
+// });
 
 
 const ownerEditProfile = asyncHandler(async (req, res) => {
@@ -89,7 +132,6 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
     idProof,
     addressProof,
     panCard,
-    aadharCard,
     profilePhoto,
     rehotraID,
     bankDetails,
@@ -128,7 +170,6 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
   if (idProof !== undefined) updateData.idProof = idProof || null;
   if (addressProof !== undefined) updateData.addressProof = addressProof || null;
   if (panCard !== undefined) updateData.panCard = panCard || null;
-  if (aadharCard !== undefined) updateData.aadharCard = aadharCard || null;
   if (profilePhoto !== undefined) updateData.profilePhoto = profilePhoto || null;
   if (rehotraID !== undefined) updateData.rehotraID = rehotraID || null;
 

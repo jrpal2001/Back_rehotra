@@ -188,7 +188,6 @@ const createTenant = asyncHandler(async (req, res) => {
   if (uploads.idProof?.url) tenantData.idProof = uploads.idProof.url;
   if (uploads.addressProof?.url) tenantData.addressProof = uploads.addressProof.url;
   if (uploads.panCard?.url) tenantData.panCard = uploads.panCard.url;
-  if (uploads.aadharCard?.url) tenantData.aadharCard = uploads.aadharCard.url;
   if (uploads.profilePhoto?.url) tenantData.profilePhoto = uploads.profilePhoto.url;
   
   if (uploads.signature?.url) {

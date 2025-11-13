@@ -32,7 +32,6 @@ const UserSchema = new Schema(
     idProof: String,
     addressProof: String,
     panCard: String,
-    aadharCard: String,
     profilePhoto: String,
 
     // ✅ Bank Details
