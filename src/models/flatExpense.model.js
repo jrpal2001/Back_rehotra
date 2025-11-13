@@ -53,16 +53,10 @@ const flatExpenseSchema = new Schema(
 
     // 💰 Amount Info
     amount: { type: Number, required: true, min: 0 },
-    includeInRent: { type: Boolean, default: false },
+    includeInRent: { type: Boolean, default: true },
 
     // 🗓️ Payment and Cycle
     addEveryMonth: { type: Boolean, default: false }, // ✅ recurring toggle
-    paymentStatus: {
-      type: String,
-      enum: ["Paid", "Not Paid",],
-      default: "Not Paid",
-    },
-    dueDate: { type: Date, default: null },
 
     // 📝 Additional Details
     remark: { type: String, trim: true, default: "" },

@@ -13,7 +13,7 @@ const otpSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ["owner", "manager", "tenant"], // ✅ add user roles here
+      enum: ["Owner", "Manager", "Tenant"], // ✅ add user roles here
       required: true,
     },
     expiresAt: {

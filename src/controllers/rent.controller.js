@@ -140,7 +140,7 @@ export const addPayment = async (req, res) => {
     rent.totalPaid += Number(amount);
     rent.remainingBalance = Math.max(0, rent.totalPayable - rent.totalPaid);
     rent.paymentStatus =
-      rent.remainingBalance <= 0 ? "Paid" : "PartiallyPaid";
+      rent.remainingBalance <= 0 ? "Paid" : "Partially Paid";
     await rent.save();
 
     const updatedRent = await Rent.findById(rent._id).populate("payments");

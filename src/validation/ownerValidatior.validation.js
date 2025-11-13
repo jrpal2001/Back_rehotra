@@ -15,7 +15,7 @@ export const validateOwnerRegister = validate(ownerRegisterSchema);
 /* ----------------------------- SEND OTP ----------------------------- */
 const sendOtpSchema = Joi.object({
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
-  role: Joi.string().valid("owner", "manager", "tenant").required().label("Role"),
+  role: Joi.string().valid("Owner", "Manager", "Tenant").required().label("Role"),
 });
 export const validateSendOtp = validate(sendOtpSchema);
 
@@ -24,11 +24,11 @@ const verifyOtpSchema = Joi.object({
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
   otp: Joi.string().length(6).required().label("OTP"),
   role: Joi.string()
-    .valid("owner", "manager", "tenant")
+    .valid("Owner", "Manager", "Tenant")
     .required()
     .label("Role")
     .messages({
-      "any.only": "Role must be one of: owner, manager, tenant",
+      "any.only": "Role must be one of: Owner, Manager, Tenant",
       "string.empty": "Role is required",
     }),
 });

@@ -160,6 +160,17 @@ const serviceSchema = new Schema(
     },
 
     // 📍 Location & Range
+    location: {
+      type: {
+        type: String,
+        enum: ["Point"],
+        default: "Point",
+      },
+      coordinates: {
+        type: [Number], // [longitude, latitude]
+        required: true,
+      },
+    },
     serviceAreaAvailability: {
       type: String,
       required: true,
@@ -177,5 +188,8 @@ const serviceSchema = new Schema(
   },
   { timestamps: true }
 );
+
+// 🗺️ Create geospatial index for location-based queries
+serviceSchema.index({ location: "2dsphere" });
 
 export default mongoose.model("Service", serviceSchema);

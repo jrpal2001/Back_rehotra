@@ -4,6 +4,7 @@ import { managerAuthController } from '../../controllers/manager/managerAuth.con
 import { tenantAuthController } from '../../controllers/tenant/tenantAuth.controller.js';
 import { ownerCreateController } from '../../controllers/owner/ownerCreate.controller.js';
 import { buildingController } from '../../controllers/building/building.controller.js';
+import { locationController } from "../../controllers/location.controller.js";
 import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant, validateVerifyRehotraid, validateOwnerEditProfile } from '../../validation/ownerValidatior.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
@@ -39,6 +40,14 @@ router.post('/owner/assign-property', ownerAuthController.assignPropertyToManage
 router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.post('/owner/flat/assignTenant', commonController.assignTenant);
+router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
+
+// 💰 Owner Flat Expense Routes
+router.get('/owner/flat/service-types', commonController.getServiceTypes);
+router.post('/owner/flat/expense', commonController.addFlatExpense);
+router.get('/owner/flat/expense/:flatId', commonController.getFlatExpenses);
+router.patch('/owner/flat/expense/:expenseId', commonController.updateFlatExpense);
+router.delete('/owner/flat/expense/:expenseId', commonController.deleteFlatExpense);
 
 // Manager Routes (Protected)
 router.get('/manager/profile', managerAuthController.managerProfile);
@@ -46,6 +55,14 @@ router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,ma
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', commonController.assignTenant);
+router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
+
+// 💰 Manager Flat Expense Routes
+router.get('/manager/flat/service-types', commonController.getServiceTypes);
+router.post('/manager/flat/expense', commonController.addFlatExpense);
+router.get('/manager/flat/expense/:flatId', commonController.getFlatExpenses);
+router.patch('/manager/flat/expense/:expenseId', commonController.updateFlatExpense);
+router.delete('/manager/flat/expense/:expenseId', commonController.deleteFlatExpense);
 
 // Tenant Routes (Protected)
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
@@ -64,6 +81,16 @@ router.post("/generate-next/:tenantId", rentController.generateNextMonthRent);
 // 📅 Get Current Rent
 router.get("/current/:tenantId", rentController.getCurrentRent);
 
+// ==============================
+// 📍 LOCATION & NEARBY SERVICE PROVIDER ROUTES
+// ==============================
 
+// 📍 User Location Management (All Users - Owner, Tenant, Manager)
+router.post("/location/update", locationController.updateUserLocation);
+router.get("/location/me", locationController.getUserLocation);
+
+// 🗺️ Nearby Service Providers
+router.post("/services/nearby", locationController.getNearbyServiceProviders);
+router.get("/services/nearby/profile", locationController.getNearbyServiceProvidersFromProfile);
 
 export default router;

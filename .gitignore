@@ -37,3 +37,6 @@ out/
 # Optional OS files
 *.swp
 *.swo
+
+# Documentation
+LOCATION_AND_NEARBY_SERVICES_GUIDE.md

@@ -12,6 +12,9 @@ import { User } from "../models/users/User.model.js";
 import Service from "../models/Services.js";
 import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
+import Rent from "../models/rent.model.js";
+import FlatExpense from "../models/flatExpense.model.js";
+import moment from "moment";
 
 
 
@@ -28,9 +31,9 @@ const sendOtp = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Phone and role are required"));
     }
 
-    // Normalize role to lowercase and validate
-    const normalizedRole = role.toString().toLowerCase().trim();
-    const validRoles = ["owner", "manager", "tenant"];
+    // Normalize role and validate
+    const normalizedRole = role.toString().trim();
+    const validRoles = ["Owner", "Manager", "Tenant"];
     
     if (!validRoles.includes(normalizedRole)) {
       return res.status(400).json(ApiResponse.error(
@@ -44,13 +47,13 @@ const sendOtp = asyncHandler(async (req, res) => {
     // Check if phone exists in the corresponding model based on role
     let userExists = false;
     
-    if (normalizedRole === "owner") {
+    if (normalizedRole === "Owner") {
       const owner = await Owner.findOne({ phone: normalizedPhone });
       userExists = !!owner;
-    } else if (normalizedRole === "manager") {
+    } else if (normalizedRole === "Manager") {
       const manager = await Manager.findOne({ phone: normalizedPhone });
       userExists = !!manager;
-    } else if (normalizedRole === "tenant") {
+    } else if (normalizedRole === "Tenant") {
       const tenant = await Tenant.findOne({ phone: normalizedPhone });
       userExists = !!tenant;
     }
@@ -122,7 +125,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
     }
 
     // === Role-specific handling ===
-    if (role === "owner") {
+    if (role === "Owner") {
       const user = await Owner.findOne({ phone }).select("-refreshToken -__v");
       if (!user) return res.status(404).json(ApiResponse.error("Owner record not found"));
 
@@ -143,7 +146,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
       );
     }
 
-    if (role === "manager" || role === "tenant") {
+    if (role === "Manager" || role === "Tenant") {
       // For manager/tenant, just verify OTP success - don't return any data
       // User will need to verify Rehotra ID in next step
       return res.json(
@@ -382,6 +385,24 @@ const assignTenant = asyncHandler(async (req, res) => {
     }
 
     // ==============================
+    // 💰 Handle Rent Negotiation
+    // ==============================
+    let finalRentAmount = rentAmount;
+    
+    if (flat.rentNegotiable) {
+      // If rent is negotiable, allow custom rent amount
+      finalRentAmount = Number(rentAmount);
+      
+      // Update the flat's rent to reflect the negotiated amount
+      flat.rent = finalRentAmount;
+      console.log(`✅ Rent negotiated: ${finalRentAmount} (Original: ${flat.rent})`);
+    } else {
+      // If rent is not negotiable, use the flat's default rent
+      finalRentAmount = flat.rent;
+      console.log(`✅ Using flat's default rent: ${finalRentAmount}`);
+    }
+
+    // ==============================
     // 👥 Bachelor-sharing logic
     // ==============================
     // Allow multiple tenants only if flat.preferences.maritalStatus.Bachelor === true
@@ -478,8 +499,8 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.owner = flat.owner;
     tenant.manager = flat.manager || null;
     
-    // ✅ Set rent details
-    tenant.rentAmount = rentAmount;
+    // ✅ Set rent details (use finalRentAmount)
+    tenant.rentAmount = finalRentAmount;
     tenant.leaseStart = conditions?.rentStartDate || new Date();
     tenant.leaseEnd = leaseEnd || null;
     tenant.rentDueDay = conditions?.rentDueDay || 5;
@@ -497,13 +518,14 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.foodPreference = conditions?.foodPreference || "No Preference";
     
     // ✅ Set conditions with defaults
+    const paymentMode = conditions?.paymentMode || "Postpaid";
     tenant.conditions = {
       rentIncreaseAfterMonths: conditions?.rentIncreaseAfterMonths || 12,
       rentIncreaseType: conditions?.rentIncreaseType || "Percent",
       rentIncreaseValue: conditions?.rentIncreaseValue || 0,
-      paymentMode: conditions?.paymentMode || "Postpaid",
-      advanceAmount: conditions?.advanceAmount || 0,
-      advanceDate: conditions?.advanceDate || null,
+      paymentMode: paymentMode,
+      securityDepositAmount: flat.securityDeposit, // Use flat's security deposit directly
+      securityDepositDate: conditions?.securityDepositDate || null,
       moveInDate: conditions?.moveInDate || new Date(),
       rentStartDate: conditions?.rentStartDate || new Date(),
       leaseType: conditions?.leaseType || "Until Tenant Leaves",
@@ -530,11 +552,70 @@ const assignTenant = asyncHandler(async (req, res) => {
     // 🧩 Update building stats
     await building.updateFlatStats();
 
+    // ==============================
+    // 📅 Auto-generate first rent record
+    // ==============================
+    const rentStartDate = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
+    const m = moment(rentStartDate);
+    
+    // Calculate rent period and due date based on rent start date
+    let rentPeriodStart, rentPeriodEnd, rentDueDate;
+    
+    if (paymentMode === "Prepaid") {
+      // Prepaid: Rent period starts from rent start date and covers the next month
+      rentPeriodStart = m.clone().toDate();
+      rentPeriodEnd = m.clone().add(1, "month").toDate();
+      // Due date is the rent start date itself for prepaid
+      rentDueDate = m.clone().toDate();
+    } else {
+      // Postpaid: Rent period starts from rent start date
+      rentPeriodStart = m.clone().toDate();
+      rentPeriodEnd = m.clone().add(1, "month").toDate();
+      // Due date is rent start date + rentDueDay days
+      rentDueDate = m.clone().add(tenant.rentDueDay, "days").toDate();
+    }
+
+    // Create the first rent record
+    const firstRent = await Rent.create({
+      tenant: tenant._id,
+      flat: flatId,
+      building: buildingId,
+      owner: flat.owner,
+      manager: flat.manager || null,
+      month: moment(rentPeriodStart).format("MMMM"),
+      year: moment(rentPeriodStart).year(),
+      rentStartDate: rentPeriodStart,
+      rentEndDate: rentPeriodEnd,
+      rentDueDate: rentDueDate,
+      baseRent: finalRentAmount,
+      previousBalance: 0,
+      expenses: 0,
+      totalPaid: 0,
+      totalPayable: finalRentAmount,
+      remainingBalance: finalRentAmount,
+      paymentStatus: "Pending",
+    });
+
+    console.log(`✅ First rent record created for ${paymentMode} mode:`, {
+      month: firstRent.month,
+      year: firstRent.year,
+      amount: finalRentAmount,
+      dueDate: rentDueDate
+    });
+
     return res.status(200).json(ApiResponse.success("Tenant assigned successfully", {
       tenantId: tenant._id,
       flatId: flat._id,
       buildingId: building._id,
-      rentAmount,
+      rentAmount: finalRentAmount,
+      rentNegotiated: flat.rentNegotiable,
+      firstRent: {
+        rentId: firstRent._id,
+        month: firstRent.month,
+        year: firstRent.year,
+        dueDate: rentDueDate,
+        paymentMode: paymentMode
+      },
       conditions,
     }));
   } catch (error) {
@@ -543,7 +624,463 @@ const assignTenant = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🏠 Add Additional Bachelor Tenant to Shared Flat
+ * PATCH API to assign more bachelor tenants to an already occupied bachelor flat
+ * Uses tenant's existing details (no need to provide rent, conditions, parking again)
+ */
+const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // owner or manager
+    const { flatId, tenantId } = req.body;
 
+    if (!flatId || !tenantId) {
+      return res.status(400).json(ApiResponse.error("flatId and tenantId are required."));
+    }
+
+    // 🧩 Check flat
+    const flat = await FlatModel.findById(flatId).populate('building');
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found."));
+    }
+
+    const building = flat.building;
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found."));
+    }
+
+    // 🧩 Check permission
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.tenantAssign) {
+        return res.status(403).json(ApiResponse.error("Access denied: tenant assignment not allowed for this manager."));
+      }
+    }
+
+    // 🧩 Prepare new tenant record
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant) return res.status(404).json(ApiResponse.error("Tenant not found."));
+    
+    // ✅ Check if tenant already has a flat assigned
+    if (tenant.flat) {
+      return res.status(400).json(ApiResponse.error("Tenant is already assigned to another flat."));
+    }
+    
+    // ✅ Ensure tenant is Bachelor
+    if (!tenant.maritalStatus || tenant.maritalStatus !== "Bachelor") {
+      return res.status(400).json(ApiResponse.error("Only Bachelor tenants can be added to a shared flat."));
+    }
+
+    // ==============================
+    // 👥 Bachelor-sharing validation
+    // ==============================
+    const prefs = flat.preferences || {};
+    const allowsBachelorShare = prefs?.maritalStatus?.Bachelor === true;
+
+    if (!allowsBachelorShare) {
+      return res.status(400).json(ApiResponse.error("This flat does not allow bachelor sharing."));
+    }
+
+    // ✅ Count current active occupants
+    const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select(
+      "maritalStatus totalMembers"
+    );
+
+    // Ensure flat is already occupied by bachelors
+    if (activeTenants.length === 0) {
+      return res.status(400).json(ApiResponse.error("This flat has no tenants yet. Use the main assignTenant API for the first tenant."));
+    }
+
+    // Check if any family tenant exists (should not happen, but safety check)
+    const hasFamilyOccupant = activeTenants.some((t) => t.maritalStatus === "Family");
+    if (hasFamilyOccupant) {
+      return res.status(400).json(ApiResponse.error("This flat is occupied by a family. Additional tenants cannot be assigned."));
+    }
+
+    // ✅ Validate tenant has required details already set
+    if (!tenant.totalMembers) {
+      return res.status(400).json(ApiResponse.error("Tenant must have totalMembers set before assignment."));
+    }
+
+    // ✅ Calculate total members
+    const currentMembers = activeTenants.reduce(
+      (sum, t) => sum + (Number(t.totalMembers) || 1),
+      0
+    );
+
+    const incomingMembers = Number(tenant.totalMembers) || 1;
+    const newTotalMembers = currentMembers + incomingMembers;
+
+    // ✅ Check capacity
+    if (newTotalMembers > flat.membersAllowed) {
+      return res.status(400).json(
+        ApiResponse.error(
+          `Members allowed exceeded. Capacity: ${flat.membersAllowed}, current: ${currentMembers}, incoming: ${incomingMembers}, total would be: ${newTotalMembers}`
+        )
+      );
+    }
+
+    // ✅ Assign flat and building to tenant (use existing tenant details)
+    tenant.building = building._id;
+    tenant.flat = flatId;
+    tenant.owner = flat.owner;
+    tenant.manager = flat.manager || null;
+    
+    // ✅ Set status
+    tenant.isActiveTenant = true;
+    tenant.rentStatus = "Pending";
+
+    await tenant.save();
+
+    // ✅ Update flat availability based on new capacity
+    flat.isAvailable = newTotalMembers < flat.membersAllowed;
+    await flat.save();
+
+    // ✅ Update building stats
+    await building.updateFlatStats();
+
+    // ==============================
+    // 📅 Get existing flat rent record (shared by all tenants)
+    // ==============================
+    // New tenant joins the same rent record as existing tenants
+    const existingRent = await Rent.findOne({ 
+      flat: flatId, 
+      paymentStatus: { $in: ["Pending", "Partially Paid"] } 
+    }).sort({ createdAt: -1 });
+
+    return res.status(200).json(ApiResponse.success("Bachelor tenant added to shared flat successfully", {
+      tenantId: tenant._id,
+      tenantName: tenant.name,
+      flatId: flat._id,
+      buildingId: building._id,
+      totalFlatRent: flat.rent,
+      currentOccupancy: `${newTotalMembers}/${flat.membersAllowed}`,
+      flatStillAvailable: flat.isAvailable,
+      tenantDetails: {
+        totalMembers: tenant.totalMembers,
+        rentAmount: tenant.rentAmount,
+        parking: tenant.parking,
+        foodPreference: tenant.foodPreference
+      },
+      sharedRentRecord: existingRent ? {
+        rentId: existingRent._id,
+        month: existingRent.month,
+        year: existingRent.year,
+        totalRent: existingRent.baseRent,
+        dueDate: existingRent.rentDueDate,
+        paymentStatus: existingRent.paymentStatus
+      } : null,
+      note: "This tenant shares the same rent record with other tenants in this flat"
+    }));
+  } catch (error) {
+    console.error("❌ Error adding bachelor to shared flat:", error);
+    return res.status(500).json(ApiResponse.error("Failed to add bachelor tenant", error.message));
+  }
+});
+
+// ==============================
+// 💰 FLAT EXPENSE MANAGEMENT APIs
+// ==============================
+
+/**
+ * 🏠 Add Flat Expense
+ * POST API to add expense to a flat
+ * Matches the mobile UI: serviceType dropdown, amount input, remarks, addEveryMonth checkbox
+ */
+const addFlatExpense = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user; // owner or manager
+    const {
+      flatId,
+      tenantId,
+      serviceType,
+      amount,
+      remark,
+      addEveryMonth
+    } = req.body;
+
+    // Validate required fields
+    if (!flatId || !tenantId || !serviceType || !amount) {
+      return res.status(400).json(
+        ApiResponse.error("flatId, tenantId, serviceType, and amount are required.")
+      );
+    }
+
+    // Get flat and building details
+    const flat = await FlatModel.findById(flatId).populate('building');
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found."));
+    }
+
+    const building = flat.building;
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found."));
+    }
+
+    // Verify tenant
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found."));
+    }
+
+    // Verify tenant is assigned to this flat
+    if (tenant.flat?.toString() !== flatId) {
+      return res.status(400).json(
+        ApiResponse.error("Tenant is not assigned to this flat.")
+      );
+    }
+
+    // Check permission
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.expenseManagement) {
+        return res.status(403).json(
+          ApiResponse.error("Access denied: expense management not allowed for this manager.")
+        );
+      }
+    }
+
+    // Create flat expense (always included in rent by default)
+    const flatExpense = await FlatExpense.create({
+      owner: flat.owner,
+      manager: flat.manager || null,
+      building: building._id,
+      flat: flatId,
+      tenant: tenantId,
+      serviceType,
+      amount: Number(amount),
+      includeInRent: true, // Always true by default
+      addEveryMonth: addEveryMonth || false,
+      remark: remark || "",
+      createdBy: user.role === "Owner" ? "Owner" : "Manager"
+    });
+
+    // Add expense to current rent
+    const currentRent = await Rent.findOne({
+      flat: flatId,
+      paymentStatus: { $in: ["Pending", "Partially Paid"] }
+    }).sort({ createdAt: -1 });
+
+    if (currentRent) {
+      currentRent.expenses = (currentRent.expenses || 0) + Number(amount);
+      await currentRent.save();
+    }
+
+    return res.status(201).json(
+      ApiResponse.success("Flat expense added successfully", {
+        expense: flatExpense,
+        addedToRent: flatExpense.includeInRent,
+        recurring: flatExpense.addEveryMonth
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error adding flat expense:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to add flat expense", error.message)
+    );
+  }
+});
+
+/**
+ * 📋 Get Service Types
+ * GET API to retrieve all available service types for dropdown
+ * Directly from FlatExpense model enum
+ */
+const getServiceTypes = asyncHandler(async (req, res) => {
+  try {
+    // Get service types directly from the model schema
+    const serviceTypes = FlatExpense.schema.path('serviceType').enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success("Service types retrieved successfully", {
+        serviceTypes,
+        totalCount: serviceTypes.length
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching service types:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to fetch service types", error.message)
+    );
+  }
+});
+
+/**
+ * 📋 Get Flat Expenses
+ * GET API to retrieve all expenses for a flat
+ */
+const getFlatExpenses = asyncHandler(async (req, res) => {
+  try {
+    const { flatId } = req.params;
+
+    if (!flatId) {
+      return res.status(400).json(ApiResponse.error("flatId is required."));
+    }
+
+    const expenses = await FlatExpense.find({ flat: flatId })
+      .populate('tenant', 'name email phone')
+      .populate('flat', 'flatNumber rent')
+      .populate('building', 'name address')
+      .sort({ createdAt: -1 });
+
+    // Calculate totals
+    const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
+    const includedInRent = expenses
+      .filter(exp => exp.includeInRent)
+      .reduce((sum, exp) => sum + exp.amount, 0);
+    const recurringExpenses = expenses.filter(exp => exp.addEveryMonth);
+
+    return res.status(200).json(
+      ApiResponse.success("Flat expenses retrieved successfully", {
+        expenses,
+        summary: {
+          totalExpenses,
+          includedInRent,
+          excludedFromRent: totalExpenses - includedInRent,
+          recurringCount: recurringExpenses.length,
+          totalCount: expenses.length
+        }
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching flat expenses:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to fetch flat expenses", error.message)
+    );
+  }
+});
+
+/**
+ * 🔄 Update Flat Expense
+ * PATCH API to update an existing expense
+ */
+const updateFlatExpense = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { expenseId } = req.params;
+    const updates = req.body;
+
+    if (!expenseId) {
+      return res.status(400).json(ApiResponse.error("expenseId is required."));
+    }
+
+    const expense = await FlatExpense.findById(expenseId);
+    if (!expense) {
+      return res.status(404).json(ApiResponse.error("Expense not found."));
+    }
+
+    // Check permission
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.expenseManagement) {
+        return res.status(403).json(
+          ApiResponse.error("Access denied: expense management not allowed.")
+        );
+      }
+    }
+
+    // Track if amount or includeInRent changed to update rent record
+    const oldAmount = expense.amount;
+    const oldIncludeInRent = expense.includeInRent;
+
+    // Update fields
+    Object.keys(updates).forEach(key => {
+      if (updates[key] !== undefined && key !== '_id') {
+        expense[key] = updates[key];
+      }
+    });
+
+    await expense.save();
+
+    // Update rent record if includeInRent or amount changed
+    if (oldIncludeInRent !== expense.includeInRent || oldAmount !== expense.amount) {
+      const currentRent = await Rent.findOne({
+        flat: expense.flat,
+        paymentStatus: { $in: ["Pending", "Partially Paid"] }
+      }).sort({ createdAt: -1 });
+
+      if (currentRent) {
+        // Remove old amount if it was included
+        if (oldIncludeInRent) {
+          currentRent.expenses = Math.max(0, (currentRent.expenses || 0) - oldAmount);
+        }
+        // Add new amount if it should be included
+        if (expense.includeInRent) {
+          currentRent.expenses = (currentRent.expenses || 0) + expense.amount;
+        }
+        await currentRent.save();
+      }
+    }
+
+    return res.status(200).json(
+      ApiResponse.success("Flat expense updated successfully", { expense })
+    );
+  } catch (error) {
+    console.error("❌ Error updating flat expense:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to update flat expense", error.message)
+    );
+  }
+});
+
+/**
+ * 🗑️ Delete Flat Expense (Remove from Rent & Delete)
+ * DELETE API to remove expense from rent and delete it permanently
+ */
+const deleteFlatExpense = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { expenseId } = req.params;
+
+    if (!expenseId) {
+      return res.status(400).json(ApiResponse.error("expenseId is required."));
+    }
+
+    const expense = await FlatExpense.findById(expenseId);
+    if (!expense) {
+      return res.status(404).json(ApiResponse.error("Expense not found."));
+    }
+
+    // Check permission
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.expenseManagement) {
+        return res.status(403).json(
+          ApiResponse.error("Access denied: expense management not allowed.")
+        );
+      }
+    }
+
+    // If expense was included in rent, remove it from rent first
+    if (expense.includeInRent) {
+      const currentRent = await Rent.findOne({
+        flat: expense.flat,
+        paymentStatus: { $in: ["Pending", "Partially Paid"] }
+      }).sort({ createdAt: -1 });
+
+      if (currentRent) {
+        currentRent.expenses = Math.max(0, (currentRent.expenses || 0) - expense.amount);
+        await currentRent.save();
+      }
+    }
+
+    // Delete the expense
+    await FlatExpense.findByIdAndDelete(expenseId);
+
+    return res.status(200).json(
+      ApiResponse.success("Flat expense deleted successfully", {
+        deletedExpenseId: expenseId,
+        removedFromRent: expense.includeInRent,
+        removedAmount: expense.includeInRent ? expense.amount : 0
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error deleting flat expense:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to delete flat expense", error.message)
+    );
+  }
+});
 
 /**
  *Create Service Provider (Auth Required)
@@ -574,6 +1111,7 @@ const createServices = asyncHandler(async (req, res) => {
     // 🧩 Normalize nested fields for form-data uploads
     req.body.serviceCharges = parseMaybeJSON(req.body.serviceCharges);
     req.body.workingHours = parseMaybeJSON(req.body.workingHours);
+    req.body.location = parseMaybeJSON(req.body.location);
 
     // convert number fields if they come as strings
     if (req.body.serviceRangeKm) {
@@ -592,6 +1130,8 @@ const createServices = asyncHandler(async (req, res) => {
       workingHours,
       serviceAreaAvailability,
       serviceRangeKm,
+      location,
+      licenseNumber,
     } = req.body;
 
     // ✅ Validate required fields
@@ -603,7 +1143,8 @@ const createServices = asyncHandler(async (req, res) => {
       !serviceCharges ||
       !workingHours ||
       !serviceAreaAvailability ||
-      !serviceRangeKm
+      !serviceRangeKm ||
+      !location
     ) {
       return res
         .status(400)
@@ -611,12 +1152,31 @@ const createServices = asyncHandler(async (req, res) => {
     }
 
     // ✅ Handle uploaded images (S3)
+    console.log("📁 Files received:", req.files);
+    console.log("☁️ S3 Uploads:", req.s3Uploads);
+    
     const uploads = req.s3Uploads || {};
-    const profileImage = uploads.profileImage?.[0]?.url || null;
-    const idProof = uploads.idProof?.[0]?.url || null;
-    const addressProof = uploads.addressProof?.[0]?.url || null;
-    const licenseNumberImage = uploads.licenseNumberImage?.[0]?.url || null;
-    const panCard = uploads.panCard?.[0]?.url || null;
+    
+    // Helper to get URL from upload (handles both single object and array)
+    const getUploadUrl = (upload) => {
+      if (!upload) return null;
+      if (Array.isArray(upload)) return upload[0]?.url || null;
+      return upload.url || null;
+    };
+    
+    const profileImage = getUploadUrl(uploads.profileImage);
+    const idProof = getUploadUrl(uploads.idProof);
+    const addressProof = getUploadUrl(uploads.addressProof);
+    const licenseNumberImage = getUploadUrl(uploads.licenseNumberImage);
+    const panCard = getUploadUrl(uploads.panCard);
+    
+    console.log("🖼️ Extracted URLs:", {
+      profileImage,
+      idProof,
+      addressProof,
+      licenseNumberImage,
+      panCard
+    });
 
     // ✅ Create service record
     const newService = await Service.create({
@@ -628,6 +1188,7 @@ const createServices = asyncHandler(async (req, res) => {
       profileImage,
       idProof,
       addressProof,
+      licenseNumber,
       licenseNumberImage,
       panCard,
       serviceProvided,
@@ -636,6 +1197,7 @@ const createServices = asyncHandler(async (req, res) => {
       workingHours,
       serviceAreaAvailability,
       serviceRangeKm,
+      location,
       isVerified: user.role.toLowerCase() === "admin", // auto verify if admin adds
     });
 
@@ -767,5 +1329,11 @@ export const commonController = {
   updateServices,
   deleteServices,
   getFlatsByBuilding,
-  assignTenant
+  assignTenant,
+  addBachelorToSharedFlat,
+  addFlatExpense,
+  getServiceTypes,
+  getFlatExpenses,
+  updateFlatExpense,
+  deleteFlatExpense
 };
