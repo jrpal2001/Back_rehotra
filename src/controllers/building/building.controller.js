@@ -9,16 +9,16 @@ import { Manager } from "../../models/users/Manager.model.js";
 
 const createBuilding = asyncHandler(async (req, res) => {
   try {
-    const user = req.user; // ✅ decoded from verifyJWT middleware
+    const user = req.user; // decoded from verifyJWT middleware
 
-    // 🧩 Only Owner can create buildings
+    // Only Owner can create buildings
     if (!user || user.role !== "Owner") {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only owners can create buildings."));
     }
 
-    // 🧠 Extract data from body
+    // Extract data from body
     const {
       buildingName,
       phoneNumber,
@@ -33,16 +33,16 @@ const createBuilding = asyncHandler(async (req, res) => {
       utilities,
     } = req.body;
 
-    // 🧩 Parse amenities and utilities if they're JSON strings (from form-data)
+    // Parse amenities & utilities if JSON string (from form-data)
     let parsedAmenities = {};
     let parsedUtilities = {};
 
     try {
       if (amenities) {
-        parsedAmenities = typeof amenities === 'string' ? JSON.parse(amenities) : amenities;
+        parsedAmenities = typeof amenities === "string" ? JSON.parse(amenities) : amenities;
       }
       if (utilities) {
-        parsedUtilities = typeof utilities === 'string' ? JSON.parse(utilities) : utilities;
+        parsedUtilities = typeof utilities === "string" ? JSON.parse(utilities) : utilities;
       }
     } catch (parseError) {
       return res
@@ -50,7 +50,7 @@ const createBuilding = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Invalid JSON format for amenities or utilities"));
     }
 
-    // ✅ Validate required fields
+    // Validate required fields
     if (
       !buildingName ||
       !phoneNumber ||
@@ -61,32 +61,37 @@ const createBuilding = asyncHandler(async (req, res) => {
       !buildingLocation ||
       !numberOfFloors
     ) {
-      return res
-        .status(400)
-        .json(ApiResponse.error("All required fields must be provided."));
+      return res.status(400).json(ApiResponse.error("All required fields must be provided."));
     }
 
-    // 📸 Handle S3 upload if exists
+    // S3 Upload
     console.log("🔍 S3 Uploads:", JSON.stringify(req.s3Uploads, null, 2));
-    console.log("🔍 Files:", req.files);
-    
+
     let buildingImage = null;
-    if (req.s3Uploads && req.s3Uploads.buildingImage) {
+    let buildingLocationImage = null;
+
+    // Main building image
+    if (req.s3Uploads?.buildingImage) {
       buildingImage = Array.isArray(req.s3Uploads.buildingImage)
         ? req.s3Uploads.buildingImage[0].url
         : req.s3Uploads.buildingImage.url;
-      console.log("✅ Building image URL:", buildingImage);
-    } else {
-      console.log("❌ No buildingImage found in req.s3Uploads");
     }
 
-    // 🏗️ Create Building instance
+    // Location photo
+    if (req.s3Uploads?.buildingLocationImage) {
+      buildingLocationImage = Array.isArray(req.s3Uploads.buildingLocationImage)
+        ? req.s3Uploads.buildingLocationImage[0].url
+        : req.s3Uploads.buildingLocationImage.url;
+    }
+
+    // Create building instance
     const newBuilding = new Building({
       owner: user._id,
       manager: req.body.manager || null,
       buildingName,
       phoneNumber,
       buildingImage,
+      buildingLocationImage, // NEW FIELD
       buildingAddress,
       buildingCity,
       buildingState,
@@ -98,31 +103,35 @@ const createBuilding = asyncHandler(async (req, res) => {
       utilities: parsedUtilities,
     });
 
-    // 🚀 Save to DB (triggers pre('save') hook → auto floors generation)
+    // Save to DB
     await newBuilding.save();
 
-    // 🧾 Success response with complete building details
+    // Response
     return res.status(201).json(
-      ApiResponse.success({
-        buildingId: newBuilding._id,
-        buildingName: newBuilding.buildingName,
-        phoneNumber: newBuilding.phoneNumber,
-        buildingImage: newBuilding.buildingImage,
-        buildingAddress: newBuilding.buildingAddress,
-        buildingCity: newBuilding.buildingCity,
-        buildingState: newBuilding.buildingState,
-        buildingPinCode: newBuilding.buildingPinCode,
-        buildingLocation: newBuilding.buildingLocation,
-        numberOfFloors: newBuilding.numberOfFloors,
-        flatsPerFloor: newBuilding.flatsPerFloor,
-        amenities: newBuilding.amenities,
-        utilities: newBuilding.utilities,
-        floors: newBuilding.floors,
-        owner: newBuilding.owner,
-        manager: newBuilding.manager,
-        isActive: newBuilding.isActive,
-        createdAt: newBuilding.createdAt,
-      }, "Building created successfully")
+      ApiResponse.success(
+        {
+          buildingId: newBuilding._id,
+          buildingName: newBuilding.buildingName,
+          phoneNumber: newBuilding.phoneNumber,
+          buildingImage: newBuilding.buildingImage,
+          buildingLocationImage: newBuilding.buildingLocationImage, // NEW FIELD
+          buildingAddress: newBuilding.buildingAddress,
+          buildingCity: newBuilding.buildingCity,
+          buildingState: newBuilding.buildingState,
+          buildingPinCode: newBuilding.buildingPinCode,
+          buildingLocation: newBuilding.buildingLocation,
+          numberOfFloors: newBuilding.numberOfFloors,
+          flatsPerFloor: newBuilding.flatsPerFloor,
+          amenities: newBuilding.amenities,
+          utilities: newBuilding.utilities,
+          floors: newBuilding.floors,
+          owner: newBuilding.owner,
+          manager: newBuilding.manager,
+          isActive: newBuilding.isActive,
+          createdAt: newBuilding.createdAt,
+        },
+        "Building created successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error creating building:", error);
@@ -131,6 +140,132 @@ const createBuilding = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Internal server error", error.message));
   }
 });
+
+
+// const createBuilding = asyncHandler(async (req, res) => {
+//   try {
+//     const user = req.user; // ✅ decoded from verifyJWT middleware
+
+//     // 🧩 Only Owner can create buildings
+//     if (!user || user.role !== "Owner") {
+//       return res
+//         .status(403)
+//         .json(ApiResponse.error("Access denied. Only owners can create buildings."));
+//     }
+
+//     // 🧠 Extract data from body
+//     const {
+//       buildingName,
+//       phoneNumber,
+//       buildingAddress,
+//       buildingCity,
+//       buildingState,
+//       buildingPinCode,
+//       buildingLocation,
+//       numberOfFloors,
+//       flatsPerFloor,
+//       amenities,
+//       utilities,
+//     } = req.body;
+
+//     // 🧩 Parse amenities and utilities if they're JSON strings (from form-data)
+//     let parsedAmenities = {};
+//     let parsedUtilities = {};
+
+//     try {
+//       if (amenities) {
+//         parsedAmenities = typeof amenities === 'string' ? JSON.parse(amenities) : amenities;
+//       }
+//       if (utilities) {
+//         parsedUtilities = typeof utilities === 'string' ? JSON.parse(utilities) : utilities;
+//       }
+//     } catch (parseError) {
+//       return res
+//         .status(400)
+//         .json(ApiResponse.error("Invalid JSON format for amenities or utilities"));
+//     }
+
+//     // ✅ Validate required fields
+//     if (
+//       !buildingName ||
+//       !phoneNumber ||
+//       !buildingAddress ||
+//       !buildingCity ||
+//       !buildingState ||
+//       !buildingPinCode ||
+//       !buildingLocation ||
+//       !numberOfFloors
+//     ) {
+//       return res
+//         .status(400)
+//         .json(ApiResponse.error("All required fields must be provided."));
+//     }
+
+//     // 📸 Handle S3 upload if exists
+//     console.log("🔍 S3 Uploads:", JSON.stringify(req.s3Uploads, null, 2));
+//     console.log("🔍 Files:", req.files);
+    
+//     let buildingImage = null;
+//     if (req.s3Uploads && req.s3Uploads.buildingImage) {
+//       buildingImage = Array.isArray(req.s3Uploads.buildingImage)
+//         ? req.s3Uploads.buildingImage[0].url
+//         : req.s3Uploads.buildingImage.url;
+//       console.log("✅ Building image URL:", buildingImage);
+//     } else {
+//       console.log("❌ No buildingImage found in req.s3Uploads");
+//     }
+
+//     // 🏗️ Create Building instance
+//     const newBuilding = new Building({
+//       owner: user._id,
+//       manager: req.body.manager || null,
+//       buildingName,
+//       phoneNumber,
+//       buildingImage,
+//       buildingAddress,
+//       buildingCity,
+//       buildingState,
+//       buildingPinCode,
+//       buildingLocation,
+//       numberOfFloors: Number(numberOfFloors),
+//       flatsPerFloor: flatsPerFloor ? Number(flatsPerFloor) : 0,
+//       amenities: parsedAmenities,
+//       utilities: parsedUtilities,
+//     });
+
+//     // 🚀 Save to DB (triggers pre('save') hook → auto floors generation)
+//     await newBuilding.save();
+
+//     // 🧾 Success response with complete building details
+//     return res.status(201).json(
+//       ApiResponse.success({
+//         buildingId: newBuilding._id,
+//         buildingName: newBuilding.buildingName,
+//         phoneNumber: newBuilding.phoneNumber,
+//         buildingImage: newBuilding.buildingImage,
+//         buildingAddress: newBuilding.buildingAddress,
+//         buildingCity: newBuilding.buildingCity,
+//         buildingState: newBuilding.buildingState,
+//         buildingPinCode: newBuilding.buildingPinCode,
+//         buildingLocation: newBuilding.buildingLocation,
+//         numberOfFloors: newBuilding.numberOfFloors,
+//         flatsPerFloor: newBuilding.flatsPerFloor,
+//         amenities: newBuilding.amenities,
+//         utilities: newBuilding.utilities,
+//         floors: newBuilding.floors,
+//         owner: newBuilding.owner,
+//         manager: newBuilding.manager,
+//         isActive: newBuilding.isActive,
+//         createdAt: newBuilding.createdAt,
+//       }, "Building created successfully")
+//     );
+//   } catch (error) {
+//     console.error("❌ Error creating building:", error);
+//     return res
+//       .status(500)
+//       .json(ApiResponse.error("Internal server error", error.message));
+//   }
+// });
 
 
 const getBuilding = asyncHandler(async (req, res) => {

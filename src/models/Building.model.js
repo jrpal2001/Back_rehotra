@@ -26,7 +26,7 @@ const buildingSchema = new Schema(
     buildingState: { type: String, required: true, trim: true },
     buildingPinCode: { type: String, required: true, trim: true },
     buildingLocation: { type: String, required: true, trim: true }, // coordinates or map link
-
+    buildingLocationImage: { type: String, default: null },
     // 🧱 Structure
     numberOfFloors: { type: Number, required: true, min: 1 },
     flatsPerFloor: { type: Number, default: 0 },
