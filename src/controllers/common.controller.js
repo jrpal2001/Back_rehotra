@@ -199,14 +199,15 @@ const createRehotraid = asyncHandler(async (req, res) => {
 
     // ✅ Step 4: Validate role (Rehotra ID can be for Owner/Manager/Tenant)
     const roleMap = { owner: "O", manager: "M", tenant: "T" };
-    if (!roleMap[role]) {
+    const normalizedRole = role.toLowerCase();
+    if (!roleMap[normalizedRole]) {
       return res.status(400).json(ApiResponse.error("Invalid role."));
     }
 
     // ✅ Step 5: Check for existing Rehotra ID
     const existingRehotra = await Rehotraid.findOne({
       aaddharCard: aadharCard,
-      role,
+      role: normalizedRole,
     });
 
     if (existingRehotra) {
@@ -218,14 +219,14 @@ const createRehotraid = asyncHandler(async (req, res) => {
     // ✅ Step 6: Generate new Rehotra ID
     const totalUsers = await Rehotraid.countDocuments();
     const last4 = aadharCard.slice(-4);
-    const rehotraidId = `${last4}R${roleMap[role]}${(totalUsers + 1)
+    const rehotraidId = `${last4}R${roleMap[normalizedRole]}${(totalUsers + 1)
       .toString()
       .padStart(3, "0")}`;
 
     // ✅ Step 7: Save to DB
     const newRehotraid = await Rehotraid.create({
       rehotraidId,
-      role,
+      role: normalizedRole,
       aaddharCard: aadharCard,
       createdBy: user._id, // 👈 optional — track which owner created it
     });
