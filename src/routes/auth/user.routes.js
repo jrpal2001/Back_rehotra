@@ -24,6 +24,10 @@ router.post('/verify-otp', validateVerifyOtp, commonController.verifyOtp);
 
 router.post("/verifyRehotraid", validateVerifyRehotraid, commonController.verifyRehotraid);
 
+router.get('/religion/list', ownerAuthController.getReligion);
+router.get('/role/list', ownerAuthController.getRoles);
+router.get('/gender/list', ownerAuthController.getGender);
+
 
 // ✅ Protected Routes (Authentication required)
 router.use(verifyJWT); 

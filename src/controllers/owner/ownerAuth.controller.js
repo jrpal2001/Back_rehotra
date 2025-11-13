@@ -8,6 +8,7 @@ import { validateVerifyOtp } from "../../validation/ownerValidatior.validation.j
 import { Manager } from "../../models/users/Manager.model.js";
 import BuildingModel from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
+import { User } from "../../models/users/User.model.js";
 
  const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
@@ -97,6 +98,59 @@ const ownerProfile = asyncHandler(async (req, res) => {
 //   res.json(ApiResponse.success(owner, "Owner profile fetched successfully"));
 // });
 
+const getRoles = asyncHandler(async (req, res) => {
+  try {
+    // 🔥 Get enum list directly from User model
+    let roleList = User.schema.path("role").enumValues;
+
+    // ❌ Remove "Admin" from the list
+    roleList = roleList.filter((r) => r !== "Admin");
+
+    return res.status(200).json(
+      ApiResponse.success(roleList, "Role list fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error in getRoles:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch role list"));
+  }
+});
+
+const getReligion = asyncHandler(async (req, res) => {
+  try {
+    //Extract enum values dynamically from schema
+    const religionList = Owner.schema.path("religion").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        religionList,
+        "Religion list fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in getReligion:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch religion list"));
+  }
+});
+
+const getGender = asyncHandler(async (req, res) => {
+  try {
+    // 🔥 extract enum values dynamically from schema
+    const genderList = User.schema.path("gender").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(genderList, "Gender list fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error in getGender:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch gender list"));
+  }
+});
 
 const ownerEditProfile = asyncHandler(async (req, res) => {
   const { id } = req.params; // ✅ Get ID from URL
@@ -553,6 +607,9 @@ const getManagersByOwner = asyncHandler(async (req, res) => {
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,
+  getReligion,
+  getRoles,
+  getGender,
   ownerEditProfile,
   ownerDeleteProfile,
   assignPropertyToManager,
