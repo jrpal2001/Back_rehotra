@@ -3,7 +3,26 @@ import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+import rentModel from "../../models/rent.model.js";
 
+const getIndianStates = asyncHandler(async (req, res) => {
+  try {
+    // 🔥 Fetch states from model enum
+    const states = Manager.schema.path("state").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        states,
+        "Indian states list fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in getIndianStates:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch Indian states"));
+  }
+});
 const createManager = asyncHandler(async (req, res) => {
   // ✅ Check if user is authenticated
   if (!req.user) {
@@ -91,6 +110,78 @@ const createManager = asyncHandler(async (req, res) => {
   return res
     .status(201)
     .json(ApiResponse.success(cleanManager, "Manager created successfully"));
+});
+
+const getMaritalStatus = asyncHandler(async (req, res) => {
+  try {
+    const list = Tenant.schema.path("maritalStatus").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        list,
+        "Marital status list fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching marital status:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch marital status"));
+  }
+});
+
+const getFoodPreference = asyncHandler(async (req, res) => {
+  try {
+    const list = Tenant.schema.path("foodPreference").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        list,
+        "Food preference list fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching food preference:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch food preference"));
+  }
+});
+
+const getLeaseType = asyncHandler(async (req, res) => {
+  try {
+    const list = Tenant.schema.path("conditions.leaseType").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Lease types fetched successfully")
+    );
+  } catch (error) {
+    return res.status(500).json(ApiResponse.error("Failed to fetch lease types"));
+  }
+});
+
+const getPaymentMode = asyncHandler(async (req, res) => {
+  try {
+    const list = Tenant.schema.path("conditions.paymentMode").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Payment modes fetched successfully")
+    );
+  } catch (error) {
+    return res.status(500).json(ApiResponse.error("Failed to fetch payment modes"));
+  }
+});
+
+const getRentIncreaseType = asyncHandler(async (req, res) => {
+  try {
+    const list = Tenant.schema.path("conditions.rentIncreaseType").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Rent increase types fetched successfully")
+    );
+  } catch (error) {
+    return res.status(500).json(ApiResponse.error("Failed to fetch rent increase types"));
+  }
 });
 
 const createTenant = asyncHandler(async (req, res) => {
@@ -225,6 +316,12 @@ const createTenant = asyncHandler(async (req, res) => {
 });
 
 export const ownerCreateController = {
+  getIndianStates,
+  getMaritalStatus,
+  getFoodPreference,
+  getLeaseType,
+  getPaymentMode,
+  getRentIncreaseType,
   createManager,
   createTenant,
 };

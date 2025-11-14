@@ -27,6 +27,13 @@ router.post("/verifyRehotraid", validateVerifyRehotraid, commonController.verify
 router.get('/religion/list', ownerAuthController.getReligion);
 router.get('/role/list', ownerAuthController.getRoles);
 router.get('/gender/list', ownerAuthController.getGender);
+router.get('/state/list', ownerCreateController.getIndianStates);
+router.get('/maritalStatus/list', ownerCreateController.getMaritalStatus);
+router.get('/foodPreference/list', ownerCreateController.getFoodPreference);
+router.get('/leaseType/list', ownerCreateController.getLeaseType);
+router.get('/paymentMode/list', ownerCreateController.getPaymentMode);
+router.get('/rentIncreaseType/list', ownerCreateController.getRentIncreaseType);
+
 
 
 // ✅ Protected Routes (Authentication required)
