@@ -26,7 +26,7 @@ const createBuilding = asyncHandler(async (req, res) => {
       buildingCity,
       buildingState,
       buildingPinCode,
-      buildingLocation,
+      buildingLocation, // <-- now OPTIONAL
       numberOfFloors,
       flatsPerFloor,
       amenities,
@@ -55,7 +55,7 @@ const createBuilding = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Invalid JSON format for amenities, electricity or water"));
     }
 
-    // Validate required fields
+    // Validate required fields — buildingLocation REMOVED
     if (
       !buildingName ||
       !phoneNumber ||
@@ -63,10 +63,11 @@ const createBuilding = asyncHandler(async (req, res) => {
       !buildingCity ||
       !buildingState ||
       !buildingPinCode ||
-      !buildingLocation ||
       !numberOfFloors
     ) {
-      return res.status(400).json(ApiResponse.error("All required fields must be provided."));
+      return res
+        .status(400)
+        .json(ApiResponse.error("All required fields must be provided."));
     }
 
     // S3 Upload
@@ -96,12 +97,12 @@ const createBuilding = asyncHandler(async (req, res) => {
       buildingName,
       phoneNumber,
       buildingImage,
-      buildingLocationImage, // NEW FIELD
+      buildingLocationImage,
       buildingAddress,
       buildingCity,
       buildingState,
       buildingPinCode,
-      buildingLocation,
+      buildingLocation: buildingLocation || null, // optional
       numberOfFloors: Number(numberOfFloors),
       flatsPerFloor: flatsPerFloor ? Number(flatsPerFloor) : 0,
       amenities: parsedAmenities,
@@ -112,7 +113,6 @@ const createBuilding = asyncHandler(async (req, res) => {
     // Save to DB
     await newBuilding.save();
 
-    // Response
     return res.status(201).json(
       ApiResponse.success(
         {
@@ -120,12 +120,12 @@ const createBuilding = asyncHandler(async (req, res) => {
           buildingName: newBuilding.buildingName,
           phoneNumber: newBuilding.phoneNumber,
           buildingImage: newBuilding.buildingImage,
-          buildingLocationImage: newBuilding.buildingLocationImage, // NEW FIELD
+          buildingLocationImage: newBuilding.buildingLocationImage,
           buildingAddress: newBuilding.buildingAddress,
           buildingCity: newBuilding.buildingCity,
           buildingState: newBuilding.buildingState,
           buildingPinCode: newBuilding.buildingPinCode,
-          buildingLocation: newBuilding.buildingLocation,
+          buildingLocation: newBuilding.buildingLocation, // now optional
           numberOfFloors: newBuilding.numberOfFloors,
           flatsPerFloor: newBuilding.flatsPerFloor,
           amenities: newBuilding.amenities,
@@ -147,6 +147,7 @@ const createBuilding = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Internal server error", error.message));
   }
 });
+
 
 
 // const createBuilding = asyncHandler(async (req, res) => {
