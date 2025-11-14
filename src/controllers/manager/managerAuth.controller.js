@@ -27,9 +27,12 @@ const managerProfile = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
 
-    return res
-      .status(200)
-      .json(ApiResponse.success("Manager profile fetched successfully", manager));
+    return res.status(200).json(
+      ApiResponse.success(
+        manager,  // ✅ correct data
+        "Manager profile fetched successfully" // ✅ correct message
+      )
+    );
   } catch (error) {
     console.error("❌ Error fetching manager profile:", error);
     return res
@@ -37,6 +40,7 @@ const managerProfile = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch manager profile", error.message));
   }
 });
+
 
 
 //Edit Manager Profile (by ID)

@@ -525,14 +525,14 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
 
-    // ✅ Ensure the logged-in user is a Manager
+    // Ensure Manager access
     if (!user || user.role !== "Manager") {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only Managers can access this."));
     }
 
-    // ✅ Fetch manager details
+    // Fetch manager details
     const manager = await Manager.findById(user._id)
       .populate("owner", "fullName phone")
       .lean();
@@ -541,7 +541,7 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
 
-    // ✅ Fetch buildings assigned to this manager
+    // Fetch buildings assigned to manager
     const buildings = await BuildingModel.find({
       _id: { $in: manager.managedBuildings },
     })
@@ -553,20 +553,24 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
       })
       .lean();
 
+    // No buildings assigned
     if (!buildings.length) {
-      return res
-        .status(200)
-        .json(ApiResponse.success("No buildings assigned yet.", []));
+      return res.status(200).json(
+        ApiResponse.success([], "No buildings assigned yet.")
+      );
     }
 
-    // ✅ Response
+    // SUCCESS Response (fixed)
     return res.status(200).json(
-      ApiResponse.success("Assigned buildings fetched successfully", {
-        managerId: manager._id,
-        managerName: manager.fullName,
-        assignedBuildingsCount: buildings.length,
-        buildings,
-      })
+      ApiResponse.success(
+        {
+          managerId: manager._id,
+          managerName: manager.fullName,
+          assignedBuildingsCount: buildings.length,
+          buildings,
+        },
+        "Assigned buildings fetched successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error fetching buildings by manager:", error);
@@ -575,6 +579,7 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch assigned buildings", error.message));
   }
 });
+
 
 
 export const buildingController = {
