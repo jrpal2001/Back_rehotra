@@ -20,7 +20,7 @@ const buildingSchema = new Schema(
     phoneNumber: { type: String, required: true, trim: true },
     buildingImage: { type: String, default: null },
 
-    // 📍 Address Info
+    // Address Info
     buildingAddress: { type: String, required: true, trim: true },
     buildingCity: { type: String, required: true, trim: true },
     buildingState: { type: String, required: true, trim: true },
