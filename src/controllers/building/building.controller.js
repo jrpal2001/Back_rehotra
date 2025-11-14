@@ -402,6 +402,49 @@ const updateBuilding = asyncHandler(async (req, res) => {
   }
 });
 
+const searchBuildings = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // Only Owners can access this
+    if (!user || user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can search buildings."));
+    }
+
+    const { keyword = "" } = req.query;
+    const searchRegex = new RegExp(keyword, "i");
+
+    // Fetch all matching buildings for this owner
+    const buildings = await Building.find({
+      owner: user._id,
+      buildingName: { $regex: searchRegex }
+    })
+      .populate("manager", "fullName phone email gender")
+      .populate("flats", "_id flatNumber floorNumber floorLabel flatType rent isAvailable tenant")
+      .sort({ createdAt: -1 })
+      .lean(); // <-- returns plain JSON (best for sending)
+
+    if (!buildings.length) {
+      return res
+        .status(404)
+        .json(ApiResponse.error("No buildings found matching the search."));
+    }
+
+    // send everything directly — NO formatting needed
+    return res
+      .status(200)
+      .json(ApiResponse.success(buildings, "Building search successful"));
+  } catch (error) {
+    console.error("❌ Error searching buildings:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to search buildings", error.message));
+  }
+});
+
+
 
 const deleteBuilding = asyncHandler(async (req, res) => {
   try {
@@ -585,6 +628,7 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
 export const buildingController = {
   createBuilding,
   getBuilding,
+  searchBuildings,
   updateBuilding,
   deleteBuilding,
   getBuildingbyowner,
