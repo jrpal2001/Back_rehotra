@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
@@ -624,6 +625,100 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
   }
 });
 
+const selectbuilding = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // 🔐 Only Owner can access
+    if (!user || user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can view buildings."));
+    }
+
+    // 🔍 Fetch buildings of this owner (only minimal fields)
+    const buildings = await Building.find(
+      { owner: user._id },
+      { buildingName: 1, numberOfFloors: 1 } // Select only required fields
+    ).sort({ createdAt: -1 });
+
+    if (!buildings.length) {
+      return res
+        .status(404)
+        .json(ApiResponse.error("No buildings found for this owner."));
+    }
+
+    // 🧾 Format correct response
+    const formatted = buildings.map((b) => ({
+      buildingId: b._id,
+      buildingName: b.buildingName,
+      numberOfFloors: b.numberOfFloors,
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        { buildings: formatted },
+        "Owner building list fetched successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching buildings:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch buildings", error.message));
+  }
+});
+
+const getBuildingFloors = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role?.toLowerCase() !== "owner") {
+      return res.status(403).json(ApiResponse.error("Access denied"));
+    }
+
+    let { buildingId } = req.params;
+
+    // SAFE CHECK
+    if (!buildingId) {
+      return res.status(400).json(ApiResponse.error("Building ID is required"));
+    }
+
+    buildingId = buildingId.toString().trim();
+
+    if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+      return res.status(400).json(ApiResponse.error("Invalid building ID"));
+    }
+
+    const building = await Building.findById(buildingId);
+
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    const floors = building.floors.map(f => ({
+      floorNumber: f.floorNumber,
+      floorLabel: f.floorLabel
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        { floors },
+        "Floors fetched successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error(error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch floors", error.message));
+  }
+});
+
+
+
 
 
 export const buildingController = {
@@ -633,5 +728,7 @@ export const buildingController = {
   updateBuilding,
   deleteBuilding,
   getBuildingbyowner,
-  getBuildingbymanager
+  getBuildingbymanager,
+  selectbuilding,
+  getBuildingFloors,
 };
