@@ -407,6 +407,67 @@ const all = asyncHandler(async (req, res) => {
   );
 });
 
+const getPropertyTypes = asyncHandler(async (req, res) => {
+  const propertyTypes =
+    BuildingSale.schema.path("floorWiseFlats").schema.path("flatType").enumValues;
+
+  return res
+    .status(200)
+    .json(
+      ApiResponse.success(
+        { propertyTypes },
+        "Property types fetched successfully"
+      )
+    );
+});
+
+const getPropertyDirections = asyncHandler(async (req, res) => {
+  const directions = BuildingSale.schema.path("propertyDirection").enumValues;
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { directions },
+      "Property directions fetched successfully"
+    )
+  );
+});
+
+const getNearbyLandmarkTypes = asyncHandler(async (req, res) => {
+  const typesEnum =
+    BuildingSale.schema.obj.nearbyLandmarks[0].type.enum;
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { types: typesEnum },
+      "Nearby landmark types fetched successfully"
+    )
+  );
+});
+
+const getNearbyDistanceUnits = asyncHandler(async (req, res) => {
+  const unitsEnum =
+    BuildingSale.schema.obj.nearbyLandmarks[0].distanceUnit.enum;
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { units: unitsEnum },
+      "Nearby landmark distance units fetched successfully"
+    )
+  );
+});
+
+const getFurnishingTypes = asyncHandler(async (req, res) => {
+  const furnishingEnum = BuildingSale.schema.obj.furnishing.enum;
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { furnishing: furnishingEnum },
+      "Furnishing types fetched successfully"
+    )
+  );
+});
+
+
 
 export const sell = {
 landsell,
@@ -420,4 +481,10 @@ getSingleBuildingSale,
 updateBuildingSale,
 deleteBuildingSale,
 all,
+getPropertyTypes,
+getPropertyDirections,
+getNearbyLandmarkTypes,
+getNearbyDistanceUnits,
+getFurnishingTypes,
+
 };

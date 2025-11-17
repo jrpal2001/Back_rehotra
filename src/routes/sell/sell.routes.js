@@ -6,6 +6,16 @@ import { sell } from '../../controllers/sell.controller.js';
 
 const router = express.Router();
 
+router.get("/property-types", sell.getPropertyTypes);
+router.get("/property-directions", sell.getPropertyDirections);
+router.get("/landmark-types", sell.getNearbyLandmarkTypes);
+router.get("/landmark-units", sell.getNearbyDistanceUnits);
+router.get("/getFurnishingTypes", sell.getFurnishingTypes);
+
+
+// sell land
+
+
 
 router.post("/land/sell",verifyJWT,upload.any(),uploadManagerDocsToS3,sell.landsell);
 // Get all lands listed by logged-in user (Owner or Tenant)
