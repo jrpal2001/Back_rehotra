@@ -1,7 +1,18 @@
+import mongoose from "mongoose";
 import { LandSell } from "../models/landsell.model.js";
+import { Tenant } from "../models/users/Tenant.model.js";
+import { BuildingSale } from "../models/PropertySale.model.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+
+const parseJSON = (value) => {
+  try {
+    return typeof value === "string" ? JSON.parse(value) : value;
+  } catch {
+    return undefined;
+  }
+}
 
 const landsell = asyncHandler(async (req, res) => {
   try {
@@ -96,10 +107,317 @@ const landsell = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to list land", err.message));
   }
 });
+// GET ALL LANDS LISTED BY USER
+const getAllLands = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
 
+    const lands = await LandSell.find({ listedBy: user._id })
+      .sort({ createdAt: -1 });
 
+    return res
+      .status(200)
+      .json(ApiResponse.success(lands, "All lands fetched successfully"));
+  } catch (err) {
+    console.error("❌ Get All Lands Error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch lands", err.message));
+  }
+});
+//    GET SINGLE LAND
+const getSingleLand = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const land = await LandSell.findById(id);
+
+    if (!land) {
+      return res.status(404).json(ApiResponse.error("Land not found"));
+    }
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(land, "Land fetched successfully"));
+  } catch (err) {
+    console.error("❌ Get Single Land Error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch land", err.message));
+  }
+});
+// UPDATE LAND
+const updateLand = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    let land = await LandSell.findById(id);
+
+    if (!land) {
+      return res.status(404).json(ApiResponse.error("Land not found"));
+    }
+
+    let updateData = req.body;
+
+    // Convert number fields
+    ["propertyLength","propertyWidth","totalAreaSqft","pricePerSqft","totalPrice"]
+      .forEach((field) => {
+        if (updateData[field]) updateData[field] = Number(updateData[field]);
+      });
+
+    // Parse nearbyLandmarks JSON
+    if (updateData.nearbyLandmarks) {
+      try {
+        updateData.nearbyLandmarks = JSON.parse(updateData.nearbyLandmarks);
+      } catch {
+        return res.status(400).json(ApiResponse.error("Invalid nearbyLandmarks JSON format"));
+      }
+    }
+
+    // Images update
+    if (req.s3Uploads?.propertyImages) {
+      const imgs = req.s3Uploads.propertyImages;
+      updateData.propertyImages = Array.isArray(imgs)
+        ? imgs.map((i) => i.url)
+        : [imgs.url];
+    }
+
+    land = await LandSell.findByIdAndUpdate(id, updateData, {
+      new: true,
+    });
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(land, "Land updated successfully"));
+  } catch (err) {
+    console.error("❌ Update Land Error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to update land", err.message));
+  }
+});
+// delete Land
+const deleteLand = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const land = await LandSell.findById(id);
+
+    if (!land) {
+      return res.status(404).json(ApiResponse.error("Land not found"));
+    }
+
+    await land.deleteOne();
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(null, "Land deleted successfully"));
+  } catch (err) {
+    console.error("❌ Delete Land Error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to delete land", err.message));
+  }
+});
+
+// CREATE — POST
+const createBuildingSale = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!["Owner", "Tenant"].includes(user.role))
+      throw new ApiError(403, "Only Owner or Tenant can list buildings");
+
+    let data = req.body;
+
+    // Parse JSON incoming from multipart/form-data
+    data.floorWiseFlats = parseJSON(data.floorWiseFlats);
+    data.amenities = parseJSON(data.amenities);
+    data.nearbyLandmarks = parseJSON(data.nearbyLandmarks);
+
+    // Convert numeric fields
+    const numericFields = [
+      "totalFloors",
+      "expectedPrice",
+      "pricePerSqft",
+      "monthlyMaintenanceCharge",
+      "carpetAreaSqft",
+      "builtUpAreaSqft",
+      "propertyLengthFt",
+      "propertyWidthFt",
+    ];
+
+    numericFields.forEach((f) => {
+      if (data[f]) data[f] = Number(data[f]);
+    });
+
+    // Handle S3 images
+    let propertyImages = [];
+    if (req.s3Uploads?.propertyImages) {
+      const imgs = req.s3Uploads.propertyImages;
+      propertyImages = Array.isArray(imgs)
+        ? imgs.map((i) => i.url)
+        : [imgs.url];
+    }
+
+    // Create DB entry
+    const buildingSale = await BuildingSale.create({
+      ...data,
+      listedBy: user._id,
+      listedByRole: user.role,
+      propertyImages,
+    });
+
+    return res.status(201).json(
+      ApiResponse.success(
+        { buildingSale },
+        "Building listed for sale successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Building Sale Error:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to list building", error.message));
+  }
+});
+
+// GET ALL — GET
+const getAllBuildingSales = asyncHandler(async (req, res) => {
+  const user = req.user;
+
+  const list = await BuildingSale.find({ listedBy: user._id }).sort({
+    createdAt: -1,
+  });
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(list, "Building sale list fetched"));
+});
+
+// GET SINGLE — GET
+const getSingleBuildingSale = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).json(ApiResponse.error("Invalid building ID"));
+  }
+
+  const record = await BuildingSale.findById(id);
+
+  if (!record)
+    return res.status(404).json(ApiResponse.error("Building not found"));
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(record, "Building fetched"));
+});
+
+// UPDATE — PATCH
+const updateBuildingSale = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id))
+      return res.status(400).json(ApiResponse.error("Invalid building ID"));
+
+    let data = req.body;
+
+    // Parse JSON fields
+    data.floorWiseFlats = parseJSON(data.floorWiseFlats);
+    data.amenities = parseJSON(data.amenities);
+    data.nearbyLandmarks = parseJSON(data.nearbyLandmarks);
+
+    // Convert numbers
+    [
+      "totalFloors",
+      "expectedPrice",
+      "pricePerSqft",
+      "monthlyMaintenanceCharge",
+      "carpetAreaSqft",
+      "builtUpAreaSqft",
+      "propertyLengthFt",
+      "propertyWidthFt",
+    ].forEach((f) => {
+      if (data[f]) data[f] = Number(data[f]);
+    });
+
+    // Image update
+    if (req.s3Uploads?.propertyImages) {
+      const imgs = req.s3Uploads.propertyImages;
+      data.propertyImages = Array.isArray(imgs)
+        ? imgs.map((i) => i.url)
+        : [imgs.url];
+    }
+
+    const updated = await BuildingSale.findByIdAndUpdate(id, data, {
+      new: true,
+    });
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(updated, "Building updated successfully"));
+  } catch (error) {
+    return res
+      .status(500)
+      .json(ApiResponse.error("Update failed", error.message));
+  }
+});
+
+// DELETE — DELETE
+const deleteBuildingSale = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(id))
+    return res.status(400).json(ApiResponse.error("Invalid building ID"));
+
+  await BuildingSale.findByIdAndDelete(id);
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(null, "Building deleted successfully"));
+});
+
+const all = asyncHandler(async (req, res) => {
+  const user = req.user;
+
+  // Allow Owner, Tenant, Admin
+  const allowedRoles = ["Owner", "Tenant", "Admin"];
+
+  if (!user || !allowedRoles.includes(user.role)) {
+    return res
+      .status(403)
+      .json(ApiResponse.error("Access denied. Only Owner, Tenant or Admin allowed."));
+  }
+
+  // Fetch ALL building sales from all users
+  const buildingSales = await BuildingSale.find().sort({ createdAt: -1 });
+
+  // Fetch ALL land sales from all users
+  const landSales = await LandSell.find().sort({ createdAt: -1 });
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        buildingSales,
+        landSales,
+      },
+      "All building & land sale listings fetched successfully"
+    )
+  );
+});
 
 
 export const sell = {
 landsell,
+getAllLands,
+getSingleLand,
+updateLand,
+deleteLand,
+createBuildingSale,
+getAllBuildingSales,
+getSingleBuildingSale,
+updateBuildingSale,
+deleteBuildingSale,
+all,
 };
