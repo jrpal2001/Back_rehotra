@@ -1482,6 +1482,41 @@ const deleteServices = asyncHandler(async (req, res) => {
   }
 });
 
+const getServiceProvided = asyncHandler(async (req, res) => {
+  try {
+    const serviceProvidedEnum =
+      Service.schema.path("serviceProvided").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        { serviceProvided: serviceProvidedEnum },
+        "List of available services"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching services:", error);
+    throw new ApiError(500, "Failed to fetch service list");
+  }
+});
+
+const getServiceDays = asyncHandler(async (req, res) => {
+  try {
+    const daysEnum =
+      Service.schema.path("workingHours.days").caster.enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        { days: daysEnum },
+        "List of available working days"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching days:", error);
+    throw new ApiError(500, "Failed to fetch working days");
+  }
+  });
+
+
 
 
 
@@ -1502,5 +1537,7 @@ export const commonController = {
   getServiceTypes,
   getFlatExpenses,
   updateFlatExpense,
-  deleteFlatExpense
+  deleteFlatExpense,
+  getServiceProvided,
+  getServiceDays,
 };

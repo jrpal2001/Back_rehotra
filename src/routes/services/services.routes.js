@@ -7,6 +7,9 @@ import { commonController } from "../../controllers/common.controller.js";
 
 const router = express.Router();
 
+router.get("/service-provided", commonController.getServiceProvided);
+router.get("/working-days", commonController.getServiceDays);
+
 // ✅ All service routes now require authentication
 router.use(verifyJWT);
 

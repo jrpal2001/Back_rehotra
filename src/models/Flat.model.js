@@ -108,8 +108,8 @@ const flatSchema = new Schema(
 
     // 🧘 Tenant Preferences
     preferences: {
-      religionPreferenceEnabled: { type: Boolean, default: false },
-      foodPreferenceEnabled: { type: Boolean, default: false },
+      // religionPreferenceEnabled: { type: Boolean, default: false },
+      // foodPreferenceEnabled: { type: Boolean, default: false },
       religion: {
         hindu: { type: Boolean, default: false },
         muslim: { type: Boolean, default: false },
@@ -147,15 +147,21 @@ const flatSchema = new Schema(
 
     // ⚙️ Appliances, Furniture, and Other Amenities
     appliances: {
-      ceilingFan: { type: Boolean, default: false },
-      light: { type: Boolean, default: false },
-      airCooler: { type: Boolean, default: false },
-      windowAC: { type: Boolean, default: false },
-      splitAC: { type: Boolean, default: false },
-      exhaustFan: { type: Boolean, default: false },
-      geyser: { type: Boolean, default: false },
-      refrigerator: { type: Boolean, default: false },
-      washingMachine: { type: Boolean, default: false },
+      ceilingFan: { type: String, default: null },
+      light: { type: String, default: null },
+      airCooler: { type: String, default: null },
+      windowAC: { type: String, default: null },
+      splitAC: { type: String, default: null },
+      exhaustFan: { type: String, default: null },
+      geyser: { type: String, default: null },
+      refrigerator: { type: String, default: null },
+      washingMachine: { type: String, default: null },
+    },
+
+    electronnics: {
+      router: { type: Boolean, default: false },
+      computer: { type: Boolean, default: false },
+      inverterbattery: { type: Boolean, default: false },
     },
 
     kitchenAppliances: {
@@ -168,26 +174,46 @@ const flatSchema = new Schema(
       chimney: { type: Boolean, default: false },
       cylinder: { type: Boolean, default: false },
       fridge: { type: Boolean, default: false },
+      oven: { type: Boolean, default: false },
     },
-
+    entertainment: {
+      tv: { type: String, default: null },
+      smarttv: { type: String, default: null },
+      dishbox: { type: String, default: null },
+      projector: { type: String, default: null },
+      soundsystem: { type: String, default: null },
+    },
     furnitureItems: {
-      singleBed: { type: Boolean, default: false },
-      doubleBed: { type: Boolean, default: false },
-      sofa: { type: Boolean, default: false },
-      diningTable: { type: Boolean, default: false },
-      chair: { type: Boolean, default: false },
-      table: { type: Boolean, default: false },
-      cupboard: { type: Boolean, default: false },
-      wardrobe: { type: Boolean, default: false },
+      singleBed: { type: String, default: null },
+      almari:{ type: String, default: null },
+      doubleBed: { type: String, default: null },
+      bunkbed: { type: String, default: null },
+      sofa: { type: String, default: null },
+      chair: { type: String, default: null },
+      table: { type: String, default: null },
+      cupboard: { type: String, default: null },
+      wardrobe: { type: String, default: null },
     },
 
     decorations: {
-      curtains: { type: Boolean, default: false },
-      blinds: { type: Boolean, default: false },
-      lamps: { type: Boolean, default: false },
-      wallArt: { type: Boolean, default: false },
-      indoorPlants: { type: Boolean, default: false },
+      curtains: { type: String, default: null },
+      blinds: { type: String, default: null },
+      blanket: { type: String, default: null },
+      wallArt: { type: String, default: null },
+      wallclock: { type: String, default: null },
+      mattress: { type: String, default: null },
+      pillow: { type: String, default: null },
+
     },
+    security: {
+      smartlock: { type: String, default: null },
+      keys: { type: String, default: null },
+      locks: { type: String, default: null },
+    },
+    other: {
+      dustbin: { type: String, default: null },
+      bucket: { type: String, default: null },
+    }
   },
   { timestamps: true }
 );
