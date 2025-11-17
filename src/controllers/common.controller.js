@@ -1254,16 +1254,14 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
  */
 const createServices = asyncHandler(async (req, res) => {
   try {
-    const user = req.user; // from verifyJWT middleware
+    const user = req.user;
 
-    // ✅ Allow only logged-in users (Owner, Manager, Admin)
     if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Please login to create a service provider."));
     }
 
-    // 🧠 Helper to safely parse JSON strings
     const parseMaybeJSON = (value) => {
       if (typeof value === "string") {
         try {
@@ -1275,12 +1273,10 @@ const createServices = asyncHandler(async (req, res) => {
       return value;
     };
 
-    // 🧩 Normalize nested fields for form-data uploads
     req.body.serviceCharges = parseMaybeJSON(req.body.serviceCharges);
     req.body.workingHours = parseMaybeJSON(req.body.workingHours);
     req.body.location = parseMaybeJSON(req.body.location);
 
-    // convert number fields if they come as strings
     if (req.body.serviceRangeKm) {
       req.body.serviceRangeKm = Number(req.body.serviceRangeKm);
     }
@@ -1301,7 +1297,6 @@ const createServices = asyncHandler(async (req, res) => {
       licenseNumber,
     } = req.body;
 
-    // ✅ Validate required fields
     if (
       !fullName ||
       !phoneNumber ||
@@ -1318,34 +1313,20 @@ const createServices = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("All required service fields must be provided."));
     }
 
-    // ✅ Handle uploaded images (S3)
-    console.log("📁 Files received:", req.files);
-    console.log("☁️ S3 Uploads:", req.s3Uploads);
-    
     const uploads = req.s3Uploads || {};
-    
-    // Helper to get URL from upload (handles both single object and array)
+
     const getUploadUrl = (upload) => {
       if (!upload) return null;
       if (Array.isArray(upload)) return upload[0]?.url || null;
       return upload.url || null;
     };
-    
+
     const profileImage = getUploadUrl(uploads.profileImage);
     const idProof = getUploadUrl(uploads.idProof);
     const addressProof = getUploadUrl(uploads.addressProof);
     const licenseNumberImage = getUploadUrl(uploads.licenseNumberImage);
     const panCard = getUploadUrl(uploads.panCard);
-    
-    console.log("🖼️ Extracted URLs:", {
-      profileImage,
-      idProof,
-      addressProof,
-      licenseNumberImage,
-      panCard
-    });
 
-    // ✅ Create service record
     const newService = await Service.create({
       fullName,
       phoneNumber,
@@ -1365,12 +1346,16 @@ const createServices = asyncHandler(async (req, res) => {
       serviceAreaAvailability,
       serviceRangeKm,
       location,
-      isVerified: user.role.toLowerCase() === "admin", // auto verify if admin adds
+      isVerified: user.role.toLowerCase() === "admin",
     });
 
-    return res
-      .status(201)
-      .json(ApiResponse.success("Service provider added successfully", newService));
+    return res.status(201).json(
+      ApiResponse.success(
+        { service: newService },
+        "Service provider added successfully"
+      )
+    );
+
   } catch (error) {
     console.error("❌ Error creating service:", error);
     return res
@@ -1378,6 +1363,7 @@ const createServices = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to create service", error.message));
   }
 });
+
 
 
 /**
@@ -1392,16 +1378,24 @@ const getServices = asyncHandler(async (req, res) => {
     }
 
     const filters = {};
-    if (req.query.serviceProvided)
+
+    if (req.query.serviceProvided) {
       filters.serviceProvided = req.query.serviceProvided;
-    if (req.query.isAvailable !== undefined)
+    }
+
+    if (req.query.isAvailable !== undefined) {
       filters.isAvailable = req.query.isAvailable === "true";
+    }
 
     const services = await Service.find(filters).sort({ createdAt: -1 });
 
-    return res
-      .status(200)
-      .json(ApiResponse.success("Services fetched successfully", services));
+    return res.status(200).json(
+      ApiResponse.success(
+        { services },               // <-- data
+        "Services fetched successfully"  // <-- message
+      )
+    );
+
   } catch (error) {
     console.error("❌ Error fetching services:", error);
     return res
