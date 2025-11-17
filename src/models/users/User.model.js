@@ -20,7 +20,7 @@ const UserSchema = new Schema(
 
     religion: {
       type: String,
-      enum: ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Other"],
+      enum: ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto",  "Other"],
       default: null,
     },
     gender: { type: String, enum: ["Male", "Female", "Other"], default: null },

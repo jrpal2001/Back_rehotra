@@ -116,6 +116,9 @@ const flatSchema = new Schema(
         christian: { type: Boolean, default: false },
         sikh: { type: Boolean, default: false },
         buddhist: { type: Boolean, default: false },
+        judism: { type: Boolean, default: false },
+        taoism: { type: Boolean, default: false },
+        shinto: { type: Boolean, default: false },
         other: { type: Boolean, default: false },
       },
       maritalStatus: {
