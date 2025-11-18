@@ -49,7 +49,7 @@ const TenantSchema = new mongoose.Schema(
       enum: ["Bachelor", "Family"],
       default: null,
     },
-
+    
     // 🧾 Work Info
     workAddress: { type: String, trim: true, default: null },
 

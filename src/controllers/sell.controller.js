@@ -467,6 +467,16 @@ const getFurnishingTypes = asyncHandler(async (req, res) => {
   );
 });
 
+const getProperty = asyncHandler(async (req, res) => {
+  // Fetch unique propertyType values
+  const types = LandSell.schema.path("propertyType").enumValues;
+
+  return res.status(200).json({
+    success: true,
+    message: "Property types fetched successfully",
+    data: types,
+  });
+});
 
 
 export const sell = {
@@ -486,5 +496,6 @@ getPropertyDirections,
 getNearbyLandmarkTypes,
 getNearbyDistanceUnits,
 getFurnishingTypes,
+getProperty,
 
 };

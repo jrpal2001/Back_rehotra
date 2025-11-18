@@ -10,6 +10,7 @@ import { Manager } from "../../models/users/Manager.model.js";
 import BuildingModel from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import { User } from "../../models/users/User.model.js";
+import { Tenant } from "../../models/users/Tenant.model.js";
 
  const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
@@ -557,6 +558,96 @@ const getManagersByOwner = asyncHandler(async (req, res) => {
   }
 });
 
+const gettenantsbyowner = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user) {
+      return res
+        .status(401)
+        .json(ApiResponse.error("Unauthorized access"));
+    }
+
+    const role = user.role?.toLowerCase();
+
+    // Allowed only → Owner, Manager, Admin
+    if (!["owner", "manager", "admin"].includes(role)) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied"));
+    }
+
+    let tenants = [];
+
+    // ---------------------------------------------------------
+    // 1️⃣ ADMIN → Gets all tenants (only inactive)
+    // ---------------------------------------------------------
+    if (role === "admin") {
+      tenants = await Tenant.find({ isActiveTenant: false })
+        .select("_id fullName phone isActiveTenant owner manager flat building createdAt")
+        .populate("flat", "flatNumber floorNumber")
+        .populate("building", "buildingName")
+        .sort({ createdAt: -1 });
+
+      return res
+        .status(200)
+        .json(ApiResponse.success("Tenants fetched successfully", tenants));
+    }
+
+    // ---------------------------------------------------------
+    // 2️⃣ OWNER → tenants where owner = user._id (inactive only)
+    // ---------------------------------------------------------
+    if (role === "owner") {
+      tenants = await Tenant.find({
+        owner: user._id,
+        isActiveTenant: false,
+      })
+        .select("_id fullName phone isActiveTenant flat building createdAt")
+        .populate("flat", "flatNumber floorNumber")
+        .populate("building", "buildingName")
+        .sort({ createdAt: -1 });
+
+      return res
+        .status(200)
+        .json(ApiResponse.success("Tenants fetched successfully", tenants));
+    }
+
+    // ---------------------------------------------------------
+    // 3️⃣ MANAGER → Should see all tenants under the SAME OWNER
+    // manager.owner is known from Manager model
+    // ---------------------------------------------------------
+    if (role === "manager") {
+      const managerRecord = await Manager.findById(user._id).select("owner");
+
+      if (!managerRecord) {
+        return res
+          .status(403)
+          .json(ApiResponse.error("Manager record not found"));
+      }
+
+      const ownerId = managerRecord.owner;
+
+      tenants = await Tenant.find({
+        owner: ownerId,
+        isActiveTenant: false,
+      })
+        .select("_id fullName phone isActiveTenant flat building createdAt")
+        .populate("flat", "flatNumber floorNumber")
+        .populate("building", "buildingName")
+        .sort({ createdAt: -1 });
+
+      return res
+        .status(200)
+        .json(ApiResponse.success("Tenants fetched successfully", tenants));
+    }
+  } catch (error) {
+    console.error("❌ Error fetching tenants:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tenants", error.message));
+  }
+});
+
 
 export const ownerAuthController = {
   ownerRegister,
@@ -570,6 +661,6 @@ export const ownerAuthController = {
   getManagersByOwner,
   unassignProperty,
   getallflatbybuilding,
-
+  gettenantsbyowner,
 
 };

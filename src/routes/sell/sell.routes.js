@@ -11,6 +11,7 @@ router.get("/property-directions", sell.getPropertyDirections);
 router.get("/landmark-types", sell.getNearbyLandmarkTypes);
 router.get("/landmark-units", sell.getNearbyDistanceUnits);
 router.get("/getFurnishingTypes", sell.getFurnishingTypes);
+router.get("/property", sell.getProperty);
 
 
 // sell land

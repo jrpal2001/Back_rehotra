@@ -79,6 +79,7 @@ router.delete('/manager/flat/expense/:expenseId', commonController.deleteFlatExp
 // Tenant Routes (Protected)
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
 router.route('/tenant/profile/:id').patch(upload.any(),uploadManagerDocsToS3,tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
+router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
 
 // rent routes
 // 🏠 Ensure Current Rent

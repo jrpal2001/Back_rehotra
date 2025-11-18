@@ -94,6 +94,12 @@ const createTenantSchema = Joi.object({
   rentAmount: Joi.number().optional().allow(null).label("Rent Amount"),
   leaseStart: Joi.date().optional().allow(null).label("Lease Start"),
   leaseEnd: Joi.date().optional().allow(null).label("Lease End"),
+  maritalStatus: Joi.string()
+    .trim()
+    .valid("Bachelor", "Family")
+    .optional()
+    .allow("", null)
+    .label("Marital Status"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 });
 export const validateCreateTenant = validate(createTenantSchema);

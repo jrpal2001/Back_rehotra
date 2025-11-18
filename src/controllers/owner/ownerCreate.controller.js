@@ -212,8 +212,9 @@ const createTenant = asyncHandler(async (req, res) => {
     building,
     flat,
     workAddress,
-    owner, // ✅ Optional: manually specify owner ID
-    manager, // ✅ Optional: manually specify manager ID
+    maritalStatus,
+    owner,
+    manager,
   } = req.validatedBody || req.body;
 
   if (!fullName || !phone) {
@@ -225,38 +226,36 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(409, "Tenant already exists with this phone number");
   }
 
-  // ✅ Determine owner and manager - use provided IDs or auto-detect from logged-in user
+  // Determine owner/manager
   let ownerId;
   let managerId = null;
-  let createdBy = {
+
+  const createdBy = {
     role: userRole,
     userId: req.user._id,
     userName: req.user.fullName,
   };
 
   if (owner) {
-    // ✅ Manual owner ID provided
     ownerId = owner;
   } else if (userRole.toLowerCase() === "manager") {
-    // ✅ Manager creating tenant - get owner from manager record
     const managerRecord = await Manager.findById(req.user._id);
-    if (!managerRecord) {
-      throw new ApiError(404, "Manager not found");
-    }
+    if (!managerRecord) throw new ApiError(404, "Manager not found");
+
     ownerId = managerRecord.owner;
-    managerId = manager || req.user._id; // Use provided manager ID or current user
+    managerId = manager || req.user._id;
   } else {
-    // ✅ Owner creating tenant
     ownerId = req.user._id;
-    managerId = manager || null; // Use provided manager ID if any
+    managerId = manager || null;
   }
 
+  // Build tenant object
   const tenantData = {
     fullName: fullName.trim(),
     phone: phone.trim(),
-    role: "Tenant", // ✅ Set role explicitly
-    owner: ownerId, // ✅ Assign owner
-    ...(managerId && { manager: managerId }), // ✅ Assign manager if provided
+    role: "Tenant",
+    owner: ownerId,
+    ...(managerId && { manager: managerId }),
     ...(building && { building }),
     ...(flat && { flat }),
     ...(email && { email: email.toLowerCase().trim() }),
@@ -272,15 +271,16 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(leaseStart && { leaseStart }),
     ...(leaseEnd && { leaseEnd }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
+    ...(maritalStatus && { maritalStatus }),
   };
 
-  // ✅ Handle file uploads (fix: check for .url, not [0].url)
+  // File uploads
   const uploads = req.s3Uploads || {};
   if (uploads.idProof?.url) tenantData.idProof = uploads.idProof.url;
   if (uploads.addressProof?.url) tenantData.addressProof = uploads.addressProof.url;
   if (uploads.panCard?.url) tenantData.panCard = uploads.panCard.url;
   if (uploads.profilePhoto?.url) tenantData.profilePhoto = uploads.profilePhoto.url;
-  
+
   if (uploads.signature?.url) {
     tenantData.bankDetails = {
       ...(tenantData.bankDetails || {}),
@@ -288,27 +288,20 @@ const createTenant = asyncHandler(async (req, res) => {
     };
   }
 
+  // Create tenant
   const tenant = await Tenant.create(tenantData);
+
   const tenantObj = tenant.toObject();
-  
-  // ✅ Remove sensitive and undefined fields for cleaner response
+
+  // Clean only sensitive fields
   delete tenantObj.refreshToken;
   delete tenantObj.__v;
-  
-  // ✅ Remove rental-specific fields that should only appear after flat assignment
-  const cleanTenant = Object.fromEntries(
-    Object.entries(tenantObj).filter(([_, value]) => 
-      value !== undefined && value !== null && 
-      !(typeof value === 'object' && Object.keys(value).length === 0)
-    )
-  );
 
-  // ✅ Include creator information in response
   return res.status(201).json(
     ApiResponse.success(
       {
-        tenant: cleanTenant,
-        createdBy: createdBy, // ✅ Shows who created this tenant
+        tenant: tenantObj,
+        createdBy,
       },
       "Tenant created successfully"
     )
