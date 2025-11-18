@@ -13,7 +13,9 @@ router.route("/").post(verifyJWT,upload.any(),uploadManagerDocsToS3,buildingCont
 router.get("/owner", verifyJWT, buildingController.getBuildingbyowner); 
 router.get("/selectbuilding", verifyJWT, buildingController.selectbuilding); 
 router.get("/ownersearch", verifyJWT, buildingController.searchBuildings); 
-router.get("/floors/:buildingId", verifyJWT, buildingController.getBuildingFloors); 
+router.get("/floors/:buildingId", verifyJWT, buildingController.getBuildingFloors);
+// router.get("/:buildingId/flats",verifyJWT,buildingController.getallflatbybuilding);
+
 
 router.route("/:id").patch(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.updateBuilding)
   .delete(verifyJWT, buildingController.deleteBuilding);

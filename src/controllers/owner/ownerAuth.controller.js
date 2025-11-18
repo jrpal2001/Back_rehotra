@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -292,6 +293,60 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
 const ownerDeleteProfile = asyncHandler(async (req, res) => {
 });
 
+const getallflatbybuilding = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // Allow owner, manager, admin
+    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+      return res.status(403).json(ApiResponse.error("Access denied"));
+    }
+
+    const { buildingId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+      return res.status(400).json(ApiResponse.error("Invalid Building ID"));
+    }
+
+    // Fetch building floors
+    const building = await BuildingModel.findById(buildingId);
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    // Fetch all flats for this building
+    const flats = await FlatModel.find({ building: buildingId }).sort({ floorNumber: 1 });
+
+    // Group by floor
+    const grouped = building.floors.map((floor) => {
+      return {
+        floorNumber: floor.floorNumber,
+        floorLabel: floor.floorLabel,
+        flats: flats
+          .filter((f) => f.floorNumber === floor.floorNumber)
+          .map((f) => ({
+            flatId: f._id,
+            flatNumber: f.flatNumber,
+            isAvailable: f.isAvailable,
+          })),
+      };
+    });
+
+    return res
+      .status(200)
+      .json(
+        ApiResponse.success(
+          { floors: grouped },
+          "Flats fetched floor-wise successfully"
+        )
+      );
+
+  } catch (error) {
+    console.error("❌ Error:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch flats", error.message));
+  }
+});
+
 
 const assignPropertyToManager = asyncHandler(async (req, res) => {
   try {
@@ -390,107 +445,6 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to assign property", error.message));
   }
 });
-
-
-// const assignPropertyToManager = asyncHandler(async (req, res) => {
-//   try {
-//     const owner = req.user;
-//     const { managerId, buildingId, flatIds, responsibilities } = req.body;
-
-//     // ✅ Validate required fields
-//     if (!managerId || !buildingId || !flatIds?.length) {
-//       return res
-//         .status(400)
-//         .json(ApiResponse.error("managerId, buildingId, and flatIds are required."));
-//     }
-
-//     // ✅ 1. Verify Manager belongs to this Owner
-//     const manager = await Manager.findOne({
-//       _id: managerId,
-//       owner: owner._id,
-//     });
-//     if (!manager) {
-//       return res
-//         .status(403)
-//         .json(ApiResponse.error("Invalid or unauthorized manager."));
-//     }
-
-//     // ✅ 2. Verify Building belongs to this Owner
-//     const building = await BuildingModel.findOne({
-//       _id: buildingId,
-//       owner: owner._id,
-//     });
-//     if (!building) {
-//       return res
-//         .status(403)
-//         .json(ApiResponse.error("Building not found or not owned by you."));
-//     }
-
-//     // ✅ 3. Check if any of the selected flats already have a different manager
-//     const flatsWithDifferentManager = await FlatModel.find({
-//       _id: { $in: flatIds },
-//       owner: owner._id,
-//       building: buildingId,
-//       // Exclude unassigned (null) and the same managerId from conflicts
-//       manager: { $nin: [null, managerId] },
-//     }).populate("manager", "fullName");
-
-//     if (flatsWithDifferentManager.length > 0) {
-//       const conflictFlats = flatsWithDifferentManager.map((f) => ({
-//         flatNumber: f.flatNumber,
-//         currentManager: f.manager?.fullName || "Unknown",
-//       }));
-//       return res.status(400).json(
-//         ApiResponse.error(
-//           "Some flats are already assigned to another manager. Please unassign them first.",
-//           { conflictFlats }
-//         )
-//       );
-//     }
-
-//     // ✅ 4. Assign Manager to Flats (only unassigned ones)
-//     const updatedFlats = await FlatModel.updateMany(
-//       { _id: { $in: flatIds }, owner: owner._id, building: buildingId },
-//       { $set: { manager: managerId } }
-//     );
-
-//     // ✅ 5. Update Manager's managedBuildings and managedFlats
-//     if (!manager.managedBuildings.some((b) => b.toString() === buildingId.toString())) {
-//       manager.managedBuildings.push(buildingId);
-//     }
-
-//     const flatSet = new Set([
-//       ...manager.managedFlats.map((f) => f.toString()),
-//       ...flatIds,
-//     ]);
-//     manager.managedFlats = Array.from(flatSet);
-
-//     if (responsibilities) manager.responsibilities = responsibilities;
-
-//     await manager.save();
-
-//     // ✅ 6. Update Building’s manager field (if not already linked)
-//     if (!building.manager) {
-//       building.manager = managerId;
-//       await building.save();
-//     }
-
-//     // ✅ 7. Response
-//     return res.status(200).json(
-//       ApiResponse.success("Property assigned successfully", {
-//         managerId,
-//         buildingId,
-//         assignedFlats: flatIds,
-//         updatedFlatsCount: updatedFlats.modifiedCount,
-//       })
-//     );
-//   } catch (error) {
-//     console.error("❌ Error assigning property:", error);
-//     return res
-//       .status(500)
-//       .json(ApiResponse.error("Failed to assign property", error.message));
-//   }
-// });
 
 const unassignProperty = asyncHandler(async (req, res) => {
   try {
@@ -614,7 +568,8 @@ export const ownerAuthController = {
   ownerDeleteProfile,
   assignPropertyToManager,
   getManagersByOwner,
-  unassignProperty
+  unassignProperty,
+  getallflatbybuilding,
 
 
 };

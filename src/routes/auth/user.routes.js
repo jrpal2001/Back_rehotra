@@ -47,7 +47,7 @@ router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCre
 
 router.route("/owner/profile/:id").patch(upload.any(), uploadManagerDocsToS3, validateOwnerEditProfile,
     ownerAuthController.ownerEditProfile ).delete(ownerAuthController.ownerDeleteProfile);
-
+router.get("/:buildingId/flats",verifyJWT,ownerAuthController.getallflatbybuilding);
 router.post('/owner/assign-property', ownerAuthController.assignPropertyToManager);
 router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
