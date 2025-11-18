@@ -16,54 +16,49 @@ const parseJSON = (value) => {
 
 const landsell = asyncHandler(async (req, res) => {
   try {
-    const user = req.user; // from verifyJWT
+    const user = req.user;
 
-    // Only Owner or Tenant can list land
+    // Only Owner or Tenant
     if (!user || !["Owner", "Tenant"].includes(user.role)) {
       throw new ApiError(403, "Only Owners or Tenants can list land for sale");
     }
 
-    // Extract body data
-    let {
-      propertyName,
-      propertyType,
-      address,
-      city,
-      state,
-      pinCode,
-      location,
-      propertyLength,
-      propertyWidth,
-      totalAreaSqft,
-      pricePerSqft,
-      totalPrice,
-      propertyDirection,
-      additionalDetails,
-      ownerName,
-      ownerPhone,
-      nearbyLandmarks,
-    } = req.body;
+    let data = req.body;
 
-    // Convert numbers
-    if (propertyLength) propertyLength = Number(propertyLength);
-    if (propertyWidth) propertyWidth = Number(propertyWidth);
-    if (totalAreaSqft) totalAreaSqft = Number(totalAreaSqft);
-    if (pricePerSqft) pricePerSqft = Number(pricePerSqft);
-    if (totalPrice) totalPrice = Number(totalPrice);
+    // ----------- SAFE NUMERIC CONVERSION -----------
+    const numericFields = [
+      "propertyLength",
+      "propertyWidth",
+      "totalAreaSqft",
+      "pricePerSqft",
+      "totalPrice"
+    ];
 
-    // Parse Nearby Landmarks if Flutter sends JSON string
-    if (nearbyLandmarks) {
+    numericFields.forEach((f) => {
+      const value = data[f];
+
+      if (value === "" || value === undefined || value === null) {
+        data[f] = null;
+      } else {
+        const num = Number(value);
+        data[f] = isNaN(num) ? null : num;
+      }
+    });
+    // ------------------------------------------------
+
+    // Parse Nearby Landmarks
+    if (data.nearbyLandmarks) {
       try {
-        nearbyLandmarks =
-          typeof nearbyLandmarks === "string"
-            ? JSON.parse(nearbyLandmarks)
-            : nearbyLandmarks;
+        data.nearbyLandmarks =
+          typeof data.nearbyLandmarks === "string"
+            ? JSON.parse(data.nearbyLandmarks)
+            : data.nearbyLandmarks;
       } catch (err) {
         throw new ApiError(400, "Invalid nearbyLandmarks format");
       }
     }
 
-    // Handle S3 image uploads
+    // Handle S3 Images
     let propertyImages = [];
     if (req.s3Uploads?.propertyImages) {
       const imgs = req.s3Uploads.propertyImages;
@@ -72,34 +67,16 @@ const landsell = asyncHandler(async (req, res) => {
         : [imgs.url];
     }
 
-    // Create Land Sale entry
+    // Create DB entry
     const land = await LandSell.create({
+      ...data,
       listedBy: user._id,
-      propertyName,
-      propertyType,
-      address,
-      city,
-      state,
-      pinCode,
-      location,
-      propertyLength,
-      propertyWidth,
-      totalAreaSqft,
-      pricePerSqft,
-      totalPrice,
-      propertyDirection,
-      additionalDetails,
-      ownerName,
-      ownerPhone,
       propertyImages,
-      nearbyLandmarks,
     });
 
     return res
       .status(201)
-      .json(
-        ApiResponse.success(land, "Land listed for sale successfully")
-      );
+      .json(ApiResponse.success(land, "Land listed for sale successfully"));
   } catch (err) {
     console.error("❌ Land Sell Error:", err);
     return res
@@ -107,6 +84,7 @@ const landsell = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to list land", err.message));
   }
 });
+
 // GET ALL LANDS LISTED BY USER
 const getAllLands = asyncHandler(async (req, res) => {
   try {
