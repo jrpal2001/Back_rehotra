@@ -827,6 +827,7 @@ const unassignTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { tenantId } = req.params;
+    const { moveOutDate } = req.body; // Optional: custom move-out date
 
     if (!tenantId) {
       return res.status(400).json(ApiResponse.error("Tenant ID is required."));
@@ -871,6 +872,18 @@ const unassignTenant = asyncHandler(async (req, res) => {
         return res.status(403).json(ApiResponse.error("Access denied. You do not manage this flat."));
       }
     }
+
+    // ✅ Add tenant to previousTenants history before unassigning
+    const previousTenantRecord = {
+      tenant: tenant._id,
+      moveInDate: tenant.conditions?.moveInDate || tenant.leaseStart,
+      moveOutDate: moveOutDate ? new Date(moveOutDate) : new Date(), // Use custom date or current date
+      rentAmount: tenant.rentAmount,
+      addedAt: new Date(),
+    };
+    flat.previousTenants.push(previousTenantRecord);
+
+    console.log(`✅ Tenant ${tenant.name} added to previousTenants history for flat ${flat.flatNumber}`);
 
     tenant.isActiveTenant = false;
     tenant.rentStatus = "Inactive";
@@ -924,8 +937,9 @@ const unassignTenant = asyncHandler(async (req, res) => {
           tenantId: tenantId,
           flatId: flat._id,
           buildingId: building?._id || null,
+          moveOutDate: previousTenantRecord.moveOutDate,
         },
-        "Tenant unassigned successfully"
+        "Tenant removed successfully and added to history"
       )
     );
 

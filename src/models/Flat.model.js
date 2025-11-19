@@ -48,6 +48,21 @@ const flatSchema = new Schema(
       default: null,
     },
 
+    // 📜 Previous Tenants History
+    previousTenants: [
+      {
+        tenant: {
+          type: Schema.Types.ObjectId,
+          ref: "Tenant",
+          required: true,
+        },
+        moveInDate: { type: Date },
+        moveOutDate: { type: Date },
+        rentAmount: { type: Number },
+        addedAt: { type: Date, default: Date.now },
+      },
+    ],
+
     // 🏢 Floor number and label
     floorNumber: { type: Number, required: true }, // can be -1, 0, 1, 2...
     floorLabel: { type: String, trim: true }, // auto-generated from floorNumber
