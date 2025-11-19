@@ -549,7 +549,12 @@ const getManagersByOwner = asyncHandler(async (req, res) => {
 
     return res
       .status(200)
-      .json(ApiResponse.success("Managers fetched successfully", managers));
+      .json(
+        ApiResponse.success(
+          managers,                        // ✅ data
+          "Managers fetched successfully"  // ✅ message
+        )
+      );
   } catch (error) {
     console.error("❌ Error fetching managers:", error);
     return res

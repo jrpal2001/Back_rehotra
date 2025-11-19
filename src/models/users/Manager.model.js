@@ -40,6 +40,7 @@ const ManagerSchema = new mongoose.Schema(
     tenantAssign: { type: Boolean, default: false },
     moveTenant: { type: Boolean, default: false },
     removeTenant: { type: Boolean, default: false },
+    managerDashboard: { type: Boolean, default: false },
   },
 
   // 🏢 Track assigned buildings/flats

@@ -10,6 +10,8 @@ const router = express.Router();
 router.get("/types", flatController.getFlatTypes);
 
 
+// router.get('/summary/:buildingId', flatController.getFlatsSummary);
+router.get("/dashboard/flats/:buildingId",flatController.getDashboardAllFlats);
 router.use(verifyJWT);
 
 // ✅ Create or Get Flats
@@ -25,7 +27,6 @@ router
   .delete(flatController.deleteFlat);
 
   router.get('/getFlatsByBuilding/:buildingId',commonController.getFlatsByBuilding);
-  router.get('/summary/:buildingId', flatController.getFlatsSummary);
   router.get('/details/:flatId', flatController.getFlatDetailsWithHistory);
   router.patch("/tolet/:id", verifyJWT, flatController.toletFlat);
   router.get("/dashboard/tolet", verifyJWT, flatController.getdashboardtolet);
