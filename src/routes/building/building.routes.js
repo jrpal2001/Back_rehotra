@@ -15,6 +15,7 @@ router.get("/selectbuilding", verifyJWT, buildingController.selectbuilding);
 router.get("/ownersearch", verifyJWT, buildingController.searchBuildings); 
 router.get("/floors/:buildingId", verifyJWT, buildingController.getBuildingFloors);
 // router.get("/:buildingId/flats",verifyJWT,buildingController.getallflatbybuilding);
+router.get("/flats/availabletolet", verifyJWT, buildingController.getAvailableFlatsTolet);
 
 
 router.route("/:id").patch(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.updateBuilding)

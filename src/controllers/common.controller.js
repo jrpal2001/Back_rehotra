@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { generateSMSOtp } from "../utils/sms/generateRandomCode.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -513,6 +514,37 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
   }
 });
 
+const getTenantById = asyncHandler(async (req, res) => {
+  try {
+    const { id: tenantId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(tenantId)) {
+      return res.status(400).json(ApiResponse.error("Invalid tenant ID"));
+    }
+
+    const tenant = await Tenant.findById(tenantId)
+      .populate("owner", "_id fullName phone")
+      .populate("manager", "_id fullName phone")
+      .populate("building", "buildingName address city state pinCode")
+      .populate("flat", "flatNumber floorNumber floorLabel flatType areaInSqFt rent securityDeposit")
+      .populate("rentHistory");
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(tenant, "Tenant details fetched successfully"));
+  } catch (error) {
+    console.error("❌ Error fetching tenant:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tenant details", error.message));
+  }
+});
+
+
 const assignTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // owner or manager
@@ -790,6 +822,121 @@ const assignTenant = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error("Failed to assign tenant", error.message));
   }
 });
+
+const unassignTenant = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { tenantId } = req.params;
+
+    if (!tenantId) {
+      return res.status(400).json(ApiResponse.error("Tenant ID is required."));
+    }
+
+    // Fetch tenant
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    // Tenant must be assigned
+    if (!tenant.flat) {
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat."));
+    }
+
+    // Fetch flat
+    const flat = await FlatModel.findById(tenant.flat);
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    // Fetch building
+    const building = await BuildingModel.findById(tenant.building);
+
+
+    // ✔️ Owner can unassign ONLY their own flats
+    if (user.role === "Owner") {
+      if (flat.owner.toString() !== user._id.toString()) {
+        return res.status(403).json(ApiResponse.error("Access denied. You do not own this flat."));
+      }
+    }
+
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+
+      if (!manager.responsibilities?.removeTenant) {
+        return res.status(403).json(ApiResponse.error("Access denied. removeTenant permission missing."));
+      }
+
+      if (manager.owner.toString() !== flat.owner.toString()) {
+        return res.status(403).json(ApiResponse.error("Access denied. You do not manage this flat."));
+      }
+    }
+
+    tenant.isActiveTenant = false;
+    tenant.rentStatus = "Inactive";
+
+    tenant.flat = null;
+    tenant.building = null;
+    tenant.owner = null;
+    tenant.manager = null;
+
+    tenant.totalMembers = 0;
+    tenant.parking = {};
+    tenant.conditions = {};
+    tenant.rentAmount = 0;
+    tenant.leaseStart = null;
+    tenant.leaseEnd = null;
+
+    await tenant.save();
+
+    // Check if any other tenants remain in same flat
+    const activeTenants = await Tenant.find({
+      flat: flat._id,
+      isActiveTenant: true,
+    });
+
+    if (activeTenants.length === 0) {
+      // No tenants left → mark flat available
+      flat.isAvailable = true;
+      flat.tenant = null;
+    } else {
+      // Still shared flat → update availability based on members
+      const totalMembers = activeTenants.reduce(
+        (sum, t) => sum + (Number(t.totalMembers) || 1),
+        0
+      );
+
+      flat.isAvailable = totalMembers < flat.membersAllowed;
+
+      // Update latest tenant reference
+      flat.tenant = activeTenants[activeTenants.length - 1]._id;
+    }
+
+    await flat.save();
+
+    if (building) {
+      await building.updateFlatStats();
+    }
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          tenantId: tenantId,
+          flatId: flat._id,
+          buildingId: building?._id || null,
+        },
+        "Tenant unassigned successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error unassigning tenant:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to unassign tenant", error.message));
+  }
+});
+
 
 /**
  * 🏠 Add Additional Bachelor Tenant to Shared Flat
@@ -1526,6 +1673,7 @@ export const commonController = {
   deleteServices,
   getFlatsByBuilding,
   assignTenant,
+  unassignTenant,
   addBachelorToSharedFlat,
   addFlatExpense,
   getServiceTypes,
@@ -1534,4 +1682,5 @@ export const commonController = {
   deleteFlatExpense,
   getServiceProvided,
   getServiceDays,
+  getTenantById,
 };

@@ -198,67 +198,6 @@ const deleteLand = asyncHandler(async (req, res) => {
   }
 });
 
-// // CREATE — POST
-// const createBuildingSale = asyncHandler(async (req, res) => {
-//   try {
-//     const user = req.user;
-
-//     if (!["Owner", "Tenant"].includes(user.role))
-//       throw new ApiError(403, "Only Owner or Tenant can list buildings");
-
-//     let data = req.body;
-
-//     // Parse JSON incoming from multipart/form-data
-//     data.floorWiseFlats = parseJSON(data.floorWiseFlats);
-//     data.amenities = parseJSON(data.amenities);
-//     data.nearbyLandmarks = parseJSON(data.nearbyLandmarks);
-
-//     // Convert numeric fields
-//     const numericFields = [
-//       "totalFloors",
-//       "expectedPrice",
-//       "pricePerSqft",
-//       "monthlyMaintenanceCharge",
-//       "carpetAreaSqft",
-//       "builtUpAreaSqft",
-//       "propertyLengthFt",
-//       "propertyWidthFt",
-//     ];
-
-//     numericFields.forEach((f) => {
-//       if (data[f]) data[f] = Number(data[f]);
-//     });
-
-//     // Handle S3 images
-//     let propertyImages = [];
-//     if (req.s3Uploads?.propertyImages) {
-//       const imgs = req.s3Uploads.propertyImages;
-//       propertyImages = Array.isArray(imgs)
-//         ? imgs.map((i) => i.url)
-//         : [imgs.url];
-//     }
-
-//     // Create DB entry
-//     const buildingSale = await BuildingSale.create({
-//       ...data,
-//       listedBy: user._id,
-//       listedByRole: user.role,
-//       propertyImages,
-//     });
-
-//     return res.status(201).json(
-//       ApiResponse.success(
-//         { buildingSale },
-//         "Building listed for sale successfully"
-//       )
-//     );
-//   } catch (error) {
-//     console.error("❌ Building Sale Error:", error);
-//     return res
-//       .status(500)
-//       .json(ApiResponse.error("Failed to list building", error.message));
-//   }
-// });
 
 // CREATE — POST
 const createBuildingSale = asyncHandler(async (req, res) => {

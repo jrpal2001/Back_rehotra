@@ -1,8 +1,10 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
 import Flat from "../../models/Flat.model.js";
 import Building from "../../models/Building.model.js";
+import FlatModel from "../../models/Flat.model.js";
 
 // 🧠 Helper: safely parse JSON in case fields come as string (form-data from Postman)
 //
@@ -191,8 +193,6 @@ const createFlat = asyncHandler(async (req, res) => {
       .json(ApiResponse.error(error.message || "Failed to create flat"));
   }
 });
-
-
 
 
 // export const createFlat = asyncHandler(async (req, res) => {
@@ -495,10 +495,124 @@ const deleteFlat = asyncHandler(async (req, res) => {
   }
 });
 
+const toletFlat = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;   // flatId
+    const { tolet } = req.body;  // expects boolean or "true" / "false"
+
+    // Validate input
+    if (tolet === undefined) {
+      return res.status(400).json(ApiResponse.error("tolet field is required"));
+    }
+
+    // Allow only Owner
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Access denied. Only owners can update tolet status."));
+    }
+
+    // Find flat
+    const flat = await Flat.findById(id);
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    // Check ownership
+    if (flat.owner.toString() !== user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied. You do not own this flat."));
+    }
+
+    // Update only the 'tolet' field
+    flat.tolet = (tolet === true || tolet === "true");
+
+    await flat.save();
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          flatId: flat._id,
+          tolet: flat.tolet
+        },
+        "Flat tolet status updated successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error updating tolet:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to update tolet field", error.message));
+  }
+});
+
+const getdashboardtolet = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Access denied. Only owners can view this."));
+    }
+
+    const flats = await Flat.find({
+      owner: user._id,
+      tolet: true
+    })
+    .populate("building")   // fetch full building details
+    .sort({ updatedAt: -1 });
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(flats, "Tolet flats fetched successfully"));
+
+  } catch (error) {
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tolet flats", error.message));
+  }
+});
+
+const getFlatById = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Validate ID
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json(ApiResponse.error("Invalid flat ID"));
+    }
+
+    // Fetch flat with all dependencies populated
+    const flat = await FlatModel.findById(id)
+      .populate("building")                        // Full building details
+      .populate("owner", "_id fullName phone")      // Owner info
+      .populate("manager", "_id fullName phone")    // Optional manager
+      .populate("tenant", "_id fullName phone isActiveTenant"); // Optional tenant
+
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(flat, "Flat details fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching flat by ID:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flat details", error.message));
+  }
+});
+
+
+
 export const flatController = {
   getFlatTypes,
   createFlat,
   getFlat,
   updateFlat,
-  deleteFlat
+  deleteFlat,
+  toletFlat,
+  getdashboardtolet,
+  getFlatById,
+
 };

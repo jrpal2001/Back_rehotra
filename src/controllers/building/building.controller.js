@@ -6,6 +6,7 @@ import Building from "../../models/Building.model.js";
 import { uploadManagerDocsToS3 } from "../../Middlewares/s3UploadMiddleware.js";
 import BuildingModel from "../../models/Building.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import FlatModel from "../../models/Flat.model.js";
 
 
 const createBuilding = asyncHandler(async (req, res) => {
@@ -717,6 +718,67 @@ const getBuildingFloors = asyncHandler(async (req, res) => {
   }
 });
 
+const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
+  const user = req.user;
+
+  if (!user || !["Owner", "Manager"].includes(user.role)) {
+    return res.status(403).json(ApiResponse.error("Access denied"));
+  }
+
+  let ownerId;
+
+  // If manager → fetch his owner
+  if (user.role === "Manager") {
+    const manager = await Manager.findById(user._id);
+    if (!manager) return res.status(404).json(ApiResponse.error("Manager not found"));
+    ownerId = manager.owner;
+  } else {
+    ownerId = user._id;
+  }
+
+  // Get all buildings for this owner
+  const buildings = await Building.find({ owner: ownerId }).select("_id buildingName");
+
+  let result = [];
+
+  for (const building of buildings) {
+    const flats = await FlatModel.find({
+      building: building._id,
+      isAvailable: true
+    }).select("_id flatNumber floorLabel flatType isAvailable tolet");
+
+    const totalToletTrue = await FlatModel.countDocuments({
+      building: building._id,
+      tolet: true
+    });
+
+    const totalToletFalse = await FlatModel.countDocuments({
+      building: building._id,
+      tolet: false
+    });
+
+    result.push({
+      buildingId: building._id,
+      buildingName: building.buildingName,
+      stats: {
+        totalToletTrue,
+        totalToletFalse
+      },
+      flats: flats.map(f => ({
+        flatId: f._id,
+        flatNumber: f.flatNumber,
+        floorLabel: f.floorLabel,
+        flatType: f.flatType,
+        isAvailable: f.isAvailable,
+        tolet: f.tolet
+      }))
+    });
+  }
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(result, "Available flats fetched successfully"));
+});
 
 
 
@@ -731,4 +793,5 @@ export const buildingController = {
   getBuildingbymanager,
   selectbuilding,
   getBuildingFloors,
+  getAvailableFlatsTolet,
 };

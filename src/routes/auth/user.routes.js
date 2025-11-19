@@ -52,6 +52,7 @@ router.post('/owner/assign-property', ownerAuthController.assignPropertyToManage
 router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.post('/owner/flat/assignTenant', commonController.assignTenant);
+router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
 
 // 💰 Owner Flat Expense Routes
@@ -67,6 +68,7 @@ router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,ma
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', commonController.assignTenant);
+router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
 
 // 💰 Manager Flat Expense Routes
@@ -80,6 +82,7 @@ router.delete('/manager/flat/expense/:expenseId', commonController.deleteFlatExp
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
 router.route('/tenant/profile/:id').patch(upload.any(),uploadManagerDocsToS3,tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
 router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
+router.get("/tenant/:id", commonController.getTenantById);
 
 // rent routes
 // 🏠 Ensure Current Rent

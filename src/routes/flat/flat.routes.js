@@ -25,6 +25,10 @@ router
   .delete(flatController.deleteFlat);
 
   router.get('/getFlatsByBuilding/:buildingId',commonController.getFlatsByBuilding);
+  router.patch("/tolet/:id", verifyJWT, flatController.toletFlat);
+  router.get("/dashboard/tolet", verifyJWT, flatController.getdashboardtolet);
+  router.get("/:id", verifyJWT, flatController.getFlatById);
+
 
 
 export default router;
