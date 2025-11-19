@@ -33,6 +33,7 @@ router.get('/foodPreference/list', ownerCreateController.getFoodPreference);
 router.get('/leaseType/list', ownerCreateController.getLeaseType);
 router.get('/paymentMode/list', ownerCreateController.getPaymentMode);
 router.get('/rentIncreaseType/list', ownerCreateController.getRentIncreaseType);
+router.get('/owner/responsibilities', managerAuthController.getManagerResponsibilities);
 
 
 

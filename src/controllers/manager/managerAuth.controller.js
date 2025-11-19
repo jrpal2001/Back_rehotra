@@ -146,9 +146,25 @@ const managerDeleteProfile = asyncHandler(async (req, res) => {
   }
 });
 
+const getManagerResponsibilities = asyncHandler(async (req, res) => {
+  const responsibilities =
+    Object.keys(Manager.schema.obj.responsibilities);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { responsibilities },
+      "Responsibilities fetched successfully"
+    )
+  );
+});
+
+
+
+
 export const managerAuthController = {
   // managerLogin,
   managerProfile,
   managerEditProfile,
   managerDeleteProfile,
+  getManagerResponsibilities,
 };
