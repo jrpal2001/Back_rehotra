@@ -719,66 +719,109 @@ const getBuildingFloors = asyncHandler(async (req, res) => {
 });
 
 const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
-  const user = req.user;
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10 } = req.query;
 
-  if (!user || !["Owner", "Manager"].includes(user.role)) {
-    return res.status(403).json(ApiResponse.error("Access denied"));
+    const currentPage = parseInt(page);
+    const perPage = parseInt(limit);
+    const searchTrimmed = search.trim();
+
+    if (!user || !["Owner", "Manager"].includes(user.role)) {
+      return res.status(403).json(ApiResponse.error("Access denied"));
+    }
+
+    let ownerId;
+
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager) return res.status(404).json(ApiResponse.error("Manager not found"));
+      ownerId = manager.owner;
+    } else {
+      ownerId = user._id;
+    }
+
+    // 1️⃣ SEARCH buildings by buildingName
+    const matchedBuildings = await Building.find({
+      owner: ownerId,
+      buildingName: { $regex: searchTrimmed, $options: "i" },
+    }).select("_id buildingName");
+
+    let result = [];
+
+    if (matchedBuildings.length > 0) {
+      // Search matched building name → return ALL available flats from that building
+      for (const building of matchedBuildings) {
+        const flats = await FlatModel.find({
+          building: building._id,
+          isAvailable: true,
+        }).select("_id flatNumber flatType floorLabel isAvailable tolet");
+
+        const stats = {
+          totalToletTrue: await FlatModel.countDocuments({ building: building._id, tolet: true }),
+          totalToletFalse: await FlatModel.countDocuments({ building: building._id, tolet: false }),
+        };
+
+        flats.forEach(f => {
+          result.push({
+            buildingId: building._id,
+            buildingName: building.buildingName,
+            stats,
+            ...f.toObject()
+          });
+        });
+      }
+    } else {
+      // 2️⃣ If no building name match → SEARCH by flat number
+      const flats = await FlatModel.find({
+        owner: ownerId,
+        isAvailable: true,
+        flatNumber: { $regex: searchTrimmed, $options: "i" }
+      })
+      .populate("building", "buildingName")
+      .select("_id flatNumber flatType floorLabel isAvailable tolet building");
+
+      for (const f of flats) {
+        const stats = {
+          totalToletTrue: await FlatModel.countDocuments({ building: f.building._id, tolet: true }),
+          totalToletFalse: await FlatModel.countDocuments({ building: f.building._id, tolet: false }),
+        };
+
+        result.push({
+          buildingId: f.building._id,
+          buildingName: f.building.buildingName,
+          stats,
+          ...f.toObject(),
+        });
+      }
+    }
+
+    // Pagination
+    const total = result.length;
+    const totalPages = Math.ceil(total / perPage);
+
+    const paginated = result.slice((currentPage - 1) * perPage, currentPage * perPage);
+
+    return res.status(200).json(
+      ApiResponse.success(
+        paginated,
+        paginated.length ? "Available flats fetched successfully" : "No matching flats found",
+        {
+          page: currentPage,
+          limit: perPage,
+          total,
+          totalPages,
+        }
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error in getAvailableFlatsTolet:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch flats", error.message));
   }
-
-  let ownerId;
-
-  // If manager → fetch his owner
-  if (user.role === "Manager") {
-    const manager = await Manager.findById(user._id);
-    if (!manager) return res.status(404).json(ApiResponse.error("Manager not found"));
-    ownerId = manager.owner;
-  } else {
-    ownerId = user._id;
-  }
-
-  // Get all buildings for this owner
-  const buildings = await Building.find({ owner: ownerId }).select("_id buildingName");
-
-  let result = [];
-
-  for (const building of buildings) {
-    const flats = await FlatModel.find({
-      building: building._id,
-      isAvailable: true
-    }).select("_id flatNumber floorLabel flatType isAvailable tolet");
-
-    const totalToletTrue = await FlatModel.countDocuments({
-      building: building._id,
-      tolet: true
-    });
-
-    const totalToletFalse = await FlatModel.countDocuments({
-      building: building._id,
-      tolet: false
-    });
-
-    result.push({
-      buildingId: building._id,
-      buildingName: building.buildingName,
-      stats: {
-        totalToletTrue,
-        totalToletFalse
-      },
-      flats: flats.map(f => ({
-        flatId: f._id,
-        flatNumber: f.flatNumber,
-        floorLabel: f.floorLabel,
-        flatType: f.flatType,
-        isAvailable: f.isAvailable,
-        tolet: f.tolet
-      }))
-    });
-  }
-
-  return res
-    .status(200)
-    .json(ApiResponse.success(result, "Available flats fetched successfully"));
 });
+
+
 
 
 
