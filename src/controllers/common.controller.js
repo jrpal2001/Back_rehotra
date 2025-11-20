@@ -435,6 +435,31 @@ const assignTenant = asyncHandler(async (req, res) => {
         );
     }
 
+    // ✅ Validate familyDetails for Family tenants
+    if (tenant.maritalStatus === "Family") {
+      if (!tenant.familyDetails || tenant.familyDetails.length === 0) {
+        return res
+          .status(400)
+          .json(
+            ApiResponse.error(
+              "Family details are required for Family tenants before assignment."
+            )
+          );
+      }
+
+      // Validate totalMembers matches familyDetails
+      const expectedTotalMembers = 1 + tenant.familyDetails.length;
+      if (tenant.totalMembers && tenant.totalMembers !== expectedTotalMembers) {
+        return res
+          .status(400)
+          .json(
+            ApiResponse.error(
+              `Total members mismatch. Tenant has ${tenant.familyDetails.length} family members, expected total: ${expectedTotalMembers}, but got: ${tenant.totalMembers}`
+            )
+          );
+      }
+    }
+
     // ==============================
     // 💰 Handle Rent Negotiation
     // ==============================

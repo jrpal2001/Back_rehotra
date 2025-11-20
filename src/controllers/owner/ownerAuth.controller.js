@@ -377,7 +377,7 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Building not found or not owned by you."));
     }
 
-    // 🚫 3. Check for flats already assigned to other managers
+    // 🚫 3. Check if flats already assigned to another manager
     const flatsWithDifferentManager = await FlatModel.find({
       _id: { $in: flatIds },
       owner: owner._id,
@@ -399,7 +399,7 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
       );
     }
 
-    // ✅ 4. Assign only the selected flats to the manager
+    // ✅ 4. Assign flats to manager
     const updatedFlats = await FlatModel.updateMany(
       {
         _id: { $in: flatIds },
@@ -409,14 +409,14 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
       { $set: { manager: managerId } }
     );
 
-    // ✅ 5. Update Manager's managedFlats and managedBuildings (without forcing full building)
+    // ✅ 5. Update manager's flat list
     const flatSet = new Set([
       ...manager.managedFlats.map((f) => f.toString()),
       ...flatIds.map((id) => id.toString()),
     ]);
     manager.managedFlats = Array.from(flatSet);
 
-    // Add building reference only if manager doesn’t already have any flat there
+    // Add building if manager has any flat inside this building
     const hasFlatsInBuilding = await FlatModel.exists({
       manager: managerId,
       building: buildingId,
@@ -425,19 +425,24 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
       manager.managedBuildings.push(buildingId);
     }
 
-    if (responsibilities) manager.responsibilities = responsibilities;
+    if (responsibilities) {
+      manager.responsibilities = responsibilities;
+    }
+
     await manager.save();
 
-    // ⚠️ 6. DO NOT set building.manager globally (we skip linking a single manager to the whole building)
-    // This allows different flats to belong to different managers inside the same building
-
+    // 🎯 Final Correct Response Format
     return res.status(200).json(
-      ApiResponse.success("Flats assigned successfully to manager", {
-        managerId,
-        buildingId,
-        assignedFlats: flatIds,
-        updatedFlatsCount: updatedFlats.modifiedCount,
-      })
+      ApiResponse.success(
+        {
+          managerId,
+          buildingId,
+          assignedFlats: flatIds,
+          updatedFlatsCount: updatedFlats.matchedCount, // Use matchedCount instead of modifiedCount
+          modifiedCount: updatedFlats.modifiedCount, // How many were actually updated
+        },
+        "Flats assigned successfully to manager"
+      )
     );
   } catch (error) {
     console.error("❌ Error assigning property:", error);

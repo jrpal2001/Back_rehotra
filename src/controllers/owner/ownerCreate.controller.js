@@ -134,17 +134,34 @@ const getFoodPreference = asyncHandler(async (req, res) => {
   try {
     const list = Tenant.schema.path("foodPreference").enumValues;
 
-    return res.status(200).json(
-      ApiResponse.success(
-        list,
-        "Food preference list fetched successfully"
-      )
-    );
+    return res
+      .status(200)
+      .json(
+        ApiResponse.success(list, "Food preference list fetched successfully")
+      );
   } catch (error) {
-    console.error("❌ Error fetching food preference:", error);
+    console.error("❌ Error in getFoodPreference:", error);
     return res
       .status(500)
-      .json(ApiResponse.error("Failed to fetch food preference"));
+      .json(ApiResponse.error("Failed to fetch food preference list"));
+  }
+});
+
+const getFamilyRelations = asyncHandler(async (req, res) => {
+  try {
+    // Get family relations from Tenant schema
+    const relations = Tenant.schema.path("familyDetails.0.relation").enumValues;
+
+    return res
+      .status(200)
+      .json(
+        ApiResponse.success(relations, "Family relations list fetched successfully")
+      );
+  } catch (error) {
+    console.error("❌ Error in getFamilyRelations:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch family relations list"));
   }
 });
 
@@ -194,7 +211,11 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(403, "Only owners or managers can create tenants");
   }
 
-  const {
+  // Merge validated body with raw body so that extra fields coming from
+  // multipart/form-data (like familyDetails JSON) are still available.
+  const mergedBody = { ...(req.body || {}), ...(req.validatedBody || {}) };
+
+  let {
     fullName,
     phone,
     email,
@@ -213,12 +234,45 @@ const createTenant = asyncHandler(async (req, res) => {
     flat,
     workAddress,
     maritalStatus,
+    familyDetails,
+    totalMembers,
     owner,
     manager,
-  } = req.validatedBody || req.body;
+  } = mergedBody;
+
+  // If familyDetails comes as a JSON string from form-data, parse it
+  if (typeof familyDetails === "string") {
+    try {
+      familyDetails = JSON.parse(familyDetails);
+    } catch (e) {
+      throw new ApiError(400, "Invalid familyDetails format. It must be valid JSON.");
+    }
+  }
+
+  // Ensure totalMembers is numeric if it comes as a string from form-data
+  if (typeof totalMembers === "string") {
+    const parsedTotal = Number(totalMembers);
+    totalMembers = Number.isNaN(parsedTotal) ? undefined : parsedTotal;
+  }
 
   if (!fullName || !phone) {
     throw new ApiError(400, "Full name and phone number are required");
+  }
+
+  // ✅ Validate familyDetails if maritalStatus is "Family"
+  if (maritalStatus === "Family") {
+    if (!familyDetails || !Array.isArray(familyDetails) || familyDetails.length === 0) {
+      throw new ApiError(400, "Family details are required when marital status is Family");
+    }
+
+    // Validate totalMembers = 1 (tenant) + family members
+    const expectedTotalMembers = 1 + familyDetails.length;
+    if (totalMembers && totalMembers !== expectedTotalMembers) {
+      throw new ApiError(
+        400,
+        `Total members mismatch. Expected ${expectedTotalMembers} (1 tenant + ${familyDetails.length} family members), but got ${totalMembers}`
+      );
+    }
   }
 
   const existingTenant = await Tenant.findOne({ phone });
@@ -272,6 +326,8 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(leaseEnd && { leaseEnd }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
     ...(maritalStatus && { maritalStatus }),
+    ...(familyDetails && { familyDetails }),
+    ...(totalMembers && { totalMembers }),
   };
 
   // File uploads
@@ -312,6 +368,7 @@ export const ownerCreateController = {
   getIndianStates,
   getMaritalStatus,
   getFoodPreference,
+  getFamilyRelations,
   getLeaseType,
   getPaymentMode,
   getRentIncreaseType,

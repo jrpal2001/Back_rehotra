@@ -4,10 +4,10 @@ import {ApiError} from"../../utils/ApiError.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 
 
-export const tenantLogin = asyncHandler(async (req, res) => {
-});
+// export const tenantLogin = asyncHandler(async (req, res) => {
+// });
 
-export const tenantProfile = asyncHandler(async (req, res) => {
+const tenantProfile = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // from verifyJWT
 
@@ -40,45 +40,54 @@ export const tenantProfile = asyncHandler(async (req, res) => {
   }
 });
 
-export const tenantEditProfile = asyncHandler(async (req, res) => {
+const tenantEditProfile = asyncHandler(async (req, res) => {
   try {
     const { id } = req.params;
-    const user = req.user;
+    const user = req.user; // Logged-in user
 
-    if (!user || user.role !== "Tenant" || user._id.toString() !== id.toString()) {
-      return res
-        .status(403)
-        .json(ApiResponse.error("Access denied. You can edit only your profile."));
+    // Fetch tenant to check ownership/manager link
+    const tenant = await Tenant.findById(id);
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found."));
     }
 
-    // ✅ Handle file uploads (all document types)
+    // 🧩 ACCESS CONTROL LOGIC
+    const isTenant = user.role === "Tenant" && user._id.toString() === id;
+    const isOwner = user.role === "Owner" && tenant.owner?.toString() === user._id.toString();
+    const isManager = user.role === "Manager" && tenant.manager?.toString() === user._id.toString();
+
+    if (!isTenant && !isOwner && !isManager) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. You are not allowed to edit this tenant."));
+    }
+
+    // ✅ Handle file uploads (profilePhoto, idProof, etc.)
     if (req.s3Uploads) {
-      // Handle direct file fields
       if (req.s3Uploads.profilePhoto) {
-        req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto) 
-          ? req.s3Uploads.profilePhoto[0].url 
+        req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto)
+          ? req.s3Uploads.profilePhoto[0].url
           : req.s3Uploads.profilePhoto.url;
       }
-      
+
       if (req.s3Uploads.panCard) {
-        req.body.panCard = Array.isArray(req.s3Uploads.panCard) 
-          ? req.s3Uploads.panCard[0].url 
+        req.body.panCard = Array.isArray(req.s3Uploads.panCard)
+          ? req.s3Uploads.panCard[0].url
           : req.s3Uploads.panCard.url;
       }
-      
+
       if (req.s3Uploads.idProof) {
-        req.body.idProof = Array.isArray(req.s3Uploads.idProof) 
-          ? req.s3Uploads.idProof[0].url 
+        req.body.idProof = Array.isArray(req.s3Uploads.idProof)
+          ? req.s3Uploads.idProof[0].url
           : req.s3Uploads.idProof.url;
       }
-      
+
       if (req.s3Uploads.addressProof) {
-        req.body.addressProof = Array.isArray(req.s3Uploads.addressProof) 
-          ? req.s3Uploads.addressProof[0].url 
+        req.body.addressProof = Array.isArray(req.s3Uploads.addressProof)
+          ? req.s3Uploads.addressProof[0].url
           : req.s3Uploads.addressProof.url;
       }
 
-      // Handle nested bankDetails.signature
       if (req.s3Uploads.bankDetails?.signature) {
         if (!req.body.bankDetails) req.body.bankDetails = {};
         req.body.bankDetails.signature = Array.isArray(req.s3Uploads.bankDetails.signature)
@@ -87,7 +96,30 @@ export const tenantEditProfile = asyncHandler(async (req, res) => {
       }
     }
 
-    // ✅ Update tenant data
+    // ✅ Family validation (if maritalStatus = Family)
+    if (req.body.maritalStatus === "Family") {
+      const familyDetails = req.body.familyDetails;
+
+      if (!familyDetails || !Array.isArray(familyDetails) || familyDetails.length === 0) {
+        return res
+          .status(400)
+          .json(ApiResponse.error("Family details are required when marital status is Family"));
+      }
+
+      // Member count validation
+      if (req.body.totalMembers) {
+        const expectedTotal = 1 + familyDetails.length;
+        if (req.body.totalMembers !== expectedTotal) {
+          return res.status(400).json(
+            ApiResponse.error(
+              `Total members mismatch. Expected ${expectedTotal} (1 tenant + ${familyDetails.length} family members), but got ${req.body.totalMembers}`
+            )
+          );
+        }
+      }
+    }
+
+    // ✅ Update profile
     const updatedTenant = await Tenant.findByIdAndUpdate(id, req.body, {
       new: true,
       runValidators: true,
@@ -95,13 +127,12 @@ export const tenantEditProfile = asyncHandler(async (req, res) => {
       .select("-refreshToken")
       .lean();
 
-    if (!updatedTenant) {
-      return res.status(404).json(ApiResponse.error("Tenant not found."));
-    }
-
-    return res
-      .status(200)
-      .json(ApiResponse.success("Tenant profile updated successfully", updatedTenant));
+    return res.status(200).json(
+      ApiResponse.success(
+        updatedTenant,
+        "Tenant profile updated successfully"
+      )
+    );
   } catch (error) {
     console.error("❌ Error updating tenant profile:", error);
     return res
@@ -109,6 +140,7 @@ export const tenantEditProfile = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to update tenant profile", error.message));
   }
 });
+
 
 export const tenantDeleteProfile = asyncHandler(async (req, res) => {
   try {
@@ -139,7 +171,7 @@ export const tenantDeleteProfile = asyncHandler(async (req, res) => {
 });
 
 export const tenantAuthController = {
-  tenantLogin,
+  // tenantLogin,
   tenantProfile,
   tenantEditProfile,
   tenantDeleteProfile

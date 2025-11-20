@@ -11,6 +11,7 @@ import { upload } from '../../Middlewares/multerMiddleware.js';
 import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 import { commonController } from '../../controllers/common.controller.js';
 import { rentController } from '../../controllers/rent.controller.js';
+import { reportController } from '../../controllers/report.controller.js';
 // import { currencyController } from '../../controllers/currency.controller.js';
 
 
@@ -30,6 +31,7 @@ router.get('/gender/list', ownerAuthController.getGender);
 router.get('/state/list', ownerCreateController.getIndianStates);
 router.get('/maritalStatus/list', ownerCreateController.getMaritalStatus);
 router.get('/foodPreference/list', ownerCreateController.getFoodPreference);
+router.get('/familyRelations/list', ownerCreateController.getFamilyRelations);
 router.get('/leaseType/list', ownerCreateController.getLeaseType);
 router.get('/paymentMode/list', ownerCreateController.getPaymentMode);
 router.get('/rentIncreaseType/list', ownerCreateController.getRentIncreaseType);
@@ -112,6 +114,15 @@ router.get("/services/nearby/profile", locationController.getNearbyServiceProvid
 
 // Currency Converter
 // router.post("/convert", verifyJWT, currencyController.convert);
+
+
+// reports routes
+router.get("/report/buildings", reportController.getbuildings);
+router.get("/report/tenants/:buildingId", reportController.getalltenants);
+router.get("/report/security-deposits/:buildingId", reportController.getsecurityDeposit);
+router.get("/report/building-rent-dashboard", reportController.buildingrentdashboard);
+router.get("/report/buildings/:buildingId/rent-details", reportController.rentdetails);
+
 
 
 export default router;
