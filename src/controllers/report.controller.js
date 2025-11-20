@@ -486,99 +486,65 @@ const rentdetails = asyncHandler(async (req, res) => {
 
     const totalRentRecords = await Rent.countDocuments(rentFilter);
 
-    if (!totalRentRecords) {
-      return res
-        .status(200)
-        .json(
-          ApiResponse.success(
-            {
-              building: {
-                id: building._id,
-                name: building.buildingName,
-              },
-              month: requestedMonth,
-              year: requestedYear,
-              summary: {
-                totalRentDemand: 0,
-                totalCollected: 0,
-                totalPending: 0,
-                tenantsCount: 0,
-              },
-              rentDetails: [],
-            },
-            "No rent records found for this period",
-            {
-              pagination: {
-                page,
-                limit,
-                totalPages: 0,
-                totalItems: 0,
-              },
-            }
-          )
-        );
-    }
-
-    const rentRecords = await Rent.find(rentFilter)
-      .populate("tenant", "fullName profilePhoto rehotraID phone")
-      .populate("flat", "flatNumber floorLabel")
-      .populate("manager", "fullName")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
+    const ownerPromise = Owner.findById(building.owner)
+      .select("fullName rehotraID")
       .lean();
+    const managerPromise = building.manager
+      ? Manager.findById(building.manager).select("fullName rehotraID").lean()
+      : null;
+
+    const [ownerInfo, managerInfo, rentRecords] = await Promise.all([
+      ownerPromise,
+      managerPromise,
+      Rent.find(rentFilter)
+        .populate("tenant", "fullName profilePhoto rehotraID phone")
+        .populate("flat", "flatNumber floorLabel")
+        .populate("owner", "fullName rehotraID")
+        .populate("manager", "fullName rehotraID")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
+    const buildingInfo = {
+      id: building._id,
+      name: building.buildingName,
+      ownerName: ownerInfo?.fullName || null,
+      ownerRehotraId: ownerInfo?.rehotraID || null,
+      managerName: managerInfo?.fullName || null,
+      managerRehotraId: managerInfo?.rehotraID || null,
+    };
 
     const rentDetails = rentRecords.map((rent) => ({
       rentId: rent._id,
       tenantId: rent.tenant?._id,
       tenantName: rent.tenant?.fullName || "Unknown Tenant",
-      tenantPhone: rent.tenant?.phone || null,
       tenantRehotraId: rent.tenant?.rehotraID || null,
       tenantProfilePhoto: rent.tenant?.profilePhoto || null,
-      flatId: rent.flat?._id,
+      ownerName: rent.owner?.fullName || ownerInfo?.fullName || null,
+      ownerRehotraId: rent.owner?.rehotraID || ownerInfo?.rehotraID || null,
+      managerName: rent.manager?.fullName || managerInfo?.fullName || null,
+      managerRehotraId: rent.manager?.rehotraID || managerInfo?.rehotraID || null,
       flatNumber: rent.flat?.flatNumber || null,
-      floorLabel: rent.flat?.floorLabel || null,
       baseRent: rent.baseRent,
-      totalPayable: rent.totalPayable,
+      expenses: rent.expenses || 0,
+      totalAmount: rent.totalPayable,
       totalPaid: rent.totalPaid,
-      remainingBalance: rent.remainingBalance,
+      remainingAmount: rent.remainingBalance,
       paymentStatus: rent.paymentStatus,
-      lastPaymentDate: rent.lastPaymentDate,
-      rentDueDate: rent.rentDueDate,
-      rentStartDate: rent.rentStartDate,
-      rentEndDate: rent.rentEndDate,
-      paymentsCount: rent.payments?.length || 0,
-      remarks: rent.remarks || null,
+      paidDate: rent.lastPaymentDate,
+      finalDate: rent.rentDueDate || rent.rentEndDate || null,
     }));
-
-    const summary = rentRecords.reduce(
-      (acc, rent) => {
-        acc.totalRentDemand += rent.totalPayable || 0;
-        acc.totalCollected += rent.totalPaid || 0;
-        acc.totalPending += rent.remainingBalance || 0;
-        return acc;
-      },
-      {
-        totalRentDemand: 0,
-        totalCollected: 0,
-        totalPending: 0,
-      }
-    );
-
-    summary.tenantsCount = totalRentRecords;
 
     return res
       .status(200)
       .json(
         ApiResponse.success(
           {
-            building: {
-              id: building._id,
-              name: building.buildingName,
-            },
+            building: buildingInfo,
             month: requestedMonth,
             year: requestedYear,
-            summary,
             rentDetails,
           },
           "Rent details fetched successfully",
