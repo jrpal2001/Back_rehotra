@@ -466,6 +466,48 @@ const getProperty = asyncHandler(async (req, res) => {
   });
 });
 
+const getPropertyById = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Validate Mongo ID
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json(ApiResponse.error("Invalid property ID"));
+    }
+
+    // Try to find as LandSell
+    let property = await LandSell.findById(id);
+
+    if (property) {
+      return res
+        .status(200)
+        .json(ApiResponse.success(property, "Land details fetched successfully"));
+    }
+
+    // Try to find as BuildingSale
+    property = await BuildingSale.findById(id);
+
+    if (property) {
+      return res
+        .status(200)
+        .json(
+          ApiResponse.success(property, "Building sale details fetched successfully")
+        );
+    }
+
+    // If neither model has the ID
+    return res
+      .status(404)
+      .json(ApiResponse.error("Property not found with this ID"));
+  } catch (error) {
+    console.error("❌ Error fetching property:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch property", error.message));
+  }
+});
+
+
 
 export const sell = {
 landsell,
@@ -485,5 +527,6 @@ getNearbyLandmarkTypes,
 getNearbyDistanceUnits,
 getFurnishingTypes,
 getProperty,
+getPropertyById,
 
 };

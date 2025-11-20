@@ -49,6 +49,9 @@ router.delete("/property/:id",verifyJWT,sell.deleteBuildingSale);
 
 router.get("/all", verifyJWT, sell.all);
 
+router.get(
+  "/details/:id",verifyJWT,sell.getPropertyById);
+
 
 
 export default router;
