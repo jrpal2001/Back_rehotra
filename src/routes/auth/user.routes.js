@@ -122,6 +122,7 @@ router.get("/report/tenants/:buildingId", reportController.getalltenants);
 router.get("/report/security-deposits/:buildingId", reportController.getsecurityDeposit);
 router.get("/report/building-rent-dashboard", reportController.buildingrentdashboard);
 router.get("/report/rent-details/:buildingId", reportController.rentdetails);
+router.get("/report/manager/buildings", reportController.managerbuildings);
 
 
 

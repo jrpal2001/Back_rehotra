@@ -81,24 +81,7 @@ const ownerProfile = asyncHandler(async (req, res) => {
 });
 
 
-// const ownerProfile = asyncHandler(async (req, res) => {
-//   // ✅ Get owner ID from the decoded JWT (middleware should set req.user)
-//   const ownerId = req.user?._id;
-//   console.log("🚀 ~ ownerId:", ownerId)
 
-//   if (!ownerId) {
-//     return res.status(401).json(ApiResponse.error("Unauthorized access"));
-//   }
-
-//   // ✅ Find owner and exclude sensitive data
-//   const owner = await Owner.findById(ownerId).select("-refreshToken -__v");
-
-//   if (!owner) {
-//     return res.status(404).json(ApiResponse.error("Owner not found"));
-//   }
-
-//   res.json(ApiResponse.success(owner, "Owner profile fetched successfully"));
-// });
 
 const getRoles = asyncHandler(async (req, res) => {
   try {
@@ -377,26 +360,59 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Building not found or not owned by you."));
     }
 
-    // 🚫 3. Check if flats already assigned to another manager
-    const flatsWithDifferentManager = await FlatModel.find({
+    // 🚫 3. Check if flats already assigned to a manager
+    const flatsWithManager = await FlatModel.find({
       _id: { $in: flatIds },
       owner: owner._id,
       building: buildingId,
-      manager: { $nin: [null, managerId] },
+      manager: { $ne: null },
     }).populate("manager", "fullName");
 
-    if (flatsWithDifferentManager.length > 0) {
-      const conflictFlats = flatsWithDifferentManager.map((f) => ({
-        flatNumber: f.flatNumber,
-        currentManager: f.manager?.fullName || "Unknown",
-      }));
-
-      return res.status(400).json(
-        ApiResponse.error(
-          "Some flats are already assigned to another manager. Please unassign them first.",
-          { conflictFlats }
-        )
+    if (flatsWithManager.length > 0) {
+      // Separate flats assigned to different manager vs same manager
+      const flatsWithDifferentManager = flatsWithManager.filter(
+        (f) => f.manager._id.toString() !== managerId.toString()
       );
+      const flatsAlreadyAssignedToSameManager = flatsWithManager.filter(
+        (f) => f.manager._id.toString() === managerId.toString()
+      );
+
+      // If any flats are assigned to a different manager, block the operation
+      if (flatsWithDifferentManager.length > 0) {
+        const conflictFlats = flatsWithDifferentManager.map((f) => ({
+          flatNumber: f.flatNumber,
+          currentManager: f.manager?.fullName || "Unknown",
+        }));
+
+        return res.status(400).json(
+          ApiResponse.error(
+            "Some flats are already assigned to another manager. Please unassign them first.",
+            { conflictFlats }
+          )
+        );
+      }
+
+      // If all flats are already assigned to the same manager, inform the user
+      if (flatsAlreadyAssignedToSameManager.length === flatIds.length) {
+        return res.status(400).json(
+          ApiResponse.error(
+            "All selected flats are already assigned to this manager.",
+            {
+              alreadyAssignedFlats: flatsAlreadyAssignedToSameManager.map((f) => ({
+                flatNumber: f.flatNumber,
+                manager: f.manager?.fullName || "Unknown",
+              })),
+            }
+          )
+        );
+      }
+
+      // If some flats are already assigned to the same manager, warn but continue
+      if (flatsAlreadyAssignedToSameManager.length > 0) {
+        console.log(
+          `⚠️ ${flatsAlreadyAssignedToSameManager.length} flat(s) already assigned to this manager, skipping them.`
+        );
+      }
     }
 
     // ✅ 4. Assign flats to manager
@@ -425,11 +441,43 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
       manager.managedBuildings.push(buildingId);
     }
 
+    // ✅ Update assignedProperties array
+    const existingPropertyIndex = manager.assignedProperties.findIndex(
+      (prop) => prop.building?.toString() === buildingId.toString()
+    );
+
+    if (existingPropertyIndex >= 0) {
+      // Building already exists, merge flats
+      const existingFlats = manager.assignedProperties[existingPropertyIndex].flats.map(f => f.toString());
+      const mergedFlats = [...new Set([...existingFlats, ...flatIds.map(id => id.toString())])];
+      manager.assignedProperties[existingPropertyIndex].flats = mergedFlats;
+    } else {
+      // New building assignment
+      manager.assignedProperties.push({
+        building: buildingId,
+        flats: flatIds,
+      });
+    }
+
     if (responsibilities) {
       manager.responsibilities = responsibilities;
     }
 
     await manager.save();
+
+    // ✅ 6. Update building.manager field
+    const currentBuildingManager = building.manager?.toString();
+    const newManagerId = managerId.toString();
+    
+    if (currentBuildingManager !== newManagerId) {
+      building.manager = managerId;
+      const savedBuilding = await building.save();
+    } else {
+      await building.save();
+    }
+
+    // Verify the update by fetching the building again
+    const verifyBuilding = await BuildingModel.findById(buildingId).select('manager buildingName').lean();
 
     // 🎯 Final Correct Response Format
     return res.status(200).json(
@@ -440,6 +488,7 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
           assignedFlats: flatIds,
           updatedFlatsCount: updatedFlats.matchedCount, // Use matchedCount instead of modifiedCount
           modifiedCount: updatedFlats.modifiedCount, // How many were actually updated
+          buildingManagerUpdated: verifyBuilding.manager?.toString() === newManagerId,
         },
         "Flats assigned successfully to manager"
       )
@@ -513,6 +562,22 @@ const unassignProperty = asyncHandler(async (req, res) => {
       manager.managedBuildings = manager.managedBuildings.filter(
         (b) => b.toString() !== buildingId.toString()
       );
+      
+      // Remove from assignedProperties as well
+      manager.assignedProperties = manager.assignedProperties.filter(
+        (prop) => prop.building?.toString() !== buildingId.toString()
+      );
+    } else {
+      // Remove only the unassigned flats from assignedProperties
+      const propertyIndex = manager.assignedProperties.findIndex(
+        (prop) => prop.building?.toString() === buildingId.toString()
+      );
+      
+      if (propertyIndex >= 0) {
+        manager.assignedProperties[propertyIndex].flats = manager.assignedProperties[propertyIndex].flats.filter(
+          (flatId) => !flatIds.includes(flatId.toString())
+        );
+      }
     }
 
     await manager.save();
@@ -525,11 +590,14 @@ const unassignProperty = asyncHandler(async (req, res) => {
 
     // ✅ 8. Success Response
     return res.status(200).json(
-      ApiResponse.success("Manager unassigned successfully", {
-        managerId,
-        buildingId,
-        unassignedFlatsCount: updatedFlats.modifiedCount,
-      })
+      ApiResponse.success(
+        {
+          managerId,
+          buildingId,
+          unassignedFlatsCount: updatedFlats.modifiedCount,
+        },
+        "Manager unassigned successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error unassigning manager:", error);
@@ -696,95 +764,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
 });
 
 
-// const gettenantsbyowner = asyncHandler(async (req, res) => {
-//   try {
-//     const user = req.user;
 
-//     if (!user) {
-//       return res
-//         .status(401)
-//         .json(ApiResponse.error("Unauthorized access"));
-//     }
-
-//     const role = user.role?.toLowerCase();
-
-//     // Allowed only → Owner, Manager, Admin
-//     if (!["owner", "manager", "admin"].includes(role)) {
-//       return res
-//         .status(403)
-//         .json(ApiResponse.error("Access denied"));
-//     }
-
-//     let tenants = [];
-
-//     // ---------------------------------------------------------
-//     // 1️⃣ ADMIN → Gets all tenants (only inactive)
-//     // ---------------------------------------------------------
-//     if (role === "admin") {
-//       tenants = await Tenant.find({ isActiveTenant: false })
-//         .select("_id fullName phone isActiveTenant owner manager flat building createdAt")
-//         .populate("flat", "flatNumber floorNumber")
-//         .populate("building", "buildingName")
-//         .sort({ createdAt: -1 });
-
-//       return res
-//         .status(200)
-//         .json(ApiResponse.success("Tenants fetched successfully", tenants));
-//     }
-
-//     // ---------------------------------------------------------
-//     // 2️⃣ OWNER → tenants where owner = user._id (inactive only)
-//     // ---------------------------------------------------------
-//     if (role === "owner") {
-//       tenants = await Tenant.find({
-//         owner: user._id,
-//         isActiveTenant: false,
-//       })
-//         .select("_id fullName phone isActiveTenant flat building createdAt")
-//         .populate("flat", "flatNumber floorNumber")
-//         .populate("building", "buildingName")
-//         .sort({ createdAt: -1 });
-
-//       return res
-//         .status(200)
-//         .json(ApiResponse.success("Tenants fetched successfully", tenants));
-//     }
-
-//     // ---------------------------------------------------------
-//     // 3️⃣ MANAGER → Should see all tenants under the SAME OWNER
-//     // manager.owner is known from Manager model
-//     // ---------------------------------------------------------
-//     if (role === "manager") {
-//       const managerRecord = await Manager.findById(user._id).select("owner");
-
-//       if (!managerRecord) {
-//         return res
-//           .status(403)
-//           .json(ApiResponse.error("Manager record not found"));
-//       }
-
-//       const ownerId = managerRecord.owner;
-
-//       tenants = await Tenant.find({
-//         owner: ownerId,
-//         isActiveTenant: false,
-//       })
-//         .select("_id fullName phone isActiveTenant flat building createdAt")
-//         .populate("flat", "flatNumber floorNumber")
-//         .populate("building", "buildingName")
-//         .sort({ createdAt: -1 });
-
-//       return res
-//         .status(200)
-//         .json(ApiResponse.success("Tenants fetched successfully", tenants));
-//     }
-//   } catch (error) {
-//     console.error("❌ Error fetching tenants:", error);
-//     return res
-//       .status(500)
-//       .json(ApiResponse.error("Failed to fetch tenants", error.message));
-//   }
-// });
 
 
 export const ownerAuthController = {

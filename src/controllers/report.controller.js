@@ -566,10 +566,85 @@ const rentdetails = asyncHandler(async (req, res) => {
   }
 });
 
+const managerbuildings = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role !== "Manager") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only managers can view assigned buildings"));
+    }
+
+    console.log(`🔍 Fetching buildings for manager: ${user._id}`);
+    
+    const buildings = await Building.find({ manager: user._id })
+      .select("_id buildingName buildingCity buildingAddress totalFlats occupiedFlats vacantFlats owner manager")
+      .lean();
+
+    console.log(`📊 Found ${buildings.length} building(s) for manager ${user._id}`);
+    
+    if (buildings.length > 0) {
+      console.log(`Buildings:`, buildings.map(b => ({ id: b._id, name: b.buildingName, manager: b.manager })));
+    }
+
+    if (!buildings.length) {
+      return res
+        .status(200)
+        .json(
+          ApiResponse.success(
+            [],
+            "No buildings assigned to this manager"
+          )
+        );
+    }
+
+    const ownerIds = [...new Set(buildings.map((b) => b.owner?.toString()).filter(Boolean))];
+    const owners = await Owner.find({ _id: { $in: ownerIds } })
+      .select("_id fullName phone email rehotraID")
+      .lean();
+    const ownerMap = owners.reduce((acc, owner) => {
+      acc[owner._id.toString()] = owner;
+      return acc;
+    }, {});
+
+    const results = await Promise.all(
+      buildings.map(async (b) => {
+        const totalTenants = await Tenant.countDocuments({
+          building: b._id,
+          isActiveTenant: true,
+        });
+
+        return {
+          _id: b._id,
+          buildingName: b.buildingName,
+          buildingCity: b.buildingCity,
+          buildingAddress: b.buildingAddress,
+          totalFlats: b.totalFlats,
+          occupiedFlats: b.occupiedFlats,
+          emptyFlats: b.vacantFlats,
+          totalTenants,
+          owner: ownerMap[b.owner?.toString()] || null,
+        };
+      })
+    );
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(results, "Manager buildings fetched successfully"));
+  } catch (error) {
+    console.error("❌ Error fetching manager buildings:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch manager buildings", error.message));
+  }
+});
+
 export const reportController = {
 getbuildings,
 getalltenants,
 getsecurityDeposit,
 buildingrentdashboard,
-rentdetails
+rentdetails,
+managerbuildings
 };

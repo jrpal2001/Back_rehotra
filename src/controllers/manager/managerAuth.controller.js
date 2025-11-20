@@ -20,6 +20,14 @@ const managerProfile = asyncHandler(async (req, res) => {
       .populate("owner", "fullName phone email")
       .populate("managedBuildings", "buildingName buildingCity totalFlats")
       .populate("managedFlats", "flatNumber floorLabel isAvailable")
+      .populate({
+        path: "assignedProperties.building",
+        select: "buildingName buildingCity buildingAddress totalFlats"
+      })
+      .populate({
+        path: "assignedProperties.flats",
+        select: "flatNumber floorLabel isAvailable"
+      })
       .select("-refreshToken")
       .lean();
 
