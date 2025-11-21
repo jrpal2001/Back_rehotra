@@ -12,6 +12,7 @@ import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 import { commonController } from '../../controllers/common.controller.js';
 import { rentController } from '../../controllers/rent.controller.js';
 import { reportController } from '../../controllers/report.controller.js';
+import { download } from '../../controllers/download.controller.js';
 // import { currencyController } from '../../controllers/currency.controller.js';
 
 
@@ -126,6 +127,11 @@ router.get("/report/manager/buildings", reportController.managerbuildings);
 router.get("/report/manager/tenants/:buildingId", reportController.managertenants);
 router.get("/report/manager/rent-dashboard", reportController.managerrentdashboard);
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
+
+// download requests
+router.post("/download/request", download.createDownloadRequest);
+router.get("/download/myrequests", download.getMyDownloadRequests);
+router.get("/download/request/:id", download.getDownloadRequestById);
 
 
 

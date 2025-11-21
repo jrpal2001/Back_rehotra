@@ -8,6 +8,10 @@ const downloadSchema = new Schema(
     userName: { type: String, required: true },
     userRole: { type: String, enum: ["Owner", "Manager", "Tenant"], required: true },
 
+    // EXTRA INFO FROM USER MODEL
+    userProfilePhoto: { type: String, default: null },
+    userRehotraID: { type: String, default: null },
+
     // BUILDING INFO
     buildingId: { type: Schema.Types.ObjectId, ref: "Building", default: null },
     buildingName: { type: String, default: null },

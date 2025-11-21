@@ -3,6 +3,7 @@ import { adminAuthController } from '../../controllers/admin/adminAuth.controlle
 import { adminDashboardController } from '../../controllers/admin/adminDashboard.controller.js';
 import { validateAdminLogin } from '../../validation/adminValidator.validation.js';
 import {verifyJWT} from '../../Middlewares/AdminauthMiddlewares.js';
+import { download } from '../../controllers/download.controller.js';
 
 const router = express.Router();
 
@@ -17,4 +18,12 @@ router.get('/dashboard', adminDashboardController.adminDashboard);
 ///building routes can be added here later
 
 
+
+// download requests
+router.get("/download/requests", download.adminGetAllDownloadRequests);
+router.patch("/download/request/:id", download.updateDownloadRequestStatus);
+router.get("/download/request/:id", download.getDownloadRequestById);
+
+// approve service providers
+router.patch("/service-provider/verify/:id", adminDashboardController.verifyServiceProvider);
 export default router;
