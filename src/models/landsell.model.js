@@ -42,6 +42,14 @@ const landSellSchema = new Schema(
     // 📸 Images
     propertyImages: [String],
 
+    // type
+
+   type: {
+    type: String,
+    default: "land",
+    immutable: true,   // so nobody can modify it
+    },
+
     // 🌍 Nearby Landmarks
     nearbyLandmarks: [
     {

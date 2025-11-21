@@ -829,11 +829,8 @@ const unassignTenant = asyncHandler(async (req, res) => {
 });
 
 
-/**
- * 🏠 Add Additional Bachelor Tenant to Shared Flat
- * PATCH API to assign more bachelor tenants to an already occupied bachelor flat
- * Uses tenant's existing details (no need to provide rent, conditions, parking again)
- */
+// Add Additional Bachelor Tenant to Shared Flat
+
 const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // owner or manager
@@ -987,11 +984,9 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
 // 💰 FLAT EXPENSE MANAGEMENT APIs
 // ==============================
 
-/**
- * 🏠 Add Flat Expense
- * POST API to add expense to a flat
- * Matches the mobile UI: serviceType dropdown, amount input, remarks, addEveryMonth checkbox
- */
+
+//  Add Flat Expense
+ 
 const addFlatExpense = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // owner or manager
@@ -1086,11 +1081,9 @@ const addFlatExpense = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- * 📋 Get Service Types
- * GET API to retrieve all available service types for dropdown
- * Directly from FlatExpense model enum
- */
+
+  // Get Service Types
+
 const getServiceTypes = asyncHandler(async (req, res) => {
   try {
     // Get service types directly from the model schema
@@ -1110,10 +1103,8 @@ const getServiceTypes = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- * 📋 Get Flat Expenses
- * GET API to retrieve all expenses for a flat
- */
+//  Get Flat Expenses
+ 
 const getFlatExpenses = asyncHandler(async (req, res) => {
   try {
     const { flatId } = req.params;
@@ -1155,10 +1146,8 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- * 🔄 Update Flat Expense
- * PATCH API to update an existing expense
- */
+//  Update Flat Expense
+
 const updateFlatExpense = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1228,10 +1217,8 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- * 🗑️ Delete Flat Expense (Remove from Rent & Delete)
- * DELETE API to remove expense from rent and delete it permanently
- */
+//  Delete Flat Expense (Remove from Rent & Delete)
+
 const deleteFlatExpense = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1287,9 +1274,9 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- *Create Service Provider (Auth Required)
- */
+
+//  Create Service Provider (Auth Required)
+
 const createServices = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1404,9 +1391,8 @@ const createServices = asyncHandler(async (req, res) => {
 
 
 
-/**
- * Get All Services (Auth Required)
- */
+//  Get All Services (Auth Required)
+
 const getServices = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1442,9 +1428,8 @@ const getServices = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- * 🛠️ Update Service (Auth Required)
- */
+//  Update Service (Auth Required)
+
 const updateServices = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1485,9 +1470,9 @@ const updateServices = asyncHandler(async (req, res) => {
   }
 });
 
-/**
- * 🗑️ Delete Service (Auth Required)
- */
+
+//  Delete Service (Auth Required)
+
 const deleteServices = asyncHandler(async (req, res) => {
   try {
     const user = req.user;

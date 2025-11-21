@@ -3,6 +3,12 @@ const { Schema } = mongoose;
 
 const buildingSaleSchema = new Schema(
   {
+    // type
+    type: {
+      type: String,
+      default: "building",
+      immutable: true, // cannot be modified once saved
+    },
     // 🧍 Listed By (User)
     listedBy: {
       type: Schema.Types.ObjectId,
