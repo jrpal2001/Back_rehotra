@@ -733,79 +733,139 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
     let ownerId;
 
+    // Manager → get linked owner
     if (user.role === "Manager") {
       const manager = await Manager.findById(user._id);
-      if (!manager) return res.status(404).json(ApiResponse.error("Manager not found"));
+      if (!manager)
+        return res.status(404).json(ApiResponse.error("Manager not found"));
       ownerId = manager.owner;
     } else {
       ownerId = user._id;
     }
 
+    // -----------------------------------------------
     // 1️⃣ SEARCH buildings by buildingName
+    // -----------------------------------------------
     const matchedBuildings = await Building.find({
       owner: ownerId,
       buildingName: { $regex: searchTrimmed, $options: "i" },
-    }).select("_id buildingName");
+    })
+      .select(
+        "_id buildingName buildingAddress buildingCity buildingState buildingImage createdAt updatedAt"
+      )
+      .lean();
 
     let result = [];
 
     if (matchedBuildings.length > 0) {
-      // Search matched building name → return ALL available flats from that building
+      // Fetch flats for each building
       for (const building of matchedBuildings) {
         const flats = await FlatModel.find({
           building: building._id,
           isAvailable: true,
-        }).select("_id flatNumber flatType floorLabel isAvailable tolet");
+        })
+          .select(
+            "_id flatNumber flatType floorLabel isAvailable tolet createdAt updatedAt"
+          )
+          .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
+          .lean();
 
+        // Building wise stats
         const stats = {
-          totalToletTrue: await FlatModel.countDocuments({ building: building._id, tolet: true }),
-          totalToletFalse: await FlatModel.countDocuments({ building: building._id, tolet: false }),
+          totalToletTrue: await FlatModel.countDocuments({
+            building: building._id,
+            tolet: true,
+          }),
+          totalToletFalse: await FlatModel.countDocuments({
+            building: building._id,
+            tolet: false,
+          }),
         };
 
-        flats.forEach(f => {
+        flats.forEach((f) => {
           result.push({
             buildingId: building._id,
             buildingName: building.buildingName,
+            buildingImage: building.buildingImage || null,
+            buildingAddress: building.buildingAddress,
+            buildingCity: building.buildingCity,
+            buildingState: building.buildingState,
+            buildingCreatedAt: building.createdAt,
+            buildingUpdatedAt: building.updatedAt,
+
             stats,
-            ...f.toObject()
+            ...f,
           });
         });
       }
     } else {
-      // 2️⃣ If no building name match → SEARCH by flat number
+      // -----------------------------------------------
+      // 2️⃣ SEARCH by flat number if no building match
+      // -----------------------------------------------
       const flats = await FlatModel.find({
         owner: ownerId,
         isAvailable: true,
-        flatNumber: { $regex: searchTrimmed, $options: "i" }
+        flatNumber: { $regex: searchTrimmed, $options: "i" },
       })
-      .populate("building", "buildingName")
-      .select("_id flatNumber flatType floorLabel isAvailable tolet building");
+        .populate({
+          path: "building",
+          select:
+            "buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
+        })
+        .select("_id flatNumber flatType floorLabel isAvailable tolet createdAt updatedAt")
+        .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
+        .lean();
 
       for (const f of flats) {
+        const b = f.building;
+
         const stats = {
-          totalToletTrue: await FlatModel.countDocuments({ building: f.building._id, tolet: true }),
-          totalToletFalse: await FlatModel.countDocuments({ building: f.building._id, tolet: false }),
+          totalToletTrue: await FlatModel.countDocuments({
+            building: b._id,
+            tolet: true,
+          }),
+          totalToletFalse: await FlatModel.countDocuments({
+            building: b._id,
+            tolet: false,
+          }),
         };
 
         result.push({
-          buildingId: f.building._id,
-          buildingName: f.building.buildingName,
+          buildingId: b._id,
+          buildingName: b.buildingName,
+          buildingImage: b.buildingImage || null,
+          buildingAddress: b.buildingAddress,
+          buildingCity: b.buildingCity,
+          buildingState: b.buildingState,
+          buildingCreatedAt: b.createdAt,
+          buildingUpdatedAt: b.updatedAt,
+
           stats,
-          ...f.toObject(),
+          ...f,
         });
       }
     }
 
+    // -----------------------------------------------
     // Pagination
+    // -----------------------------------------------
     const total = result.length;
     const totalPages = Math.ceil(total / perPage);
 
-    const paginated = result.slice((currentPage - 1) * perPage, currentPage * perPage);
+    // Sort again globally by latest updated flat
+    result.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+
+    const paginated = result.slice(
+      (currentPage - 1) * perPage,
+      currentPage * perPage
+    );
 
     return res.status(200).json(
       ApiResponse.success(
         paginated,
-        paginated.length ? "Available flats fetched successfully" : "No matching flats found",
+        paginated.length
+          ? "Available flats fetched successfully"
+          : "No matching flats found",
         {
           page: currentPage,
           limit: perPage,
@@ -814,10 +874,11 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
         }
       )
     );
-
   } catch (error) {
     console.error("❌ Error in getAvailableFlatsTolet:", error);
-    return res.status(500).json(ApiResponse.error("Failed to fetch flats", error.message));
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flats", error.message));
   }
 });
 

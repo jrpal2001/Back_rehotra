@@ -46,6 +46,7 @@ router.use(verifyJWT);
 // Owner Routes (Protected)
 router.post("/createRehotraid", commonController.createRehotraid);
 router.get('/owner/profile', ownerAuthController.ownerProfile);
+router.get('/owner/dashboard', ownerAuthController.getOwnerDashboard)
 router.post('/owner/createmanager',upload.any(),uploadManagerDocsToS3,validateCreateManager,ownerCreateController.createManager);
 router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 

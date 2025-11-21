@@ -26,4 +26,6 @@ router.get("/download/request/:id", download.getDownloadRequestById);
 
 // approve service providers
 router.patch("/service-provider/verify/:id", adminDashboardController.verifyServiceProvider);
+// block/unblock users
+router.patch("/block-unblock/:id", adminDashboardController.blockUnblockUser);
 export default router;

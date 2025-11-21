@@ -90,7 +90,6 @@ const sendOtp = asyncHandler(async (req, res) => {
   }
 });
 
-
 const verifyOtp = asyncHandler(async (req, res) => {
   try {
     const { phone, otp, role } = req.validatedBody || req.body;
@@ -128,11 +127,20 @@ const verifyOtp = asyncHandler(async (req, res) => {
     //            ROLE-SPECIFIC HANDLING
     // ============================================
     if (role === "Owner") {
+
       const user = await Owner.findOne({ phone }).select("-__v");
 
-      if (!user) return res.status(404).json(ApiResponse.error("Owner record not found"));
+      if (!user)
+        return res.status(404).json(ApiResponse.error("Owner record not found"));
 
-      // Generate tokens
+      // 🚫 BLOCK CHECK — OWNER
+      if (user.isBlocked === true) {
+        return res
+          .status(403)
+          .json(ApiResponse.error("Your account is blocked. Please contact the admin."));
+      }
+
+      // Generate tokens (only if NOT blocked)
       const accessToken = user.generateAccessToken();
       const refreshToken = user.generateRefreshToken();
 
@@ -143,7 +151,6 @@ const verifyOtp = asyncHandler(async (req, res) => {
       const cleanUser = user.toObject();
       delete cleanUser.refreshToken;
 
-      // Add rehotraID logic
       cleanUser.rehotraID = user.rehotraID ? user.rehotraID : null;
 
       return res.json(
@@ -151,7 +158,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
           {
             owner: cleanUser,
             accessToken,
-            rehotraID: cleanUser.rehotraID, // 👈 send rehotraID here
+            rehotraID: cleanUser.rehotraID,
           },
           isDemoOtp
             ? "✅ Demo OTP verified successfully (Owner)"
@@ -160,7 +167,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
       );
     }
 
-    // Manager + Tenant → OTP Verified Only
+    // For Manager + Tenant — only OTP verified
     if (role === "Manager" || role === "Tenant") {
       return res.json(
         ApiResponse.success(
@@ -178,6 +185,95 @@ const verifyOtp = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
   }
 });
+
+
+// const verifyOtp = asyncHandler(async (req, res) => {
+//   try {
+//     const { phone, otp, role } = req.validatedBody || req.body;
+//     const currentTime = new Date();
+
+//     console.log('🔑 Verifying OTP with:', { phone, otp, role, currentTime });
+
+//     // Allow fixed demo OTP
+//     const isDemoOtp = otp === "123456";
+//     let otpRecord = null;
+
+//     if (!isDemoOtp) {
+//       otpRecord = await Otp.findOne({ phone, otp, role });
+//       if (!otpRecord) {
+//         return res.status(400).json(ApiResponse.error("Invalid OTP or already used"));
+//       }
+
+//       if (otpRecord.verified) {
+//         return res.status(400).json(ApiResponse.error("This OTP has already been used. Please request a new one."));
+//       }
+
+//       if (otpRecord.expiresAt < currentTime) {
+//         await Otp.findByIdAndDelete(otpRecord._id);
+//         return res.status(400).json(ApiResponse.error("OTP has expired. Please request a new one."));
+//       }
+
+//       otpRecord.verified = true;
+//       await otpRecord.save();
+//       await Otp.deleteMany({ phone, role, _id: { $ne: otpRecord._id } });
+//     } else {
+//       console.log("⚙️ Using demo OTP 123456 (skip DB check)");
+//     }
+
+//     // ============================================
+//     //            ROLE-SPECIFIC HANDLING
+//     // ============================================
+//     if (role === "Owner") {
+//       const user = await Owner.findOne({ phone }).select("-__v");
+
+//       if (!user) return res.status(404).json(ApiResponse.error("Owner record not found"));
+
+//       // Generate tokens
+//       const accessToken = user.generateAccessToken();
+//       const refreshToken = user.generateRefreshToken();
+
+//       // Save refresh token
+//       user.refreshToken = refreshToken;
+//       await user.save();
+
+//       const cleanUser = user.toObject();
+//       delete cleanUser.refreshToken;
+
+//       // Add rehotraID logic
+//       cleanUser.rehotraID = user.rehotraID ? user.rehotraID : null;
+
+//       return res.json(
+//         ApiResponse.success(
+//           {
+//             owner: cleanUser,
+//             accessToken,
+//             rehotraID: cleanUser.rehotraID, // 👈 send rehotraID here
+//           },
+//           isDemoOtp
+//             ? "✅ Demo OTP verified successfully (Owner)"
+//             : "OTP verified successfully (Owner)"
+//         )
+//       );
+//     }
+
+//     // Manager + Tenant → OTP Verified Only
+//     if (role === "Manager" || role === "Tenant") {
+//       return res.json(
+//         ApiResponse.success(
+//           null,
+//           isDemoOtp
+//             ? "✅ Demo OTP verified successfully. Please verify the Rehotra ID."
+//             : "OTP verified successfully. Please verify the Rehotra ID."
+//         )
+//       );
+//     }
+
+//     return res.status(400).json(ApiResponse.error("Invalid role"));
+//   } catch (error) {
+//     console.error("❌ Error in verifyOtp:", error);
+//     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
+//   }
+// });
 
 
 const createTenant = asyncHandler(async (req, res) => {
@@ -260,19 +356,16 @@ const createRehotraid = asyncHandler(async (req, res) => {
   }
 });
 
-
 const verifyRehotraid = asyncHandler(async (req, res) => {
   try {
-    // ✅ Get validated data from request
     const { rehotraID } = req.validatedBody || req.body;
 
-    // ✅ Basic validation
     if (!rehotraID) {
       return res.status(400).json(ApiResponse.error("Rehotra ID is required"));
     }
 
-    // ✅ Find Rehotra ID record
-    const rehotraRecord = await Rehotraid.findOne({ 
+    // Find Rehotra ID record
+    const rehotraRecord = await Rehotraid.findOne({
       rehotraidId: rehotraID.trim()
     });
 
@@ -282,14 +375,14 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
 
     const normalizedRole = rehotraRecord.role.toLowerCase();
 
-    // ✅ Only allow manager and tenant roles
     if (!["manager", "tenant"].includes(normalizedRole)) {
       return res.status(403).json(ApiResponse.error("Rehotra ID verification is only for manager or tenant"));
     }
 
-    // ✅ Find the user by matching rehotraID with the role
+    // Get user model
     const UserModel = normalizedRole === "manager" ? Manager : Tenant;
-    const user = await UserModel.findOne({ 
+
+    const user = await UserModel.findOne({
       rehotraID: rehotraID.trim()
     }).select("-refreshToken -__v");
 
@@ -297,14 +390,21 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error(`${normalizedRole} record not found for this Rehotra ID`));
     }
 
-    // ✅ Generate tokens
+    // ✅ BLOCK CHECK
+    if (user.isBlocked === true) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Your account is blocked. Please contact the admin."));
+    }
+
+    // Generate tokens only if NOT blocked
     const accessToken = user.generateAccessToken();
     const refreshToken = user.generateRefreshToken();
 
+    // Save refresh token
     user.refreshToken = refreshToken;
     await user.save();
 
-    // ✅ Prepare response data
     const cleanUser = user.toObject();
     delete cleanUser.refreshToken;
 
@@ -324,6 +424,71 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error("Failed to verify Rehotra ID"));
   }
 });
+
+
+// const verifyRehotraid = asyncHandler(async (req, res) => {
+//   try {
+//     // ✅ Get validated data from request
+//     const { rehotraID } = req.validatedBody || req.body;
+
+//     // ✅ Basic validation
+//     if (!rehotraID) {
+//       return res.status(400).json(ApiResponse.error("Rehotra ID is required"));
+//     }
+
+//     // ✅ Find Rehotra ID record
+//     const rehotraRecord = await Rehotraid.findOne({ 
+//       rehotraidId: rehotraID.trim()
+//     });
+
+//     if (!rehotraRecord) {
+//       return res.status(404).json(ApiResponse.error("Invalid Rehotra ID. Please check and try again."));
+//     }
+
+//     const normalizedRole = rehotraRecord.role.toLowerCase();
+
+//     // ✅ Only allow manager and tenant roles
+//     if (!["manager", "tenant"].includes(normalizedRole)) {
+//       return res.status(403).json(ApiResponse.error("Rehotra ID verification is only for manager or tenant"));
+//     }
+
+//     // ✅ Find the user by matching rehotraID with the role
+//     const UserModel = normalizedRole === "manager" ? Manager : Tenant;
+//     const user = await UserModel.findOne({ 
+//       rehotraID: rehotraID.trim()
+//     }).select("-refreshToken -__v");
+
+//     if (!user) {
+//       return res.status(404).json(ApiResponse.error(`${normalizedRole} record not found for this Rehotra ID`));
+//     }
+
+//     // ✅ Generate tokens
+//     const accessToken = user.generateAccessToken();
+//     const refreshToken = user.generateRefreshToken();
+
+//     user.refreshToken = refreshToken;
+//     await user.save();
+
+//     // ✅ Prepare response data
+//     const cleanUser = user.toObject();
+//     delete cleanUser.refreshToken;
+
+//     const responseData = {
+//       [normalizedRole]: cleanUser,
+//       accessToken,
+//     };
+
+//     return res.json(
+//       ApiResponse.success(
+//         responseData,
+//         `Rehotra ID verified successfully. Welcome, ${cleanUser.fullName}!`
+//       )
+//     );
+//   } catch (error) {
+//     console.error("❌ Error in verifyRehotraid:", error);
+//     return res.status(500).json(ApiResponse.error("Failed to verify Rehotra ID"));
+//   }
+// });
 
 const getFlatsByBuilding = asyncHandler(async (req, res) => {
   try {

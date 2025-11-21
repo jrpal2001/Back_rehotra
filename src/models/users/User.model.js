@@ -17,6 +17,7 @@ const UserSchema = new Schema(
     address: { type: String, trim: true },
     isActive: { type: Boolean, default: true },
     role: { type: String, enum: ["Owner", "Manager", "Tenant", "Admin"], required: true },
+    isBlocked: { type: Boolean, default: false },
 
     religion: {
       type: String,

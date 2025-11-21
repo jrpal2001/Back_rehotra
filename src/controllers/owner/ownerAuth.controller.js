@@ -11,6 +11,216 @@ import BuildingModel from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import { User } from "../../models/users/User.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+import Rent from "../../models/rent.model.js";
+import Payment from "../../models/payment.model.js";
+
+
+// Helper: map 1-12 → month name used in Rent.month
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+const getOwnerDashboard = asyncHandler(async (req, res) => {
+  const authUser = req.user;
+
+  if (!authUser || authUser.role !== "Owner") {
+    throw new ApiError(403, "Only owners can access this dashboard");
+  }
+
+  const ownerId = authUser._id;
+
+  // =========================
+  // 1️⃣ Handle month & year
+  // =========================
+  let { month, year } = req.query;
+  const now = new Date();
+
+  const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+
+  let monthName;
+
+  if (!month) {
+    monthName = MONTH_NAMES[now.getMonth()];
+  } else {
+    const monthNum = parseInt(month, 10);
+
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      monthName = MONTH_NAMES[monthNum - 1];
+    } else {
+      const m = month.toString().toLowerCase();
+      monthName =
+        MONTH_NAMES.find((n) => n.toLowerCase() === m) ||
+        MONTH_NAMES[now.getMonth()];
+    }
+  }
+
+  // =========================
+  // 2️⃣ Flat stats
+  // =========================
+  const flats = await FlatModel.find({ owner: ownerId }).select("isAvailable");
+
+  const totalFlats = flats.length;
+  const occupiedFlats = flats.filter((f) => !f.isAvailable).length;
+  const emptyFlats = totalFlats - occupiedFlats;
+
+  const occupancyPercent =
+    totalFlats > 0 ? Math.round((occupiedFlats / totalFlats) * 100) : 0;
+
+  // =========================
+  // 3️⃣ Rent stats (current month)
+  // =========================
+  const rents = await Rent.find({
+    owner: ownerId,
+    month: monthName,
+    year: yearInt,
+  }).select(
+    "totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus"
+  );
+
+  const currentMonthTotalRent = rents.reduce(
+    (sum, r) => sum + (r.totalPayable || 0),
+    0
+  );
+
+  const currentMonthReceivedRent = rents.reduce(
+    (sum, r) => sum + (r.totalPaid || 0),
+    0
+  );
+
+  const currentMonthRemainingRent = rents.reduce(
+    (sum, r) => sum + (r.remainingBalance || 0),
+    0
+  );
+
+  const receivedPercent =
+    currentMonthTotalRent > 0
+      ? Math.round((currentMonthReceivedRent / currentMonthTotalRent) * 100)
+      : 0;
+
+  const remainingPercent =
+    currentMonthTotalRent > 0
+      ? Math.round((currentMonthRemainingRent / currentMonthTotalRent) * 100)
+      : 0;
+
+  // =========================
+  // 3.1️⃣ Last month remaining rent + %
+  // =========================
+  let lastMonthDate = new Date(yearInt, MONTH_NAMES.indexOf(monthName), 1);
+  lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
+
+  const lastMonthName = MONTH_NAMES[lastMonthDate.getMonth()];
+  const lastMonthYear = lastMonthDate.getFullYear();
+
+  const lastMonthRents = await Rent.find({
+    owner: ownerId,
+    month: lastMonthName,
+    year: lastMonthYear,
+  }).select("remainingBalance totalPayable");
+
+  const lastMonthRemainingRent = lastMonthRents.reduce(
+    (sum, r) => sum + (r.remainingBalance || 0),
+    0
+  );
+
+  const lastMonthTotalRent = lastMonthRents.reduce(
+    (sum, r) => sum + (r.totalPayable || 0),
+    0
+  );
+
+  const lastMonthPercent =
+    lastMonthTotalRent > 0
+      ? Math.round((lastMonthRemainingRent / lastMonthTotalRent) * 100)
+      : 0;
+
+  // =========================
+  // 4️⃣ On-time vs Late payments
+  // =========================
+  let onTimeCount = 0;
+  let lateCount = 0;
+  let onTimeAmount = 0;
+  let lateAmount = 0;
+
+  const paidRents = rents.filter((r) => r.totalPaid > 0 && r.lastPaymentDate);
+
+  paidRents.forEach((r) => {
+    if (r.lastPaymentDate <= r.rentDueDate) {
+      onTimeCount++;
+      onTimeAmount += r.totalPaid || 0;
+    } else {
+      lateCount++;
+      lateAmount += r.totalPaid || 0;
+    }
+  });
+
+  const totalPaidRentsCount = onTimeCount + lateCount;
+
+  const onTimePercent =
+    totalPaidRentsCount > 0
+      ? Math.round((onTimeCount / totalPaidRentsCount) * 100)
+      : 0;
+
+  const latePercent =
+    totalPaidRentsCount > 0
+      ? Math.round((lateCount / totalPaidRentsCount) * 100)
+      : 0;
+
+  // =========================
+  // 5️⃣ Final Dashboard Response
+  // =========================
+  const dashboard = {
+    period: {
+      month: monthName,
+      year: yearInt,
+    },
+
+    flats: {
+      totalFlats,
+      occupiedFlats,
+      emptyFlats,
+      occupancyPercent,
+    },
+
+    rent: {
+      currentMonthTotalRent: {
+        amount: currentMonthTotalRent,
+        percent: 100,
+      },
+      currentMonthReceivedRent: {
+        amount: currentMonthReceivedRent,
+        percent: receivedPercent,
+      },
+      currentMonthRemainingRent: {
+        amount: currentMonthRemainingRent,
+        percent: remainingPercent,
+      },
+      lastMonthRemainingRent: {
+        amount: lastMonthRemainingRent,
+        percent: lastMonthPercent,
+      },
+    },
+
+    payments: {
+      onTime: {
+        count: onTimeCount,
+        amount: onTimeAmount,
+        percent: onTimePercent,
+      },
+      late: {
+        count: lateCount,
+        amount: lateAmount,
+        percent: latePercent,
+      },
+    },
+  };
+
+  return res.json(
+    ApiResponse.success(dashboard, "Owner dashboard fetched successfully")
+  );
+});
+
+
+
 
  const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
@@ -36,7 +246,6 @@ import { Tenant } from "../../models/users/Tenant.model.js";
     .status(201)
     .json(ApiResponse.success(owner, "Owner registered successfully"));
 });
-
 
 const ownerProfile = asyncHandler(async (req, res) => {
   try {
@@ -79,9 +288,6 @@ const ownerProfile = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch owner profile"));
   }
 });
-
-
-
 
 const getRoles = asyncHandler(async (req, res) => {
   try {
@@ -780,5 +986,6 @@ export const ownerAuthController = {
   unassignProperty,
   getallflatbybuilding,
   gettenantsbyowner,
+  getOwnerDashboard,
 
 };
