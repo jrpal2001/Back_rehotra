@@ -219,9 +219,6 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   );
 });
 
-
-
-
  const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
   console.log("🚀 ~ body:", req.body)

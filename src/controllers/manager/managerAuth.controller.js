@@ -2,7 +2,27 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import BuildingModel from "../../models/Building.model.js";
+import FlatModel from "../../models/Flat.model.js";
+import { User } from "../../models/users/User.model.js";
+import { Tenant } from "../../models/users/Tenant.model.js";
+import Rent from "../../models/rent.model.js";
+import Payment from "../../models/payment.model.js";
 
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 // const managerLogin = asyncHandler(async (req, res) => {
 // });
@@ -48,8 +68,6 @@ const managerProfile = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch manager profile", error.message));
   }
 });
-
-
 
 //Edit Manager Profile (by ID)
 
@@ -166,6 +184,187 @@ const getManagerResponsibilities = asyncHandler(async (req, res) => {
   );
 });
 
+const getManagerDashboard = asyncHandler(async (req, res) => {
+  const user = req.user;
+
+  // ================================
+  // 1️⃣ Access Validation
+  // ================================
+  if (!user || user.role !== "Manager") {
+    throw new ApiError(403, "Only managers can access this dashboard");
+  }
+
+  const manager = await Manager.findById(user._id).lean();
+
+  if (!manager) {
+    throw new ApiError(404, "Manager not found");
+  }
+
+  // Check responsibility
+  if (!manager.responsibilities.managerDashboard) {
+    throw new ApiError(
+      403,
+      "You do not have permission to access the manager dashboard"
+    );
+  }
+
+  const ownerId = manager.owner;
+  const managedBuildingIds = manager.managedBuildings || [];
+  const managedFlatIds = manager.managedFlats || [];
+
+  // ================================
+  // 2️⃣ Handle Month & Year
+  // ================================
+  let { month, year } = req.query;
+  const now = new Date();
+
+  const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+  let monthName;
+
+  if (!month) {
+    monthName = MONTH_NAMES[now.getMonth()];
+  } else {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      monthName = MONTH_NAMES[monthNum - 1];
+    } else {
+      const lower = month.toLowerCase();
+      monthName =
+        MONTH_NAMES.find((m) => m.toLowerCase() === lower) ||
+        MONTH_NAMES[now.getMonth()];
+    }
+  }
+
+  // ================================
+  // 3️⃣ Flat Statistics (Manager Only)
+  // ================================
+  const flats = await FlatModel.find({
+    owner: ownerId,
+    _id: { $in: managedFlatIds },
+  }).select("isAvailable");
+
+  const totalFlats = flats.length;
+  const occupiedFlats = flats.filter((f) => !f.isAvailable).length;
+  const emptyFlats = totalFlats - occupiedFlats;
+
+  const occupancyPercent =
+    totalFlats > 0 ? Math.round((occupiedFlats / totalFlats) * 100) : 0;
+
+  // ================================
+  // 4️⃣ Rent Stats (Current Month)
+  // ================================
+  const rents = await Rent.find({
+    owner: ownerId,
+    flat: { $in: managedFlatIds },
+    month: monthName,
+    year: yearInt,
+  }).select(
+    "totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate"
+  );
+
+  const currentMonthTotalRent = rents.reduce(
+    (s, r) => s + (r.totalPayable || 0),
+    0
+  );
+
+  const currentMonthReceivedRent = rents.reduce(
+    (s, r) => s + (r.totalPaid || 0),
+    0
+  );
+
+  const currentMonthRemainingRent = rents.reduce(
+    (s, r) => s + (r.remainingBalance || 0),
+    0
+  );
+
+  const receivedPercent =
+    currentMonthTotalRent > 0
+      ? Math.round(
+          (currentMonthReceivedRent / currentMonthTotalRent) * 100
+        )
+      : 0;
+
+  // ================================
+  // 5️⃣ Last Month Remaining Rent
+  // ================================
+  let lastMonthDate = new Date(yearInt, MONTH_NAMES.indexOf(monthName), 1);
+  lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
+
+  const lastMonthName = MONTH_NAMES[lastMonthDate.getMonth()];
+  const lastMonthYear = lastMonthDate.getFullYear();
+
+  const lastMonthRents = await Rent.find({
+    owner: ownerId,
+    flat: { $in: managedFlatIds },
+    month: lastMonthName,
+    year: lastMonthYear,
+  }).select("remainingBalance totalPayable");
+
+  const lastMonthRemainingRent = lastMonthRents.reduce(
+    (s, r) => s + (r.remainingBalance || 0),
+    0
+  );
+
+  const lastMonthTotalRent = lastMonthRents.reduce(
+    (s, r) => s + (r.totalPayable || 0),
+    0
+  );
+
+  const lastMonthPercent =
+    lastMonthTotalRent > 0
+      ? Math.round(
+          (lastMonthRemainingRent / lastMonthTotalRent) * 100
+        )
+      : 0;
+
+  // ================================
+  // 6️⃣ Prepare Dashboard Response
+  // ================================
+  const dashboard = {
+    period: {
+      month: monthName,
+      year: yearInt,
+    },
+
+    flats: {
+      totalFlats,
+      occupiedFlats,
+      emptyFlats,
+      occupancyPercent,
+    },
+
+    rent: {
+      currentMonthTotalRent: {
+        amount: currentMonthTotalRent,
+        percent: 100,
+      },
+      currentMonthReceivedRent: {
+        amount: currentMonthReceivedRent,
+        percent: receivedPercent,
+      },
+      currentMonthRemainingRent: {
+        amount: currentMonthRemainingRent,
+        percent:
+          currentMonthTotalRent > 0
+            ? Math.round(
+                (currentMonthRemainingRent / currentMonthTotalRent) * 100
+              )
+            : 0,
+      },
+      lastMonthRemainingRent: {
+        amount: lastMonthRemainingRent,
+        percent: lastMonthPercent,
+      },
+    },
+  };
+
+  return res.json(
+    ApiResponse.success(
+      dashboard,
+      "Manager dashboard fetched successfully"
+    )
+  );
+});
 
 
 
@@ -175,4 +374,5 @@ export const managerAuthController = {
   managerEditProfile,
   managerDeleteProfile,
   getManagerResponsibilities,
+  getManagerDashboard,
 };

@@ -69,6 +69,7 @@ router.delete('/owner/flat/expense/:expenseId', commonController.deleteFlatExpen
 
 // Manager Routes (Protected)
 router.get('/manager/profile', managerAuthController.managerProfile);
+router.get('/manager/dashboard', managerAuthController.getManagerDashboard)
 router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);

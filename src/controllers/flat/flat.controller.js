@@ -837,14 +837,14 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           .lean();
 
         occupiedFlats.push({
-          flatNo: flat.flatNumber,
-          name: flat.tenant.fullName,
-          floor: flat.floorLabel || flat.floorNumber,
-          rent: flat.rent,
-          roomType: flat.flatType,
-          dueDate: latestRent ? latestRent.rentDueDate : null,
-          paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
-          rentAmount: flat.tenant.rentAmount || flat.rent,
+          flatNo: flat.flatNumber || "",
+          name: flat.tenant.fullName || "",
+          floor: flat.floorLabel || flat.floorNumber || "",
+          rent: flat.rent || "",
+          roomType: flat.flatType || "",
+          dueDate: latestRent ? latestRent.rentDueDate : "",
+          paymentStatus: latestRent ? latestRent.paymentStatus : "",
+          rentAmount: flat.tenant.rentAmount || flat.rent || "",
         });
       }
 
@@ -855,33 +855,49 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
 
           emptyFlats.push({
             type: "vacated",
-            vacatedDate: lastTenant.moveOutDate,
-            doorNo: flat.flatNumber,
-            lastTenant: lastTenant.tenant?.fullName ?? "N/A",
-            floor: flat.floorLabel || flat.floorNumber,
-            rent: flat.rent,
-            roomType: flat.flatType,
+            vacatedDate: lastTenant.moveOutDate || "",
+            flatNo: flat.flatNumber || "",
+            lastTenant: lastTenant.tenant?.fullName ?? "",
+            floor: flat.floorLabel || flat.floorNumber || "",
+            rent: flat.rent || "",
+            roomType: flat.flatType || "",
           });
         } else {
           emptyFlats.push({
             type: "new",
-            doorNo: flat.flatNumber,
-            lastTenant: "N/A",
-            floor: flat.floorLabel || flat.floorNumber,
-            rent: flat.rent,
-            roomType: flat.flatType,
+            flatNo: flat.flatNumber || "",
+            lastTenant: "",
+            floor: flat.floorLabel || flat.floorNumber || "",
+            rent: flat.rent || "",
+            roomType: flat.flatType || "",
           });
         }
       }
     }
 
-    // Final response
+    // If occupiedFlats is empty → return array with one empty object
+    const finalOccupied =
+      occupiedFlats.length > 0
+        ? occupiedFlats
+        : [
+            {
+              flatNo: "",
+              name: "",
+              floor: "",
+              rent: "",
+              roomType: "",
+              dueDate: "",
+              paymentStatus: "",
+              rentAmount: "",
+            },
+          ];
+
     return res.status(200).json(
       ApiResponse.success(
         {
           buildingName: building.buildingName,
           buildingId: building._id,
-          occupiedFlats,
+          occupiedFlats: finalOccupied,
           emptyFlats,
         },
         "Dashboard flat details fetched successfully"
@@ -892,6 +908,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error(error.message));
   }
 });
+
 
 export const flatController = {
   getFlatTypes,

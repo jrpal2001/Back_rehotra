@@ -11,9 +11,10 @@ router.get("/types", flatController.getFlatTypes);
 
 
 // router.get('/summary/:buildingId', flatController.getFlatsSummary);
-router.get("/dashboard/flats/:buildingId",flatController.getDashboardAllFlats);
+
 router.use(verifyJWT);
 
+router.get("/dashboard/flats/:buildingId",flatController.getDashboardAllFlats);
 // ✅ Create or Get Flats
 router
   .route("/")

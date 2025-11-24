@@ -15,6 +15,11 @@ router.get('/profile', adminAuthController.adminProfile);
 router.patch('/profile/:id', adminAuthController.adminEditProfile);
 
 router.get('/dashboard', adminDashboardController.adminDashboard);
+router.get('/owners', adminDashboardController.getAllOwnersForAdmin);
+router.get("/managers", adminDashboardController.getAllManagersForAdmin);
+router.get("/tenants", adminDashboardController.getAllTenantsForAdmin);
+router.get("/service-providers", adminDashboardController.getAllServiceProviders);
+router.get("/sell/properties", adminDashboardController.getAllSellPropertiesForAdmin);
 ///building routes can be added here later
 
 
