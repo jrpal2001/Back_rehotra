@@ -851,6 +851,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 const getDashboardAllFlats = asyncHandler(async (req, res) => {
   try {
     const { buildingId } = req.params;
+    const { page = 1, limit = 10, flatNo = "" } = req.query;
 
     if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
       throw new ApiError(400, "Valid building ID is required");
@@ -859,7 +860,17 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const building = await Building.findById(buildingId).lean();
     if (!building) throw new ApiError(404, "Building not found");
 
-    const flats = await Flat.find({ building: buildingId })
+    // Build query filter
+    const query = { building: buildingId };
+    if (flatNo) {
+      query.flatNumber = { $regex: flatNo, $options: "i" }; // Case-insensitive search
+    }
+
+    // Pagination
+    const skip = (Number(page) - 1) * Number(limit);
+    const totalFlats = await Flat.countDocuments(query);
+
+    const flats = await Flat.find(query)
       .populate({
         path: "tenant",
         select: "fullName phone rentAmount rentDueDay totalMembers",
@@ -868,6 +879,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         path: "previousTenants.tenant",
         select: "fullName",
       })
+      .skip(skip)
+      .limit(Number(limit))
       .lean();
 
     const occupiedFlats = [];
@@ -931,7 +944,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         ? occupiedFlats
         : [
             {
-              flatId: "",   // ✅ Included here too
+              flatId: "",
               flatNo: "",
               name: "",
               floor: "",
@@ -943,15 +956,39 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             },
           ];
 
+    // If no empty flats → send 1 empty object
+    const finalEmpty =
+      emptyFlats.length > 0
+        ? emptyFlats
+        : [
+            {
+              flatId: "",
+              type: "",
+              flatNo: "",
+              lastTenant: "",
+              floor: "",
+              rent: "",
+              roomType: "",
+            },
+          ];
+
+    const paginationMeta = {
+      currentPage: Number(page),
+      totalPages: Math.ceil(totalFlats / Number(limit)) || 1,
+      totalFlats,
+      limit: Number(limit),
+    };
+
     return res.status(200).json(
       ApiResponse.success(
         {
           buildingName: building.buildingName,
           buildingId: building._id,
           occupiedFlats: finalOccupied,
-          emptyFlats,
+          emptyFlats: finalEmpty,
         },
-        "Dashboard flat details fetched successfully"
+        "Dashboard flat details fetched successfully",
+        paginationMeta
       )
     );
   } catch (error) {
