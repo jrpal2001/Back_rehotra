@@ -611,30 +611,29 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       throw new ApiError(400, "Valid flat ID is required");
     }
 
-    // Fetch flat + relations
+    // Fetch flat with relations
     const flat = await Flat.findById(flatId)
       .populate("tenant")
       .populate("owner", "_id name phone email")
       .populate("manager", "_id name phone email")
       .populate({
         path: "previousTenants.tenant",
-        select: "name phoneNumber totalMembers renotraId",
+        select: "name phoneNumber totalMembers renotraId idProof",
       })
       .lean();
 
-    if (!flat) {
-      throw new ApiError(404, "Flat not found");
-    }
+    if (!flat) throw new ApiError(404, "Flat not found");
 
-    // ------------------------------
-    // CURRENT TENANT DETAILS
-    // ------------------------------
+    // ------------------------------------
+    // CURRENT TENANT DETAILS (ALWAYS OBJECT)
+    // ------------------------------------
     let currentTenantDetails = {
       id: "",
       name: "",
       renotraId: "",
       phone: "",
       familyMembers: "",
+      idProofs: "",
       otherBachelorMembers: "",
       moveInDate: "",
       moveOutDate: "N/A",
@@ -643,7 +642,6 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
     if (flat.tenant) {
       const Rent = mongoose.model("Rent");
-
       const latestRent = await Rent.findOne({
         flat: flatId,
         tenant: flat.tenant._id,
@@ -651,52 +649,71 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         .sort({ createdAt: -1 })
         .lean();
 
-      // bachelor case
-      let otherBachelorMembers = "";
-      if (flat.tenant.maritalStatus === "Bachelor") {
-        otherBachelorMembers =
-          flat.tenant.totalMembers > 1
-            ? flat.tenant.totalMembers - 1
-            : 0;
-      }
+      const isBachelor = flat.tenant.maritalStatus === "Bachelor";
 
       currentTenantDetails = {
-        id: flat.tenant._id,
+        id: flat.tenant._id || "",
         name: flat.tenant.name || "",
         renotraId: flat.tenant.renotraId || "",
         phone: flat.tenant.phoneNumber || "",
         familyMembers: flat.tenant.totalMembers || "",
-        otherBachelorMembers,
+        idProofs: flat.tenant.idProof || "",
+        otherBachelorMembers: isBachelor
+          ? (flat.tenant.totalMembers > 1
+              ? flat.tenant.totalMembers - 1
+              : 0)
+          : "",
         moveInDate:
           flat.tenant.conditions?.moveInDate ||
           flat.tenant.leaseStart ||
           "",
-        moveOutDate: "N/A", // current tenant never has move-out
+        moveOutDate: "N/A",
         paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
       };
     }
 
-    // ------------------------------
-    // PREVIOUS TENANTS FORMAT
-    // ------------------------------
-    const previousTenants = (flat.previousTenants || []).map((t) => ({
-      id: t.tenant?._id || "",
-      name: t.tenant?.name || "",
-      renotraId: t.tenant?.renotraId || "",
-      phone: t.tenant?.phoneNumber || "",
-      familyMembers: t.tenant?.totalMembers || "",
-      moveInDate: t.moveInDate || "",
-      moveOutDate: t.moveOutDate || "",
-      rentAmount: t.rentAmount || "",
-    }));
+    // ------------------------------------
+    // PREVIOUS TENANTS (ALWAYS ARRAY WITH OBJECT)
+    // ------------------------------------
+    let previousTenants = [];
 
-    // ------------------------------
-    // FINAL RESPONSE
-    // ------------------------------
+    if (flat.previousTenants?.length > 0) {
+      previousTenants = flat.previousTenants.map((t) => ({
+        id: t.tenant?._id || "",
+        name: t.tenant?.name || "",
+        renotraId: t.tenant?.renotraId || "",
+        phone: t.tenant?.phoneNumber || "",
+        familyMembers: t.tenant?.totalMembers || "",
+        idProofs: t.tenant?.idProof || "",
+        moveInDate: t.moveInDate || "",
+        moveOutDate: t.moveOutDate || "",
+        rentAmount: t.rentAmount || "",
+      }));
+    } else {
+      previousTenants = [
+        {
+          id: "",
+          name: "",
+          renotraId: "",
+          phone: "",
+          familyMembers: "",
+          idProofs: "",
+          moveInDate: "",
+          moveOutDate: "",
+          rentAmount: "",
+        },
+      ];
+    }
+
+    // ------------------------------------
+    // FINAL RESPONSE (FORCE manager & tenant TO "")
+    // ------------------------------------
     const responseData = {
       ...flat,
+      manager: flat.manager ? flat.manager : "",
+      tenant: flat.tenant ? flat.tenant : "",
       currentTenant: currentTenantDetails,
-      previousTenants,
+      previousTenants: previousTenants,
     };
 
     return res.status(200).json(
