@@ -22,12 +22,14 @@ router.get("/service-providers", adminDashboardController.getAllServiceProviders
 router.get("/sell/properties", adminDashboardController.getAllSellPropertiesForAdmin);
 router.get("/owner/profile/:ownerId", adminDashboardController.getOwnerProfile);
 router.get("/manager/profile/:managerId", adminDashboardController.getManagerProfileForAdmin);
+router.get("/tenant/profile/:tenantId", adminDashboardController.getTenantInfoById);
 //building routes
 router.get("/buildings/:ownerId", adminDashboardController.getOwnerBuildings);
 router.get("/building/:buildingId", adminDashboardController.getBuildingDetailsForAdmin);
 router.get("/manager/:managerId/buildings", adminDashboardController.getAssignedBuildingsForManager);
 router.get("/manager/building/:managerId/:buildingId", adminDashboardController.getBuildingDetailsForManagerAdmin);
-
+router.get("/tenant/flat-details/:tenantId", adminDashboardController.getTenantFlatDetailsForAdmin);
+router.get("/service-provider/:id", adminDashboardController.getServiceProviderDetailsById);
 
 // download requests
 router.get("/download/requests", download.adminGetAllDownloadRequests);

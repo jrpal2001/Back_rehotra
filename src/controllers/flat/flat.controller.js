@@ -607,20 +607,18 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
   try {
     const { flatId } = req.params;
 
-    // Validate flatId
     if (!flatId || !mongoose.Types.ObjectId.isValid(flatId)) {
       throw new ApiError(400, "Valid flat ID is required");
     }
 
-    // Fetch flat with all details and populate related documents
+    // Fetch flat + relations
     const flat = await Flat.findById(flatId)
-      .populate("tenant")  // Get all tenant fields
-      // .populate("building")  // Get all building fields
+      .populate("tenant")
       .populate("owner", "_id name phone email")
       .populate("manager", "_id name phone email")
       .populate({
         path: "previousTenants.tenant",
-        select: "name phone totalMembers",
+        select: "name phoneNumber totalMembers renotraId",
       })
       .lean();
 
@@ -628,10 +626,24 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       throw new ApiError(404, "Flat not found");
     }
 
-    // Fetch latest rent details if tenant exists
-    let currentTenantDetails = null;
+    // ------------------------------
+    // CURRENT TENANT DETAILS
+    // ------------------------------
+    let currentTenantDetails = {
+      id: "",
+      name: "",
+      renotraId: "",
+      phone: "",
+      familyMembers: "",
+      otherBachelorMembers: "",
+      moveInDate: "",
+      moveOutDate: "N/A",
+      paymentStatus: "",
+    };
+
     if (flat.tenant) {
       const Rent = mongoose.model("Rent");
+
       const latestRent = await Rent.findOne({
         flat: flatId,
         tenant: flat.tenant._id,
@@ -639,40 +651,60 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         .sort({ createdAt: -1 })
         .lean();
 
+      // bachelor case
+      let otherBachelorMembers = "";
+      if (flat.tenant.maritalStatus === "Bachelor") {
+        otherBachelorMembers =
+          flat.tenant.totalMembers > 1
+            ? flat.tenant.totalMembers - 1
+            : 0;
+      }
+
       currentTenantDetails = {
-        ...flat.tenant,  // Include all tenant fields
-        moveInDate: flat.tenant.conditions?.moveInDate || flat.tenant.leaseStart,
-        moveOutDate: null, // Current tenant, not moved out
+        id: flat.tenant._id,
+        name: flat.tenant.name || "",
+        renotraId: flat.tenant.renotraId || "",
+        phone: flat.tenant.phoneNumber || "",
+        familyMembers: flat.tenant.totalMembers || "",
+        otherBachelorMembers,
+        moveInDate:
+          flat.tenant.conditions?.moveInDate ||
+          flat.tenant.leaseStart ||
+          "",
+        moveOutDate: "N/A", // current tenant never has move-out
         paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
-        latestRent: latestRent || null,
       };
     }
 
-    // Format previous tenants with populated data
-    const previousTenants = (flat.previousTenants || []).map((prevTenant) => ({
-      name: prevTenant.tenant?.name || "N/A",
-      phone: prevTenant.tenant?.phone || "N/A",
-      familyMembers: prevTenant.tenant?.totalMembers || 0,
-      moveInDate: prevTenant.moveInDate,
-      moveOutDate: prevTenant.moveOutDate,
-      rentAmount: prevTenant.rentAmount,
+    // ------------------------------
+    // PREVIOUS TENANTS FORMAT
+    // ------------------------------
+    const previousTenants = (flat.previousTenants || []).map((t) => ({
+      id: t.tenant?._id || "",
+      name: t.tenant?.name || "",
+      renotraId: t.tenant?.renotraId || "",
+      phone: t.tenant?.phoneNumber || "",
+      familyMembers: t.tenant?.totalMembers || "",
+      moveInDate: t.moveInDate || "",
+      moveOutDate: t.moveOutDate || "",
+      rentAmount: t.rentAmount || "",
     }));
 
-    // Response data with complete flat details
+    // ------------------------------
+    // FINAL RESPONSE
+    // ------------------------------
     const responseData = {
-      ...flat,  // Include all flat fields
+      ...flat,
       currentTenant: currentTenantDetails,
-      previousTenants: previousTenants,
+      previousTenants,
     };
 
-    return res
-      .status(200)
-      .json(
-        ApiResponse.success(
-          responseData,
-          "Flat details with history fetched successfully"
-        )
-      );
+    return res.status(200).json(
+      ApiResponse.success(
+        responseData,
+        "Flat details with history fetched successfully"
+      )
+    );
   } catch (error) {
     console.error("❌ Error in getFlatDetailsWithHistory:", error);
     return res
@@ -802,16 +834,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
   try {
     const { buildingId } = req.params;
 
-    // Validate buildingId
     if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
       throw new ApiError(400, "Valid building ID is required");
     }
 
-    // Fetch building
     const building = await Building.findById(buildingId).lean();
     if (!building) throw new ApiError(404, "Building not found");
 
-    // Fetch all flats with tenant + previous tenants
     const flats = await Flat.find({ building: buildingId })
       .populate({
         path: "tenant",
@@ -827,7 +856,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const emptyFlats = [];
 
     for (const flat of flats) {
-      // -------- OCCUPIED FLAT ----------
+      // -------------- OCCUPIED FLATS ----------------
       if (flat.tenant && !flat.isAvailable) {
         const latestRent = await Rent.findOne({
           flat: flat._id,
@@ -837,9 +866,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           .lean();
 
         occupiedFlats.push({
+          flatId: flat._id,   // ✅ Added flat ID
           flatNo: flat.flatNumber || "",
           name: flat.tenant.fullName || "",
-          floor: flat.floorLabel || flat.floorNumber || "",
+          floor: flat.floorLabel || "",
           rent: flat.rent || "",
           roomType: flat.flatType || "",
           dueDate: latestRent ? latestRent.rentDueDate : "",
@@ -848,26 +878,28 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         });
       }
 
-      // -------- EMPTY FLAT ----------
+      // -------------- EMPTY FLATS ----------------
       else {
         if (flat.previousTenants?.length > 0) {
           const lastTenant = flat.previousTenants[flat.previousTenants.length - 1];
 
           emptyFlats.push({
+            flatId: flat._id,   // ✅ Added flat ID
             type: "vacated",
             vacatedDate: lastTenant.moveOutDate || "",
             flatNo: flat.flatNumber || "",
             lastTenant: lastTenant.tenant?.fullName ?? "",
-            floor: flat.floorLabel || flat.floorNumber || "",
+            floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
           });
         } else {
           emptyFlats.push({
+            flatId: flat._id,   // ✅ Added flat ID
             type: "new",
             flatNo: flat.flatNumber || "",
             lastTenant: "",
-            floor: flat.floorLabel || flat.floorNumber || "",
+            floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
           });
@@ -875,12 +907,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       }
     }
 
-    // If occupiedFlats is empty → return array with one empty object
+    // If no occupied flats → send 1 empty object
     const finalOccupied =
       occupiedFlats.length > 0
         ? occupiedFlats
         : [
             {
+              flatId: "",   // ✅ Included here too
               flatNo: "",
               name: "",
               floor: "",

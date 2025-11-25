@@ -12,6 +12,8 @@ import { Owner } from "../../models/users/Owner.model.js";
 import rentModel from "../../models/rent.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import Rent from "../../models/rent.model.js";
+import Service from "../../models/Services.js";
 
 
 const formatPrice = (price) => {
@@ -1335,24 +1337,24 @@ const getBuildingDetailsForManagerAdmin = asyncHandler(async (req, res) => {
   try {
     const { managerId, buildingId } = req.params;
 
-    // 1️⃣ Check manager exists
-    const manager = await Manager.findById(managerId);
+    // 1️⃣ Fetch manager
+    const manager = await Manager.findById(managerId).lean();
     if (!manager) {
       return res.status(404).json(ApiResponse.error("Manager not found"));
     }
 
-    // 2️⃣ Validate building is assigned
-    const isAssigned = manager.assignedProperties.some(
+    // 2️⃣ Confirm building is assigned
+    const assigned = manager.assignedProperties?.find(
       (p) => p.building?.toString() === buildingId
     );
 
-    if (!isAssigned) {
+    if (!assigned) {
       return res
         .status(403)
         .json(ApiResponse.error("Building is not assigned to this manager"));
     }
 
-    // 3️⃣ Get building + owner details
+    // 3️⃣ Fetch building + owner
     const building = await Building.findById(buildingId)
       .select(
         "buildingName address buildingImage amenities parkingFacilities waterSupply electricityBackup securityFeatures owner"
@@ -1364,66 +1366,69 @@ const getBuildingDetailsForManagerAdmin = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
-    // 4️⃣ Assigned flats for this building
-    const assignedEntry = manager.assignedProperties.find(
-      (p) => p.building?.toString() === buildingId
-    );
+    // SAFE helpers (no undefined ever)
+    const safeArr = (v) => (Array.isArray(v) ? v : []);
+    const safeStr = (v) => (v ? v : "");
 
-    const assignedFlatIds = assignedEntry ? assignedEntry.flats : [];
+    // 4️⃣ Get ONLY assigned flats
+    const assignedFlats = assigned.flats || [];
 
-    // 5️⃣ Fetch ONLY assigned flats
-    const flats = await Flat.find({ _id: { $in: assignedFlatIds } })
-      .select(
-        "flatNumber floorNumber floorLabel tenant isAvailable previousTenants rent"
-      )
+    const flats = await Flat.find({ _id: { $in: assignedFlats } })
+      .select("flatNumber floorNumber floorLabel tenant isAvailable previousTenants rent")
       .populate("tenant", "fullName phone email leaseEndDate")
       .lean();
 
-    // 6️⃣ Group flats by floor
+    // 5️⃣ Group flats by floor
     const floors = {};
 
     flats.forEach((flat) => {
-      const floorName = flat.floorLabel || `Floor ${flat.floorNumber}`;
+      const floorLabel = flat.floorLabel || `Floor ${flat.floorNumber}`;
 
-      if (!floors[floorName]) floors[floorName] = [];
+      if (!floors[floorLabel]) floors[floorLabel] = [];
 
-      floors[floorName].push({
+      floors[floorLabel].push({
         flatId: flat._id,
         flatNumber: flat.flatNumber,
         status: flat.isAvailable ? "Empty" : "Active",
+
         tenantName: flat.tenant ? flat.tenant.fullName : "",
         tenantPhone: flat.tenant ? flat.tenant.phone : "",
         tenantEmail: flat.tenant ? flat.tenant.email : "",
         leaseEndDate: flat.tenant ? flat.tenant.leaseEndDate : "",
+
         previousTenant:
-          flat.isAvailable && flat.previousTenants.length > 0
+          flat.isAvailable && flat.previousTenants?.length > 0
             ? flat.previousTenants[flat.previousTenants.length - 1].tenant
             : "",
       });
     });
 
-    // 7️⃣ BUILD RESPONSE
+    // 6️⃣ FINAL RESPONSE
     return res.json(
       ApiResponse.success(
         {
           building: {
-            name: building.buildingName,
-            address: building.address,
-            image: building.buildingImage || "",
-            amenities: building.amenities || [],
-            parking: building.parkingFacilities || [],
-            waterSupply: building.waterSupply || "",
-            electricityBackup: building.electricityBackup || "",
-            security: building.securityFeatures || [],
+            name: safeStr(building.buildingName),
+            address: safeStr(building.address),
+            image: safeStr(building.buildingImage),
+
+            // SAFE ARRAYS
+            amenities: safeArr(building.amenities),
+            parking: safeArr(building.parkingFacilities),
+            security: safeArr(building.securityFeatures),
+
+            // SAFE STRINGS
+            waterSupply: safeStr(building.waterSupply),
+            electricityBackup: safeStr(building.electricityBackup),
           },
 
           owner: building.owner
             ? {
-                ownerName: building.owner.fullName || "",
-                ownerRehotraID: building.owner.rehotraID || "",
-                ownerPhone: building.owner.phone || "",
-                ownerEmail: building.owner.email || "",
-                ownerProfilePhoto: building.owner.profilePhoto || "",
+                ownerName: safeStr(building.owner.fullName),
+                ownerRehotraID: safeStr(building.owner.rehotraID),
+                ownerPhone: safeStr(building.owner.phone),
+                ownerEmail: safeStr(building.owner.email),
+                ownerProfilePhoto: safeStr(building.owner.profilePhoto),
               }
             : {
                 ownerName: "",
@@ -1442,9 +1447,315 @@ const getBuildingDetailsForManagerAdmin = asyncHandler(async (req, res) => {
     console.error("❌ Error:", error);
     return res
       .status(500)
-      .json(
-        ApiResponse.error("Failed to fetch building assigned to manager", error.message)
-      );
+      .json(ApiResponse.error("Failed to fetch building assigned to manager", error.message));
+  }
+});
+
+const getTenantInfoById = asyncHandler(async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+
+    // Validate ID
+    if (!mongoose.Types.ObjectId.isValid(tenantId)) {
+      return res.status(400).json(ApiResponse.error("Invalid Tenant ID"));
+    }
+
+    // Fetch Tenant + Linked Entities
+    const tenant = await Tenant.findById(tenantId)
+      .populate("owner", "name renotraId phoneNumber")
+      .populate("manager", "name renotraId phoneNumber")
+      .populate(
+        "building",
+        "buildingName address city state pincode landmark country"
+      )
+      .populate(
+        "flat",
+        "flatNumber floorLabel flatType rent securityDeposit membersAllowed"
+      )
+      .lean();
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    // Fetch Rent History
+    const rentHistory = await Rent.find({ tenant: tenantId })
+      .populate("payments", "transactionMode paidAmount date")
+      .populate("flat", "flatNumber floorLabel")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // -----------------------------------------
+    // FORMAT RESPONSE
+    // -----------------------------------------
+    const response = {
+      tenantProfile: {
+        name: tenant.name || null,
+        profileImage: tenant.profileImage || null,
+        tenantID: tenant.renotraId || null,
+        phoneNumber: tenant.phoneNumber || null,
+        email: tenant.email || null,
+        dob: tenant.dob || null,
+        gender: tenant.gender || null,
+        religion: tenant.religion || null,
+        education: tenant.education || null,
+        workAddress: tenant.workAddress || null,
+        maritalStatus: tenant.maritalStatus || null,
+        address: tenant.address || null,
+        moveInDate: tenant.conditions?.moveInDate || null,
+        dateJoined: tenant.createdAt || null,
+
+        addedBy: tenant.manager
+          ? {
+              name: tenant.manager.name,
+              role: "Manager",
+              renotraId: tenant.manager.renotraId,
+            }
+          : tenant.owner
+          ? {
+              name: tenant.owner.name,
+              role: "Owner",
+              renotraId: tenant.owner.renotraId,
+            }
+          : null,
+      },
+
+      flatDetails: tenant.flat || null,
+
+      buildingDetails: tenant.building || null,
+
+      rentAndPayments:
+        rentHistory.map((r) => ({
+          month: r.month,
+          year: r.year,
+          baseRent: r.baseRent,
+          previousBalance: r.previousBalance,
+          expenses: r.expenses,
+          totalPayable: r.totalPayable,
+          totalPaid: r.totalPaid,
+          remainingBalance: r.remainingBalance,
+          paymentStatus: r.paymentStatus,
+          rentDueDate: r.rentDueDate,
+          lastPaymentDate: r.lastPaymentDate,
+          transactionMode:
+            r?.payments?.length > 0
+              ? r.payments[r.payments.length - 1].transactionMode
+              : "-",
+          paidDate: r.lastPaymentDate,
+          flatNumber: r.flat?.flatNumber || null,
+        })) || [],
+    };
+
+    return res.status(200).json({
+     success: true,
+     message: "Tenant details fetched successfully",
+     data: response,
+     });
+  } catch (err) {
+    return res.status(500).json(ApiResponse.error(err.message));
+  }
+});
+
+const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(tenantId)) {
+      return res.status(400).json({ success: false, message: "Invalid tenant ID" });
+    }
+
+    // Fetch Tenant with full relations
+    const tenant = await Tenant.findById(tenantId)
+      .populate("flat")
+      .populate("building")
+      .populate("owner", "name phoneNumber renotraId")
+      .populate("manager", "name phoneNumber renotraId")
+      .lean();
+
+    if (!tenant || !tenant.flat) {
+      return res.status(404).json({
+        success: false,
+        message: "Tenant or assigned flat not found",
+      });
+    }
+
+    const flat = tenant.flat;
+    const building = tenant.building;
+
+    // Latest Rent Record
+    const latestRent = await Rent.findOne({ tenant: tenantId })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // ------------------------------------------
+    // 1️⃣ FLAT BASIC DETAILS
+    // ------------------------------------------
+    const flatInfo = {
+      flatImage: flat.flatImage,
+      flatName: `${building?.buildingName || ""} (Flat ${flat.flatNumber})`,
+      address: building?.address || "",
+      city: building?.city || "",
+      state: building?.state || "",
+      pincode: building?.pincode || "",
+    };
+
+    // ------------------------------------------
+    // 2️⃣ FITTINGS & FIXTURES
+    // ------------------------------------------
+    const fittings = {
+      flatType: flat.flatType,
+      parking: flat.parking || 0,
+      furnished: flat.fullyFurnished || false,
+      smartLock: flat.security?.smartlock || false,
+      fans: flat.appliances?.ceilingFan || 0,
+      lights: flat.appliances?.light || 0,
+      ac: flat.appliances?.splitAC || flat.appliances?.windowAC || 0,
+      curtains: flat.decorations?.curtains || 0,
+      tables: flat.furnitureItems?.table || 0,
+      beds: flat.furnitureItems?.doubleBed || flat.furnitureItems?.singleBed || 0,
+      dustbin: flat.other?.dustbin || 0,
+      shoeRack: flat.other?.shoeRack || 0,
+      smartTV: flat.entertainment?.smarttv || false,
+    };
+
+    // ------------------------------------------
+    // 3️⃣ RENT & OTHER DETAILS  (DISCOUNT REMOVED)
+    // ------------------------------------------
+    const rentDetails = {
+      rentAmount: latestRent?.baseRent || tenant.rentAmount || 0,
+      nextPaymentDate: latestRent?.rentDueDate || null,
+      totalPayable: latestRent?.totalPayable || 0,
+      advanceAmount: tenant.securityDeposit?.totalDeposit || 0,
+      oldRentalBalance: latestRent?.previousBalance || 0
+      // ❌ discount removed
+    };
+
+    // ------------------------------------------
+    // 4️⃣ AGREEMENT DETAILS
+    // ------------------------------------------
+    const agreement = {
+      startDate: tenant.conditions?.rentStartDate || tenant.leaseStart || null,
+      nextAgreementDate: tenant.leaseEnd || null,
+      monthsCompleted:
+        tenant.conditions?.rentStartDate
+          ? Math.floor(
+              (Date.now() -
+                new Date(tenant.conditions?.rentStartDate).getTime()) /
+                (30 * 24 * 60 * 60 * 1000)
+            )
+          : 0,
+      rentIncreaseRate: tenant.conditions?.rentIncreaseValue || 0,
+      rentIncreaseType: tenant.conditions?.rentIncreaseType,
+    };
+
+    // ------------------------------------------
+    // 5️⃣ FAMILY DETAILS
+    // ------------------------------------------
+    const family = {
+      totalMembers: tenant.familyDetails?.length || 0,
+      members: tenant.familyDetails?.map((m) => ({
+        name: m.name,
+        phone: m.phone,
+        relation: m.relation,
+      })),
+    };
+
+    // ------------------------------------------
+    // FINAL RESPONSE
+    // ------------------------------------------
+    return res.status(200).json({
+      success: true,
+      message: "Tenant flat details fetched successfully",
+      data: {
+        flatInfo,
+        fittings,
+        rentDetails,
+        agreement,
+        family,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+const getServiceProviderDetailsById = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!id || !id.match(/^[0-9a-fA-F]{24}$/)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid service provider ID",
+      });
+    }
+
+    const service = await Service.findById(id).lean();
+
+    if (!service) {
+      return res.status(404).json({
+        success: false,
+        message: "Service Provider not found",
+      });
+    }
+
+    // Format Working Hours
+    const workingHoursFormatted = {};
+    const daysOfWeek = [
+      "Monday", "Tuesday", "Wednesday",
+      "Thursday", "Friday", "Saturday", "Sunday"
+    ];
+
+    daysOfWeek.forEach((day) => {
+      workingHoursFormatted[day] =
+        service.workingHours.days.includes(day)
+          ? `${service.workingHours.startTime} to ${service.workingHours.endTime}`
+          : "N/A";
+    });
+
+    // Response (Matches your UI)
+    const response = {
+      profile: {
+        fullName: service.fullName,
+        profileImage: service.profileImage,
+        phoneNumber: service.phoneNumber,
+        dateOfBirth: service.dateOfBirth,
+        gender: service.gender,
+        religion: service.religion,
+        isVerified: service.isVerified,
+        dateJoined: service.createdAt,
+        address: service.addressProof || null,
+        addedBy: null,   // ❗No owner/manager in schema
+      },
+
+      serviceDetails: {
+        serviceProvided: service.serviceProvided,
+        serviceType: service.serviceType,
+        businessLicense: service.licenseNumber,
+        licenseImage: service.licenseNumberImage,
+        serviceRangeKm: service.serviceRangeKm,
+        serviceAreaAvailability: service.serviceAreaAvailability,
+      },
+
+      charges: {
+        chargeType: service.serviceCharges?.chargeType,
+        price: service.serviceCharges?.price,
+      },
+
+      workingHours: workingHoursFormatted,
+    };
+
+    return res.status(200).json({
+      success: true,
+      message: "Service provider details fetched successfully",
+      data: response,
+    });
+
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      message: err.message,
+    });
   }
 });
 
@@ -1466,4 +1777,7 @@ export const adminDashboardController = {
   getManagerProfileForAdmin,
   getAssignedBuildingsForManager,
   getBuildingDetailsForManagerAdmin,
+  getTenantInfoById,
+  getTenantFlatDetailsForAdmin,
+  getServiceProviderDetailsById,
 };
