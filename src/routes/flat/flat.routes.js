@@ -9,12 +9,12 @@ const router = express.Router();
 
 router.get("/types", flatController.getFlatTypes);
 
-
+router.get("/dashboard/flats/:buildingId",flatController.getDashboardAllFlats);
 // router.get('/summary/:buildingId', flatController.getFlatsSummary);
 
 router.use(verifyJWT);
 
-router.get("/dashboard/flats/:buildingId",flatController.getDashboardAllFlats);
+
 // ✅ Create or Get Flats
 router
   .route("/")
