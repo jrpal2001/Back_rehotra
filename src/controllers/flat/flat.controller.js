@@ -614,12 +614,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
     // Fetch flat with relations
     const flat = await Flat.findById(flatId)
-      .populate("tenant")
-      .populate("owner", "_id name phone email")
-      .populate("manager", "_id name phone email")
+      .populate("tenant", "_id fullName phone rehotraID totalMembers maritalStatus profilePhoto idProof conditions leaseStart")
+      .populate("owner", "_id fullName phone email")
+      .populate("manager", "_id fullName phone email")
       .populate({
         path: "previousTenants.tenant",
-        select: "name phoneNumber totalMembers renotraId idProof",
+        select: "fullName phone totalMembers rehotraID idProof profilePhoto",
       })
       .lean();
 
@@ -631,8 +631,9 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     let currentTenantDetails = {
       id: "",
       name: "",
-      renotraId: "",
+      rehotraID: "",
       phone: "",
+      profilePhoto: "",
       familyMembers: "",
       idProofs: "",
       otherBachelorMembers: "",
@@ -654,9 +655,10 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
       currentTenantDetails = {
         id: flat.tenant._id || "",
-        name: flat.tenant.name || "",
-        renotraId: flat.tenant.renotraId || "",
-        phone: flat.tenant.phoneNumber || "",
+        name: flat.tenant.fullName || "",
+        rehotraID: flat.tenant.rehotraID || "",
+        phone: flat.tenant.phone || "",
+        profilePhoto: flat.tenant.profilePhoto || "",
         familyMembers: flat.tenant.totalMembers || "",
         idProofs: flat.tenant.idProof || "",
         otherBachelorMembers: isBachelor
@@ -681,9 +683,10 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     if (flat.previousTenants?.length > 0) {
       previousTenants = flat.previousTenants.map((t) => ({
         id: t.tenant?._id || "",
-        name: t.tenant?.name || "",
-        renotraId: t.tenant?.renotraId || "",
-        phone: t.tenant?.phoneNumber || "",
+        name: t.tenant?.fullName || "",
+        rehotraID: t.tenant?.rehotraID || "",
+        phone: t.tenant?.phone || "",
+        profilePhoto: t.tenant?.profilePhoto || "",
         familyMembers: t.tenant?.totalMembers || "",
         idProofs: t.tenant?.idProof || "",
         moveInDate: t.moveInDate || "",
@@ -695,8 +698,9 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         {
           id: "",
           name: "",
-          renotraId: "",
+          rehotraID: "",
           phone: "",
+          profilePhoto: "",
           familyMembers: "",
           idProofs: "",
           moveInDate: "",
@@ -707,12 +711,19 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     }
 
     // ------------------------------------
-    // FINAL RESPONSE (FORCE manager & tenant TO "")
+    // FINAL RESPONSE - Clean structure
     // ------------------------------------
     const responseData = {
       ...flat,
-      manager: flat.manager ? flat.manager : "",
-      tenant: flat.tenant ? flat.tenant : "",
+      owner: flat.owner || null,
+      manager: flat.manager || null,
+      tenant: flat.tenant ? {
+        id: flat.tenant._id || "",
+        name: flat.tenant.fullName || "",
+        rehotraID: flat.tenant.rehotraID || "",
+        phone: flat.tenant.phone || "",
+        profilePhoto: flat.tenant.profilePhoto || "",
+      } : null,
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,
     };

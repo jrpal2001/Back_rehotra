@@ -236,10 +236,17 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. Only owners can view this dashboard"));
     }
 
-    // 2️⃣ Get month and year from query params (default to current month/year)
+    // 2️⃣ Get filters from query params (default to current month/year)
+    const { buildingId } = req.query;
     const currentDate = new Date();
     const requestedMonth = req.query.month || currentDate.toLocaleString('en-US', { month: 'long' });
     const requestedYear = req.query.year ? parseInt(req.query.year) : currentDate.getFullYear();
+
+    if (buildingId && !mongoose.Types.ObjectId.isValid(buildingId)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Invalid buildingId. Please provide a valid ID"));
+    }
 
     // Validate month
     const validMonths = [
@@ -259,6 +266,9 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
     const skip = (page - 1) * limit;
 
     const buildingFilter = { owner: user._id };
+    if (buildingId) {
+      buildingFilter._id = buildingId;
+    }
     const totalBuildingsCount = await Building.countDocuments(buildingFilter);
 
     const buildings = await Building.find(buildingFilter)
