@@ -20,8 +20,13 @@ router.get("/managers", adminDashboardController.getAllManagersForAdmin);
 router.get("/tenants", adminDashboardController.getAllTenantsForAdmin);
 router.get("/service-providers", adminDashboardController.getAllServiceProviders);
 router.get("/sell/properties", adminDashboardController.getAllSellPropertiesForAdmin);
-///building routes can be added here later
-
+router.get("/owner/profile/:ownerId", adminDashboardController.getOwnerProfile);
+router.get("/manager/profile/:managerId", adminDashboardController.getManagerProfileForAdmin);
+//building routes
+router.get("/buildings/:ownerId", adminDashboardController.getOwnerBuildings);
+router.get("/building/:buildingId", adminDashboardController.getBuildingDetailsForAdmin);
+router.get("/manager/:managerId/buildings", adminDashboardController.getAssignedBuildingsForManager);
+router.get("/manager/building/:managerId/:buildingId", adminDashboardController.getBuildingDetailsForManagerAdmin);
 
 
 // download requests

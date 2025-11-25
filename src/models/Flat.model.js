@@ -74,7 +74,7 @@ const flatSchema = new Schema(
     flatType: {
       type: String,
       enum: [
-        "1BHK",
+        "1RK",
         "BHK",
         "Flat",
         "Office",

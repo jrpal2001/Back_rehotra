@@ -30,14 +30,12 @@ const createManager = asyncHandler(async (req, res) => {
   }
 
   // ✅ Check if user is an owner
-  // mongoose discriminator sets role field to "Owner", "Manager", or "Tenant" (capitalized)
   const userRole = req.user.role;
-  
   if (!userRole || (userRole !== "Owner" && userRole.toLowerCase() !== "owner")) {
     throw new ApiError(403, "Only owners can create managers");
   }
 
-  // ✅ Get validated data from request
+  // ✅ Extract validated fields
   const {
     fullName,
     phone,
@@ -54,22 +52,22 @@ const createManager = asyncHandler(async (req, res) => {
     rehotraID,
   } = req.validatedBody || req.body;
 
-  // ✅ Validate required fields
+  // ✅ Mandatory fields
   if (!fullName || !phone) {
     throw new ApiError(400, "Full name and phone number are required");
   }
 
-  // ✅ Check if manager already exists with this phone number
+  // ✅ Check duplicate manager phone
   const existingManager = await Manager.findOne({ phone });
   if (existingManager) {
     throw new ApiError(409, "Manager already exists with this phone number");
   }
 
-  // ✅ Create new manager
+  // ✅ Prepare manager body
   const managerData = {
     fullName: fullName.trim(),
     phone: phone.trim(),
-    owner: req.user._id, // Set owner from authenticated user
+    owner: req.user._id,
     ...(email && { email: email.toLowerCase().trim() }),
     ...(education && { education: education.trim() }),
     ...(occupation && { occupation: occupation.trim() }),
@@ -83,8 +81,11 @@ const createManager = asyncHandler(async (req, res) => {
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
   };
 
-  // ✅ Attach S3 uploaded document URLs if present
+  // ==============================
+  //  📤  FIXED: Attach S3 file URLs
+  // ==============================
   const uploads = req.s3Uploads || {};
+
   if (uploads.idProof?.url) {
     managerData.idProof = uploads.idProof.url;
   }
@@ -94,6 +95,9 @@ const createManager = asyncHandler(async (req, res) => {
   if (uploads.panCard?.url) {
     managerData.panCard = uploads.panCard.url;
   }
+  if (uploads.profilePhoto?.url) {
+    managerData.profilePhoto = uploads.profilePhoto.url;   // ✅ FIXED LINE
+  }
   if (uploads.signature?.url) {
     managerData.bankDetails = {
       ...(managerData.bankDetails || {}),
@@ -101,9 +105,12 @@ const createManager = asyncHandler(async (req, res) => {
     };
   }
 
+  // ==============================
+  //  📌 Create Manager
+  // ==============================
   const manager = await Manager.create(managerData);
 
-  // ✅ Remove sensitive data before sending response
+  // Remove sensitive fields
   const cleanManager = manager.toObject();
   delete cleanManager.refreshToken;
 

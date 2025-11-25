@@ -859,7 +859,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     let limit = parseInt(req.query.limit) || 10;
     let skip = (page - 1) * limit;
 
-    let query = { isActiveTenant: false }; // fetch only inactive tenants
+    let query = { isActiveTenant: false }; // only inactive tenants
 
     // ---------------------------------------------------------
     //  ADMIN → all inactive tenants
@@ -869,7 +869,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(query);
 
       const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID isActiveTenant owner manager flat building createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant owner manager flat building createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .sort({ createdAt: -1 })
@@ -891,7 +891,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     }
 
     // ---------------------------------------------------------
-    //  OWNER → inactive tenants belonging to the owner
+    //  OWNER → tenants belonging to that owner
     // ---------------------------------------------------------
     if (role === "owner") {
       query.owner = user._id;
@@ -899,7 +899,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(query);
 
       const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID isActiveTenant flat building createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant flat building createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .sort({ createdAt: -1 })
@@ -921,7 +921,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     }
 
     // ---------------------------------------------------------
-    //  MANAGER → inactive tenants under SAME OWNER
+    //  MANAGER → only tenants under the same owner
     // ---------------------------------------------------------
     if (role === "manager") {
       const managerRecord = await Manager.findById(user._id).select("owner");
@@ -937,7 +937,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(query);
 
       const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID isActiveTenant flat building createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant flat building createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .sort({ createdAt: -1 })
