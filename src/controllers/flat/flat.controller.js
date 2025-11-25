@@ -5,6 +5,7 @@ import {ApiError} from"../../utils/ApiError.js";
 import Flat from "../../models/Flat.model.js";
 import Building from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
+import Rent from "../../models/rent.model.js";
 
 // 🧠 Helper: safely parse JSON in case fields come as string (form-data from Postman)
 //
@@ -874,7 +875,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
 
     for (const flat of flats) {
       // -------------- OCCUPIED FLATS ----------------
-      if (flat.tenant && !flat.isAvailable) {
+      if (flat.tenant) {
         const latestRent = await Rent.findOne({
           flat: flat._id,
           tenant: flat.tenant._id,
