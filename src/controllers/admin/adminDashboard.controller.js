@@ -260,12 +260,7 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    // ===============================
-    // 🔍 1️⃣ Search Match Stage
-    // ===============================
-    let matchStage = {
-      role: "Owner",
-    };
+    let matchStage = { role: "Owner" };
 
     if (searchTrimmed) {
       matchStage.$or = [
@@ -275,15 +270,10 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
       ];
     }
 
-    // ===============================
-    // 📌 2️⃣ Aggregation Pipeline
-    // ===============================
     const pipeline = [
-      {
-        $match: matchStage,
-      },
+      { $match: matchStage },
 
-      // Join Buildings created by this Owner
+      // Join Buildings
       {
         $lookup: {
           from: "buildings",
@@ -293,7 +283,7 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // Format building names array
+      // Extract building names
       {
         $addFields: {
           buildingNames: {
@@ -306,7 +296,7 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // Pick only required fields
+      // Pick required fields
       {
         $project: {
           _id: 1,
@@ -316,43 +306,31 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
           isBlocked: 1,
           buildingNames: 1,
           createdAt: 1,
+          profilePhoto: 1, // ✅ FIXED: Correct field name
         },
       },
 
-      // Sort (Newest first)
-      {
-        $sort: { createdAt: -1 },
-      },
+      // Sort by latest
+      { $sort: { createdAt: -1 } },
 
       // Pagination
       { $skip: (currentPage - 1) * perPage },
       { $limit: perPage },
     ];
 
-    // Run aggregated results
     const owners = await User.aggregate(pipeline);
 
-    // ===============================
-    // 📌 Count Total For Pagination
-    // ===============================
-    const totalPipeline = [
-      { $match: matchStage },
-      { $count: "total" },
-    ];
+    const totalPipeline = [{ $match: matchStage }, { $count: "total" }];
     const totalResult = await User.aggregate(totalPipeline);
     const total = totalResult[0]?.total || 0;
 
     return res.status(200).json(
-      ApiResponse.success(
-        owners,
-        "Owners fetched successfully",
-        {
-          page: currentPage,
-          limit: perPage,
-          total,
-          totalPages: Math.ceil(total / perPage),
-        }
-      )
+      ApiResponse.success(owners, "Owners fetched successfully", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+      })
     );
   } catch (error) {
     console.error("❌ Error in getAllOwnersForAdmin:", error);

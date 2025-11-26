@@ -966,6 +966,93 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
   }
 });
 
+const getOwnerBuildingsList = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // Only Owner can access
+    if (!user || user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can view their buildings."));
+    }
+
+    // Pagination
+    let page = parseInt(req.query.page) || 1;
+    let limit = parseInt(req.query.limit) || 10;
+    let skip = (page - 1) * limit;
+
+    // Match only by owner (Search Removed)
+    let matchStage = { owner: new mongoose.Types.ObjectId(user._id) };
+
+    // ============================
+    // 🔥 AGGREGATION PIPELINE
+    // ============================
+
+    const pipeline = [
+      { $match: matchStage },
+
+      // Join owner info to get Rehotra ID
+      {
+        $lookup: {
+          from: "users",
+          localField: "owner",
+          foreignField: "_id",
+          as: "ownerInfo"
+        }
+      },
+      {
+        $unwind: {
+          path: "$ownerInfo",
+          preserveNullAndEmptyArrays: true
+        }
+      },
+
+      // Sort newest first
+      { $sort: { createdAt: -1 } },
+
+      // Pagination
+      { $skip: skip },
+      { $limit: limit },
+
+      // Final projection (only required fields)
+      {
+        $project: {
+          _id: 1,                               // building id
+          buildingName: 1,                      // building name
+          ownerId: "$ownerInfo._id",            // owner id
+          ownerRehotraID: "$ownerInfo.rehotraID" // Rehotra ID
+        }
+      }
+    ];
+
+    const buildings = await Building.aggregate(pipeline);
+
+    // Count total documents
+    const total = await Building.countDocuments(matchStage);
+
+    return res.status(200).json(
+      ApiResponse.success(
+        buildings,
+        "Owner building list fetched successfully",
+        {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        }
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching simplified owner buildings:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch buildings", error.message));
+  }
+});
+
+
 
 
 
@@ -982,4 +1069,5 @@ export const buildingController = {
   selectbuilding,
   getBuildingFloors,
   getAvailableFlatsTolet,
+  getOwnerBuildingsList
 };

@@ -13,6 +13,7 @@ import { User } from "../../models/users/User.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
+import { NotificationSetting, NOTIFICATION_KEYS } from "../../models/notification.model.js";
 
 
 // Helper: map 1-12 → month name used in Rent.month
@@ -20,6 +21,13 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
+
+const ensureOwnerNotificationSettings = async (ownerId) => {
+  const existing = await NotificationSetting.findOne({ owner: ownerId });
+  if (existing) return existing;
+
+  return NotificationSetting.create({ owner: ownerId });
+};
 
 const getOwnerDashboard = asyncHandler(async (req, res) => {
   const authUser = req.user;
@@ -966,9 +974,86 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
   }
 });
 
+const getOwnerNotificationSettings = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
 
+    if (!user || user.role !== "Owner") {
+      throw new ApiError(403, "Only owners can access notification settings");
+    }
 
+    const settings = await ensureOwnerNotificationSettings(user._id);
 
+    return res
+      .status(200)
+      .json(
+        ApiResponse.success(
+          settings,
+          "Notification settings fetched successfully"
+        )
+      );
+  } catch (error) {
+    console.error("❌ Error fetching notification settings:", error);
+    return res
+      .status(error.statusCode || 500)
+      .json(ApiResponse.error(error.message || "Failed to fetch notifications"));
+  }
+});
+
+const toggleOwnerNotification = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { key, enabled, updates } = req.body;
+
+    if (!user || user.role !== "Owner") {
+      throw new ApiError(403, "Only owners can update notification settings");
+    }
+
+    let updatePayload = {};
+
+    if (updates && typeof updates === "object" && !Array.isArray(updates)) {
+      updatePayload = updates;
+    } else if (key !== undefined) {
+      updatePayload = { [key]: enabled };
+    }
+
+    const updateEntries = Object.entries(updatePayload);
+
+    if (!updateEntries.length) {
+      throw new ApiError(400, "Provide at least one notification key to update");
+    }
+
+    const invalidEntries = updateEntries.filter(
+      ([notificationKey, value]) =>
+        !NOTIFICATION_KEYS.includes(notificationKey) || typeof value !== "boolean"
+    );
+
+    if (invalidEntries.length) {
+      const invalidKeys = invalidEntries.map(([k]) => k).join(", ");
+      throw new ApiError(400, `Invalid notification keys or values: ${invalidKeys}`);
+    }
+
+    const updatedSettings = await NotificationSetting.findOneAndUpdate(
+      { owner: user._id },
+      { $set: updatePayload },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+
+    return res
+      .status(200)
+      .json(
+        ApiResponse.success(
+          updatedSettings,
+          "Notification settings updated successfully"
+        )
+      );
+  } catch (error) {
+    console.error("❌ Error toggling notification setting:", error);
+    return res
+      .status(error.statusCode || 500)
+      .json(ApiResponse.error(error.message || "Failed to update notification"));
+  }
+});
 
 export const ownerAuthController = {
   ownerRegister,
@@ -984,5 +1069,6 @@ export const ownerAuthController = {
   getallflatbybuilding,
   gettenantsbyowner,
   getOwnerDashboard,
-
+  getOwnerNotificationSettings,
+  toggleOwnerNotification,
 };

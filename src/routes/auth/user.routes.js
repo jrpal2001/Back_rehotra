@@ -59,6 +59,8 @@ router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.post('/owner/flat/assignTenant', commonController.assignTenant);
 router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
+router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
+router.patch('/owner/notifications/toggle', ownerAuthController.toggleOwnerNotification);
 
 // 💰 Owner Flat Expense Routes
 router.get('/owner/flat/service-types', commonController.getServiceTypes);
