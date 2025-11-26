@@ -591,37 +591,18 @@ const assignTenant = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) return res.status(404).json(ApiResponse.error("Tenant not found."));
     if (!tenant.maritalStatus) {
-      return res
-        .status(400)
-        .json(
-          ApiResponse.error(
-            "Tenant maritalStatus is required (Bachelor or Family) before assignment."
-          )
-        );
+      return res.status(400).json(ApiResponse.error("Tenant maritalStatus is required (Bachelor or Family) before assignment."));
     }
 
-    // ✅ Validate familyDetails for Family tenants
+    // Family validation
     if (tenant.maritalStatus === "Family") {
       if (!tenant.familyDetails || tenant.familyDetails.length === 0) {
-        return res
-          .status(400)
-          .json(
-            ApiResponse.error(
-              "Family details are required for Family tenants before assignment."
-            )
-          );
+        return res.status(400).json(ApiResponse.error("Family details are required for Family tenants before assignment."));
       }
 
-      // Validate totalMembers matches familyDetails
       const expectedTotalMembers = 1 + tenant.familyDetails.length;
       if (tenant.totalMembers && tenant.totalMembers !== expectedTotalMembers) {
-        return res
-          .status(400)
-          .json(
-            ApiResponse.error(
-              `Total members mismatch. Tenant has ${tenant.familyDetails.length} family members, expected total: ${expectedTotalMembers}, but got: ${tenant.totalMembers}`
-            )
-          );
+        return res.status(400).json(ApiResponse.error(`Total members mismatch. Tenant has ${tenant.familyDetails.length} family members, expected total: ${expectedTotalMembers}, but got: ${tenant.totalMembers}`));
       }
     }
 
@@ -629,194 +610,129 @@ const assignTenant = asyncHandler(async (req, res) => {
     // 💰 Handle Rent Negotiation
     // ==============================
     let finalRentAmount = rentAmount;
-    
+
     if (flat.rentNegotiable) {
-      // If rent is negotiable, allow custom rent amount
       finalRentAmount = Number(rentAmount);
-      
-      // Update the flat's rent to reflect the negotiated amount
       flat.rent = finalRentAmount;
-      console.log(`✅ Rent negotiated: ${finalRentAmount} (Original: ${flat.rent})`);
     } else {
-      // If rent is not negotiable, use the flat's default rent
       finalRentAmount = flat.rent;
-      console.log(`✅ Using flat's default rent: ${finalRentAmount}`);
     }
 
     // ==============================
     // 👥 Bachelor-sharing logic
     // ==============================
-    // Allow multiple tenants only if flat.preferences.maritalStatus.Bachelor === true
     const prefs = flat.preferences || {};
     const allowsBachelorShare = prefs?.maritalStatus?.Bachelor === true;
     const allowsFamily = prefs?.maritalStatus?.Family === true;
     const enforceMaritalRules = allowsBachelorShare || allowsFamily;
 
-    // Validate tenant marital status against preferences when enabled
     if (enforceMaritalRules) {
       if (tenant.maritalStatus === "Bachelor" && !allowsBachelorShare) {
-        return res
-          .status(400)
-          .json(ApiResponse.error("Bachelors are not allowed for this flat as per preferences."));
+        return res.status(400).json(ApiResponse.error("Bachelors are not allowed for this flat as per preferences."));
       }
       if (tenant.maritalStatus === "Family" && !allowsFamily) {
-        return res
-          .status(400)
-          .json(ApiResponse.error("Family tenants are not allowed for this flat as per preferences."));
+        return res.status(400).json(ApiResponse.error("Family tenants are not allowed for this flat as per preferences."));
       }
     }
 
-    // Count current active occupants using totalMembers to respect capacity
-    const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select(
-      "maritalStatus totalMembers"
-    );
-    const currentMembers = activeTenants.reduce(
-      (sum, t) => sum + (Number(t.totalMembers) || 1),
-      0
-    );
-
+    const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select("maritalStatus totalMembers");
+    const currentMembers = activeTenants.reduce((sum, t) => sum + (Number(t.totalMembers) || 1), 0);
     const incomingMembers = Number(conditions?.totalMembers) || 1;
     const newTotalMembers = currentMembers + incomingMembers;
 
-    // If flat is already partially or fully occupied
     if (activeTenants.length > 0) {
-      // If bachelor sharing not allowed, then any existing tenant makes the flat unavailable
       if (!allowsBachelorShare) {
-        return res
-          .status(400)
-          .json(ApiResponse.error("This flat is already occupied and does not allow bachelor sharing."));
+        return res.status(400).json(ApiResponse.error("This flat is already occupied and does not allow bachelor sharing."));
       }
 
-      // Shared flats must only host bachelors
       const hasFamilyOccupant = activeTenants.some((t) => t.maritalStatus === "Family");
       if (hasFamilyOccupant) {
-        return res
-          .status(400)
-          .json(ApiResponse.error("This flat is occupied by a family. Additional tenants are not allowed."));
+        return res.status(400).json(ApiResponse.error("This flat is occupied by a family. Additional tenants are not allowed."));
       }
 
       if (tenant.maritalStatus !== "Bachelor") {
-        return res
-          .status(400)
-          .json(ApiResponse.error("Only Bachelor tenants can be assigned to a shared flat."));
+        return res.status(400).json(ApiResponse.error("Only Bachelor tenants can be assigned to a shared flat."));
       }
     } else {
-      // First occupant rules
       if (tenant.maritalStatus === "Family") {
-        // For family, ensure total members do not exceed capacity
         if (incomingMembers > flat.membersAllowed) {
-          return res
-            .status(400)
-            .json(
-              ApiResponse.error(
-                `Members allowed exceeded. Capacity: ${flat.membersAllowed}, requested: ${incomingMembers}`
-              )
-            );
+          return res.status(400).json(ApiResponse.error(`Members allowed exceeded. Capacity: ${flat.membersAllowed}, requested: ${incomingMembers}`));
         }
-      } else if (tenant.maritalStatus === "Bachelor") {
-        // For first bachelor, require that bachelor sharing be on
-        if (!allowsBachelorShare) {
-          return res
-            .status(400)
-            .json(ApiResponse.error("Bachelor sharing is not enabled for this flat."));
-        }
+      } else if (tenant.maritalStatus === "Bachelor" && !allowsBachelorShare) {
+        return res.status(400).json(ApiResponse.error("Bachelor sharing is not enabled for this flat."));
       }
     }
 
-    // Capacity check for all cases (sum of members cannot exceed allowed)
     if (newTotalMembers > flat.membersAllowed) {
-      return res
-        .status(400)
-        .json(
-          ApiResponse.error(
-            `Members allowed exceeded. Capacity: ${flat.membersAllowed}, current: ${currentMembers}, incoming: ${incomingMembers}`
-          )
-        );
+      return res.status(400).json(ApiResponse.error(`Members allowed exceeded. Capacity: ${flat.membersAllowed}, current: ${currentMembers}, incoming: ${incomingMembers}`));
     }
 
-    // ✅ Assign flat and building
+    // Assign tenant
     tenant.building = buildingId;
     tenant.flat = flatId;
     tenant.owner = flat.owner;
     tenant.manager = flat.manager || null;
-    
-    // ✅ Set rent details (use finalRentAmount)
     tenant.rentAmount = finalRentAmount;
     tenant.leaseStart = conditions?.rentStartDate || new Date();
     tenant.leaseEnd = leaseEnd || null;
     tenant.rentDueDay = conditions?.rentDueDay || 5;
-    
-    // ✅ Set parking info with defaults
+
     tenant.parking = {
       car: parking?.car || false,
       bike: parking?.bike || false,
-      auto: parking?.auto || false,
+      auto: parking?.auto || false
     };
-    
-    // ✅ Set stay info with defaults
+
     tenant.totalMembers = conditions?.totalMembers || 1;
     tenant.petsAllowed = conditions?.petsAllowed || false;
     tenant.foodPreference = conditions?.foodPreference || "No Preference";
-    
-    // ✅ Set conditions with defaults
+
     const paymentMode = conditions?.paymentMode || "Postpaid";
     tenant.conditions = {
       rentIncreaseAfterMonths: conditions?.rentIncreaseAfterMonths || 12,
       rentIncreaseType: conditions?.rentIncreaseType || "Percent",
       rentIncreaseValue: conditions?.rentIncreaseValue || 0,
-      paymentMode: paymentMode,
-      securityDepositAmount: flat.securityDeposit, // Use flat's security deposit directly
+      paymentMode,
+      securityDepositAmount: flat.securityDeposit,
       securityDepositDate: conditions?.securityDepositDate || null,
       moveInDate: conditions?.moveInDate || new Date(),
       rentStartDate: conditions?.rentStartDate || new Date(),
       leaseType: conditions?.leaseType || "Until Tenant Leaves",
-      lastIncreaseDate: null,
+      lastIncreaseDate: null
     };
-    
-    // ✅ Set status
+
     tenant.isActiveTenant = true;
     tenant.rentStatus = "Pending";
 
     await tenant.save();
 
-    // ✅ Update flat status based on capacity and rules
-    // If family assigned, make flat unavailable for further tenants
     if (tenant.maritalStatus === "Family") {
       flat.isAvailable = false;
     } else {
-      // Bachelor sharing: available until capacity is fully reached
       flat.isAvailable = newTotalMembers < flat.membersAllowed;
     }
-    flat.tenant = tenant._id; // keep latest tenant reference for compatibility
+
+    flat.tenant = tenant._id;
     await flat.save();
 
-    // 🧩 Update building stats
     await building.updateFlatStats();
 
     // ==============================
     // 📅 Auto-generate first rent record
     // ==============================
-    const rentStartDate = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
-    const m = moment(rentStartDate);
-    
-    // Calculate rent period and due date based on rent start date
-    let rentPeriodStart, rentPeriodEnd, rentDueDate;
-    
-    if (paymentMode === "Prepaid") {
-      // Prepaid: Rent period starts from rent start date and covers the next month
-      rentPeriodStart = m.clone().toDate();
-      rentPeriodEnd = m.clone().add(1, "month").toDate();
-      // Due date is the rent start date itself for prepaid
-      rentDueDate = m.clone().toDate();
-    } else {
-      // Postpaid: Rent period starts from rent start date
-      rentPeriodStart = m.clone().toDate();
-      rentPeriodEnd = m.clone().add(1, "month").toDate();
-      // Due date is rent start date + rentDueDay days
-      rentDueDate = m.clone().add(tenant.rentDueDay, "days").toDate();
-    }
+    const rentStartDate = conditions?.rentStartDate
+      ? new Date(conditions.rentStartDate)
+      : new Date();
 
-    // Create the first rent record
+    const m = moment(rentStartDate);
+
+    let rentPeriodStart = m.clone().toDate();
+    let rentPeriodEnd = m.clone().add(1, "month").toDate();
+    let rentDueDate =
+      paymentMode === "Prepaid"
+        ? rentPeriodStart
+        : m.clone().add(tenant.rentDueDay, "days").toDate();
+
     const firstRent = await Rent.create({
       tenant: tenant._id,
       flat: flatId,
@@ -834,37 +750,33 @@ const assignTenant = asyncHandler(async (req, res) => {
       totalPaid: 0,
       totalPayable: finalRentAmount,
       remainingBalance: finalRentAmount,
-      paymentStatus: "Pending",
+      paymentStatus: "Pending"
     });
 
-    console.log(`✅ First rent record created for ${paymentMode} mode:`, {
-      month: firstRent.month,
-      year: firstRent.year,
-      amount: finalRentAmount,
-      dueDate: rentDueDate
-    });
-
-return res.status(200).json(
-  ApiResponse.success(
-    "Tenant assigned successfully",   // message
-    {
-      tenantId: tenant._id,
-      flatId: flat._id,
-      buildingId: building._id,
-      rentAmount: finalRentAmount,
-      rentNegotiated: flat.rentNegotiable,
-      firstRent: {
-        rentId: firstRent._id,
-        month: firstRent.month,
-        year: firstRent.year,
-        dueDate: rentDueDate,
-        paymentMode: paymentMode
-      },
-      conditions
-    },
-    null // meta
-  )
-);
+    // ==============================
+    // ✅ FIXED RESPONSE BLOCK
+    // ==============================
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          tenantId: tenant._id,
+          flatId: flat._id,
+          buildingId: building._id,
+          rentAmount: finalRentAmount,
+          rentNegotiated: flat.rentNegotiable,
+          firstRent: {
+            rentId: firstRent._id,
+            month: firstRent.month,
+            year: firstRent.year,
+            dueDate: rentDueDate,
+            paymentMode: paymentMode
+          },
+          conditions
+        },
+        "Tenant assigned successfully",
+        null
+      )
+    );
 
   } catch (error) {
     console.error("❌ Error assigning tenant:", error);
