@@ -6,7 +6,7 @@ class ApiResponse {
 		this.meta = meta;
 	}
 
-	static success(data = null, message = 'Success', meta = null) {
+	static success(message = 'Success', data = null, meta = null) {
 		return new ApiResponse({ success: true, message, data, meta });
 	}
 

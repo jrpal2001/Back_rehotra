@@ -844,7 +844,10 @@ const assignTenant = asyncHandler(async (req, res) => {
       dueDate: rentDueDate
     });
 
-    return res.status(200).json(ApiResponse.success("Tenant assigned successfully", {
+return res.status(200).json(
+  ApiResponse.success(
+    "Tenant assigned successfully",   // message
+    {
       tenantId: tenant._id,
       flatId: flat._id,
       buildingId: building._id,
@@ -857,8 +860,12 @@ const assignTenant = asyncHandler(async (req, res) => {
         dueDate: rentDueDate,
         paymentMode: paymentMode
       },
-      conditions,
-    }));
+      conditions
+    },
+    null // meta
+  )
+);
+
   } catch (error) {
     console.error("❌ Error assigning tenant:", error);
     return res.status(500).json(ApiResponse.error("Failed to assign tenant", error.message));
