@@ -503,16 +503,18 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
       _id: buildingId,
       owner: user._id,
     });
-    if (!building)
+
+    if (!building) {
       return res
         .status(404)
         .json(ApiResponse.error("Building not found or not owned by you."));
+    }
 
     const flats = await FlatModel.find({ building: buildingId })
       .select("_id flatNumber floorNumber floorLabel isAvailable")
       .sort({ floorNumber: 1, flatNumber: 1 });
 
-    // Group flats by floor for UI
+    // Group flats by floor
     const grouped = flats.reduce((acc, flat) => {
       const floorKey = flat.floorLabel || `Floor ${flat.floorNumber}`;
       if (!acc[floorKey]) acc[floorKey] = [];
@@ -520,9 +522,14 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
       return acc;
     }, {});
 
-    return res
-      .status(200)
-      .json(ApiResponse.success("Flats fetched successfully", grouped));
+    return res.status(200).json(
+      ApiResponse.success(
+        grouped,                        // DATA
+        "Flats fetched successfully",   // MESSAGE
+        null
+      )
+    );
+
   } catch (error) {
     console.error("❌ Error fetching flats:", error);
     return res
