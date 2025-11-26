@@ -514,6 +514,17 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
       .select("_id flatNumber floorNumber floorLabel isAvailable")
       .sort({ floorNumber: 1, flatNumber: 1 });
 
+    // ⭐ ADDING YOUR REQUESTED CHECK HERE
+    if (flats.length === 0) {
+      return res.status(200).json(
+        ApiResponse.success(
+          {}, 
+          "No flats found in this building",
+          null
+        )
+      );
+    }
+
     // Group flats by floor
     const grouped = flats.reduce((acc, flat) => {
       const floorKey = flat.floorLabel || `Floor ${flat.floorNumber}`;
