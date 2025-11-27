@@ -511,17 +511,14 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
     }
 
     const flats = await FlatModel.find({ building: buildingId })
-      .select("_id flatNumber floorNumber floorLabel isAvailable")
+      .select(
+        "_id flatNumber floorNumber floorLabel isAvailable rent securityDeposit rentNegotiable maintenanceCharges membersAllowed"
+      )
       .sort({ floorNumber: 1, flatNumber: 1 });
 
-    // ⭐ ADDING YOUR REQUESTED CHECK HERE
     if (flats.length === 0) {
       return res.status(200).json(
-        ApiResponse.success(
-          {}, 
-          "No flats found in this building",
-          null
-        )
+        ApiResponse.success({}, "No flats found in this building", null)
       );
     }
 
@@ -534,11 +531,7 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
     }, {});
 
     return res.status(200).json(
-      ApiResponse.success(
-        grouped,                        // DATA
-        "Flats fetched successfully",   // MESSAGE
-        null
-      )
+      ApiResponse.success(grouped, "Flats fetched successfully", null)
     );
 
   } catch (error) {
@@ -548,6 +541,7 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch flats", error.message));
   }
 });
+
 
 const getTenantById = asyncHandler(async (req, res) => {
   try {
