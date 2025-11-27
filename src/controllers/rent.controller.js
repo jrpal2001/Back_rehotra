@@ -25,7 +25,7 @@ function makePeriod(tenant, baseDate = new Date()) {
     year: start.year(),
     rentStartDate: start.toDate(),
     rentEndDate: end.toDate(),
-    rentDueDate: start.clone().date(dueDay).toDate(),
+    rentDueDate: start.toDate(), //Rent Due Date = Rent Start Date
   };
 }
 
