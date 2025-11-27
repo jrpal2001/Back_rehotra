@@ -1119,60 +1119,70 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     // Validate required fields
     if (!flatId || !tenantId || !serviceType || !amount) {
       return res.status(400).json(
-        ApiResponse.error("flatId, tenantId, serviceType, and amount are required.")
+        ApiResponse.success(
+          {},
+          "flatId, tenantId, serviceType, and amount are required."
+        )
       );
     }
 
     // Get flat and building details
-    const flat = await FlatModel.findById(flatId).populate('building');
+    const flat = await FlatModel.findById(flatId).populate("building");
     if (!flat) {
-      return res.status(404).json(ApiResponse.error("Flat not found."));
+      return res.status(404).json(ApiResponse.success({}, "Flat not found."));
     }
 
     const building = flat.building;
     if (!building) {
-      return res.status(404).json(ApiResponse.error("Building not found."));
+      return res.status(404).json(ApiResponse.success({}, "Building not found."));
     }
 
     // Verify tenant
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) {
-      return res.status(404).json(ApiResponse.error("Tenant not found."));
+      return res.status(404).json(ApiResponse.success({}, "Tenant not found."));
     }
 
     // Verify tenant is assigned to this flat
     if (tenant.flat?.toString() !== flatId) {
-      return res.status(400).json(
-        ApiResponse.error("Tenant is not assigned to this flat.")
-      );
+      return res
+        .status(400)
+        .json(ApiResponse.success({}, "Tenant is not assigned to this flat."));
     }
 
-    // Check permission
+    // Check permission for manager
     if (user.role === "Manager") {
       const manager = await Manager.findById(user._id);
-      if (!manager.responsibilities?.expenseManagement) {
+      if (!manager?.responsibilities?.expenseManagement) {
         return res.status(403).json(
-          ApiResponse.error("Access denied: expense management not allowed for this manager.")
+          ApiResponse.success(
+            {},
+            "Access denied: expense management not allowed for this manager."
+          )
         );
       }
     }
 
-    // Create flat expense (always included in rent by default)
+    // ----------------------------------------------------------------------
+    // ⭐ Create flat expense (DB MUST store null, NOT empty string)
+    // ----------------------------------------------------------------------
     const flatExpense = await FlatExpense.create({
       owner: flat.owner,
-      manager: flat.manager || null,
+      manager: flat.manager || null, // IMPORTANT: store null, not ""
       building: building._id,
       flat: flatId,
       tenant: tenantId,
       serviceType,
       amount: Number(amount),
-      includeInRent: true, // Always true by default
+      includeInRent: true,
       addEveryMonth: addEveryMonth || false,
       remark: remark || "",
       createdBy: user.role === "Owner" ? "Owner" : "Manager"
     });
 
-    // Add expense to current rent
+    // ----------------------------------------------------------------------
+    // ⭐ Add expense inside current rent if pending or partial
+    // ----------------------------------------------------------------------
     const currentRent = await Rent.findOne({
       flat: flatId,
       paymentStatus: { $in: ["Pending", "Partially Paid"] }
@@ -1183,20 +1193,37 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       await currentRent.save();
     }
 
+    // ----------------------------------------------------------------------
+    // ⭐ Convert all null → "" only for API response
+    // ----------------------------------------------------------------------
+    const cleanedExpense = JSON.parse(
+      JSON.stringify(flatExpense, (key, value) => (value === null ? "" : value))
+    );
+
+    const responseData = {
+      expense: cleanedExpense,
+      addedToRent: true,
+      recurring: addEveryMonth || false
+    };
+
     return res.status(201).json(
-      ApiResponse.success("Flat expense added successfully", {
-        expense: flatExpense,
-        addedToRent: flatExpense.includeInRent,
-        recurring: flatExpense.addEveryMonth
-      })
+      ApiResponse.success(
+        responseData,
+        "Flat expense added successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error adding flat expense:", error);
+
     return res.status(500).json(
-      ApiResponse.error("Failed to add flat expense", error.message)
+      ApiResponse.error(
+        "Failed to add flat expense",
+        error.message || ""
+      )
     );
   }
 });
+
 
 
   // Get Service Types
