@@ -910,6 +910,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         occupiedFlats.push({
           flatId: flat._id,   // ✅ Added flat ID
           flatNo: flat.flatNumber || "",
+          tenantId: flat.tenant._id || "",
           name: flat.tenant.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
