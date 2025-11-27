@@ -880,7 +880,7 @@ const unassignTenant = asyncHandler(async (req, res) => {
     console.log(`✅ Tenant ${tenant.name} added to previousTenants history for flat ${flat.flatNumber}`);
 
     tenant.isActiveTenant = false;
-    tenant.rentStatus = "Inactive";
+    tenant.rentStatus = null;
 
     tenant.flat = null;
     tenant.building = null;
@@ -1230,19 +1230,44 @@ const addFlatExpense = asyncHandler(async (req, res) => {
 
 const getServiceTypes = asyncHandler(async (req, res) => {
   try {
-    // Get service types directly from the model schema
-    const serviceTypes = FlatExpense.schema.path('serviceType').enumValues;
+    let { page = 1, limit = 10 } = req.query;
+
+    page = Number(page);
+    limit = Number(limit);
+
+    // Fetch enum values from schema
+    const serviceTypes = FlatExpense.schema.path("serviceType").enumValues || [];
+
+    const totalCount = serviceTypes.length;
+    const totalPages = Math.ceil(totalCount / limit) || 1;
+
+    // Apply pagination
+    const startIndex = (page - 1) * limit;
+    const endIndex = startIndex + limit;
+
+    const paginatedData = serviceTypes.slice(startIndex, endIndex);
+
+    const responseData = {
+      serviceTypes: paginatedData.length ? paginatedData : [],
+      totalCount,
+      currentPage: page,
+      totalPages,
+      limit
+    };
 
     return res.status(200).json(
-      ApiResponse.success("Service types retrieved successfully", {
-        serviceTypes,
-        totalCount: serviceTypes.length
-      })
+      ApiResponse.success(
+        responseData,
+        "Service types retrieved successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error fetching service types:", error);
     return res.status(500).json(
-      ApiResponse.error("Failed to fetch service types", error.message)
+      ApiResponse.error(
+        "Failed to fetch service types",
+        error.message || ""
+      )
     );
   }
 });
