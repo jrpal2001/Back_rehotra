@@ -1,7 +1,10 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+import FlatModel from "../../models/Flat.model.js";
+import MessageModel from "../../models/Message.model.js";
 
 
 // export const tenantLogin = asyncHandler(async (req, res) => {
@@ -170,9 +173,168 @@ export const tenantDeleteProfile = asyncHandler(async (req, res) => {
   }
 });
 
+const sendMessageToOwnerAndManager = asyncHandler(async (req, res) => {
+  try {
+    const tenant = req.user; // logged-in tenant
+    const { flatId, subject, message, sendTo } = req.body;
+
+    if (!flatId || !subject || !message || !sendTo) {
+      return res.status(400).json(
+        ApiResponse.error(
+          "flatId, subject, message and sendTo fields are required."
+        )
+      );
+    }
+
+    // Validate sendTo value
+    if (!["Owner", "Manager", "Both"].includes(sendTo)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("sendTo must be Owner, Manager, or Both."));
+    }
+
+    // Fetch flat + populate
+    const flat = await FlatModel.findById(flatId)
+      .populate("owner manager building")
+      .exec();
+
+    if (!flat)
+      return res.status(404).json(ApiResponse.error("Flat not found."));
+
+    const sentMessages = [];
+
+    /* ============================================
+       📌 SEND TO OWNER
+    ============================================ */
+    if (sendTo === "Owner" || sendTo === "Both") {
+      const ownerMsg = await MessageModel.create({
+        tenant: tenant._id,
+        owner: flat.owner._id,
+        manager: flat.manager || null,
+        building: flat.building._id,
+        flat: flat._id,
+
+        subject,
+        message,
+
+        senderRole: "Tenant",
+        senderId: tenant._id,
+        receiverRole: "Owner",
+        receiverId: flat.owner._id,
+
+        status: "Sent",
+        requestStatus: "Pending",
+      });
+
+      sentMessages.push(ownerMsg);
+    }
+
+    /* ============================================
+       📌 SEND TO MANAGER (only if exists)
+    ============================================ */
+    if ((sendTo === "Manager" || sendTo === "Both") && flat.manager) {
+      const managerMsg = await MessageModel.create({
+        tenant: tenant._id,
+        owner: flat.owner._id,
+        manager: flat.manager._id,
+        building: flat.building._id,
+        flat: flat._id,
+
+        subject,
+        message,
+
+        senderRole: "Tenant",
+        senderId: tenant._id,
+        receiverRole: "Manager",
+        receiverId: flat.manager._id,
+
+        status: "Sent",
+        requestStatus: "Pending",
+      });
+
+      sentMessages.push(managerMsg);
+    }
+
+    return res.status(201).json(
+      ApiResponse.success("Message sent successfully", {
+        messages: sentMessages,
+      })
+    );
+  } catch (err) {
+    console.error("❌ sendMessageToUsers error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to send message", err.message));
+  }
+});
+
+const getTenantCurrentFlat = asyncHandler(async (req, res) => {
+  try {
+    const tenantId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(tenantId)) {
+      return res.status(400).json(ApiResponse.error("Invalid tenant ID"));
+    }
+
+    const tenant = await Tenant.findById(tenantId)
+      .populate("flat")
+      .populate("building")
+      .populate("owner", "_id fullName phone")
+      .populate("manager", "_id fullName phone");
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found", {}));
+    }
+
+    if (!tenant.flat || !tenant.building) {
+      return res
+        .status(404)
+        .json(ApiResponse.error("Tenant is not assigned to any flat", {}));
+    }
+
+    const flatData =
+      (await FlatModel.findById(tenant.flat._id).select(
+        "_id flatNumber floorNumber floorLabel flatType areaInSqFt rent securityDeposit isAvailable"
+      )) || {};
+
+    const buildingData =
+      (await BuildingModel.findById(tenant.building._id).select(
+        "_id buildingName address city state pinCode"
+      )) || {};
+
+    const ownerData = tenant.owner || {};
+    const managerData = tenant.manager || {};
+
+    const responseData = {
+      building: buildingData,
+      flat: flatData,
+      owner: ownerData,
+      manager: managerData,
+    };
+
+    return res.status(200).json(
+      ApiResponse.success(
+        responseData,
+        "Current flat details fetched successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ getTenantCurrentFlat error:", error);
+    return res
+      .status(404)
+      .json(ApiResponse.error("Tenant is not assigned to any flat", {}));
+  }
+});
+
+
+
 export const tenantAuthController = {
   // tenantLogin,
   tenantProfile,
   tenantEditProfile,
-  tenantDeleteProfile
+  tenantDeleteProfile,
+  sendMessageToOwnerAndManager,
+  getTenantCurrentFlat,
+
 };

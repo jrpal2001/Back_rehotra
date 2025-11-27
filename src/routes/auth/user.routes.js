@@ -37,6 +37,7 @@ router.get('/leaseType/list', ownerCreateController.getLeaseType);
 router.get('/paymentMode/list', ownerCreateController.getPaymentMode);
 router.get('/rentIncreaseType/list', ownerCreateController.getRentIncreaseType);
 router.get('/owner/responsibilities', managerAuthController.getManagerResponsibilities);
+router.get('/payment/list', rentController.getPaymentMethods);
 
 
 
@@ -91,6 +92,9 @@ router.get('/tenant/profile', tenantAuthController.tenantProfile);
 router.route('/tenant/profile/:id').patch(upload.any(),uploadManagerDocsToS3,tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
 router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
 router.get("/tenant/:id", commonController.getTenantById);
+router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndManager);
+router.get("/tenant/flat/current",tenantAuthController.getTenantCurrentFlat);
+
 
 // rent routes
 // 🏠 Ensure Current Rent

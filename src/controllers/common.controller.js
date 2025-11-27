@@ -562,9 +562,30 @@ const getTenantById = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Tenant not found"));
     }
 
+    /* ============================================================
+       🧠 Family Details Check Logic
+    ============================================================ */
+    let familyDetailsProvided = false;
+
+    if (tenant.maritalStatus === "Family") {
+      // Family tenants MUST provide details
+      familyDetailsProvided =
+        Array.isArray(tenant.familyDetails) &&
+        tenant.familyDetails.length > 0 &&
+        tenant.familyDetails.every((member) => member.name && member.relation);
+    } else {
+      // Bachelor tenants should not be required
+      familyDetailsProvided = true;
+    }
+
+    const responseData = {
+      tenant,
+      familyDetailsProvided,
+    };
+
     return res
       .status(200)
-      .json(ApiResponse.success(tenant, "Tenant details fetched successfully"));
+      .json(ApiResponse.success(responseData, "Tenant details fetched successfully"));
   } catch (error) {
     console.error("❌ Error fetching tenant:", error);
     return res

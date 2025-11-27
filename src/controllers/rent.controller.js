@@ -234,12 +234,19 @@ export const generateNextMonthRent = async (req, res) => {
 /* ============================================================
    📅 Get Current Rent
 ============================================================ */
-export const getCurrentRent = async (req, res) => {
+const getCurrentRent = async (req, res) => {
   try {
     const { tenantId } = req.params;
+
     const rent = await ensureCurrentRent(tenantId, new Date());
     const populated = await Rent.findById(rent._id).populate("payments");
-    return res.status(200).json(ApiResponse.success("Current rent", populated));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        populated,
+        "Current rent fetched successfully"
+      )
+    );
   } catch (err) {
     console.error("❌ getCurrentRent error:", err);
     return res
@@ -248,9 +255,28 @@ export const getCurrentRent = async (req, res) => {
   }
 };
 
+const getPaymentMethods = (req, res) => {
+  try {
+    // 🔥 Get enum values directly from schema
+    const paymentMethods = Payment.schema.path("paymentMethod").enumValues;
+
+    return res.status(200).json(
+      ApiResponse.success(
+        paymentMethods,
+        "Payment methods fetched successfully"
+      )
+    );
+  } catch (error) {
+    return res.status(500).json(
+      ApiResponse.error("Failed to fetch payment methods", error.message)
+    );
+  }
+}
+
 export const rentController = {
   ensureCurrentRentHttp,
   addPayment,
   generateNextMonthRent,
   getCurrentRent,
+  getPaymentMethods
 };
