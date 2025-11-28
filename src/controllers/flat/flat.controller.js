@@ -874,7 +874,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     // Build query filter
     const query = { building: buildingId };
     if (flatNo) {
-      query.flatNumber = { $regex: flatNo, $options: "i" }; // Case-insensitive search
+      query.flatNumber = { $regex: flatNo, $options: "i" };
     }
 
     // Pagination
@@ -898,7 +898,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const emptyFlats = [];
 
     for (const flat of flats) {
-      // -------------- OCCUPIED FLATS ----------------
+      // ---------------- OCCUPIED FLATS ----------------
       if (flat.tenant) {
         const latestRent = await Rent.findOne({
           flat: flat._id,
@@ -908,7 +908,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           .lean();
 
         occupiedFlats.push({
-          flatId: flat._id,   // ✅ Added flat ID
+          flatId: flat._id,
           flatNo: flat.flatNumber || "",
           tenantId: flat.tenant._id || "",
           name: flat.tenant.fullName || "",
@@ -921,13 +921,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         });
       }
 
-      // -------------- EMPTY FLATS ----------------
+      // ---------------- EMPTY FLATS ----------------
       else {
         if (flat.previousTenants?.length > 0) {
           const lastTenant = flat.previousTenants[flat.previousTenants.length - 1];
 
           emptyFlats.push({
-            flatId: flat._id,   // ✅ Added flat ID
+            flatId: flat._id,
             type: "vacated",
             vacatedDate: lastTenant.moveOutDate || "",
             flatNo: flat.flatNumber || "",
@@ -938,7 +938,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           });
         } else {
           emptyFlats.push({
-            flatId: flat._id,   // ✅ Added flat ID
+            flatId: flat._id,
             type: "new",
             flatNo: flat.flatNumber || "",
             lastTenant: "",
@@ -950,40 +950,11 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       }
     }
 
-    // If no occupied flats → send 1 empty object
-    const finalOccupied =
-      occupiedFlats.length > 0
-        ? occupiedFlats
-        : [
-            {
-              flatId: "",
-              flatNo: "",
-              name: "",
-              floor: "",
-              rent: "",
-              roomType: "",
-              dueDate: "",
-              paymentStatus: "",
-              rentAmount: "",
-            },
-          ];
+    // ---------------- FIX: Always return array (never null, never empty object) ----------------
+    const finalOccupied = occupiedFlats.length > 0 ? occupiedFlats : [];
+    const finalEmpty = emptyFlats.length > 0 ? emptyFlats : [];
 
-    // If no empty flats → send 1 empty object
-    const finalEmpty =
-      emptyFlats.length > 0
-        ? emptyFlats
-        : [
-            {
-              flatId: "",
-              type: "",
-              flatNo: "",
-              lastTenant: "",
-              floor: "",
-              rent: "",
-              roomType: "",
-            },
-          ];
-
+    // Pagination meta
     const paginationMeta = {
       currentPage: Number(page),
       totalPages: Math.ceil(totalFlats / Number(limit)) || 1,
@@ -991,6 +962,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       limit: Number(limit),
     };
 
+    // ---------------- RETURN RESPONSE ----------------
     return res.status(200).json(
       ApiResponse.success(
         {
