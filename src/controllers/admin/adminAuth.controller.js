@@ -3,6 +3,7 @@ import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
 import Admin from "../../models/admin/Admin.js";
 import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 
 // ✅ Admin Login Controller
  const adminLogin = asyncHandler(async (req, res) => {
@@ -58,6 +59,63 @@ import bcrypt from "bcrypt";
       "Admin logged in successfully"
     )
   );
+});
+
+const adminLogout = asyncHandler(async (req, res) => {
+  try {
+    // 1️⃣ Extract token manually (no middleware)
+    const authHeader = req.header("Authorization");
+    const cookieToken = req.cookies?.accessToken;
+    const token = cookieToken || (authHeader?.startsWith("Bearer ") ? authHeader.split(" ")[1] : null);
+
+    let adminId = null;
+
+    // 2️⃣ Try to decode token (even if expired)
+    if (token) {
+      try {
+        const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+        adminId = decoded._id;
+      } catch (err) {
+        // Token might be expired - try to decode without verification
+        try {
+          const decoded = jwt.decode(token);
+          adminId = decoded?._id;
+        } catch (decodeErr) {
+          console.log("⚠️ Could not decode token:", decodeErr.message);
+        }
+      }
+    }
+
+    // 3️⃣ If we have adminId, clear refresh token from DB
+    if (adminId) {
+      const admin = await Admin.findById(adminId);
+      if (admin) {
+        admin.refreshToken = null;
+        await admin.save();
+      }
+    }
+
+    // 4️⃣ Always clear cookies (even if token is invalid)
+    res.clearCookie("accessToken", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "Strict",
+    });
+
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "Strict",
+    });
+
+    // 5️⃣ Return success response
+    return res
+      .status(200)
+      .json(ApiResponse.success({}, "Admin logged out successfully"));
+  } catch (error) {
+    console.error("❌ Error in adminLogout:", error);
+    return res.status(500).json(ApiResponse.error("Logout failed", error.message));
+  }
 });
 
  const adminProfile = asyncHandler(async (req, res) => {
@@ -122,4 +180,5 @@ export const adminAuthController = {
   adminLogin,
   adminProfile,
   adminEditProfile,
+  adminLogout,
 };

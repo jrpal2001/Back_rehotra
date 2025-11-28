@@ -8,9 +8,9 @@ import { download } from '../../controllers/download.controller.js';
 const router = express.Router();
 
 router.post('/login', validateAdminLogin, adminAuthController.adminLogin);
+router.post('/logout', adminAuthController.adminLogout);
 
 router.use(verifyJWT);  // Protect all routes below with JWT verification
-
 router.get('/profile', adminAuthController.adminProfile);
 router.patch('/profile/:id', adminAuthController.adminEditProfile);
 
