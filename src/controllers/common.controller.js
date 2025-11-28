@@ -1283,35 +1283,39 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
     }
 
     const expenses = await FlatExpense.find({ flat: flatId })
-      .populate('tenant', 'name email phone')
-      .populate('flat', 'flatNumber rent')
-      .populate('building', 'name address')
+      .populate("tenant", "name email phone")
+      .populate("flat", "flatNumber rent")
+      .populate("building", "name address")
       .sort({ createdAt: -1 });
 
-    // Calculate totals
+    // Totals
     const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
     const includedInRent = expenses
-      .filter(exp => exp.includeInRent)
+      .filter((exp) => exp.includeInRent)
       .reduce((sum, exp) => sum + exp.amount, 0);
-    const recurringExpenses = expenses.filter(exp => exp.addEveryMonth);
+    const recurringExpenses = expenses.filter((exp) => exp.addEveryMonth);
 
+    // Correct API response format
     return res.status(200).json(
-      ApiResponse.success("Flat expenses retrieved successfully", {
-        expenses,
-        summary: {
-          totalExpenses,
-          includedInRent,
-          excludedFromRent: totalExpenses - includedInRent,
-          recurringCount: recurringExpenses.length,
-          totalCount: expenses.length
-        }
-      })
+      ApiResponse.success(
+        {
+          expenses,
+          summary: {
+            totalExpenses,
+            includedInRent,
+            excludedFromRent: totalExpenses - includedInRent,
+            recurringCount: recurringExpenses.length,
+            totalCount: expenses.length,
+          },
+        },
+        "Flat expenses retrieved successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error fetching flat expenses:", error);
-    return res.status(500).json(
-      ApiResponse.error("Failed to fetch flat expenses", error.message)
-    );
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flat expenses", error.message));
   }
 });
 
@@ -1394,15 +1398,19 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
     const { expenseId } = req.params;
 
     if (!expenseId) {
-      return res.status(400).json(ApiResponse.error("expenseId is required."));
+      return res
+        .status(400)
+        .json(ApiResponse.error("expenseId is required."));
     }
 
     const expense = await FlatExpense.findById(expenseId);
     if (!expense) {
-      return res.status(404).json(ApiResponse.error("Expense not found."));
+      return res
+        .status(404)
+        .json(ApiResponse.error("Expense not found."));
     }
 
-    // Check permission
+    // Manager permission check
     if (user.role === "Manager") {
       const manager = await Manager.findById(user._id);
       if (!manager.responsibilities?.expenseManagement) {
@@ -1412,7 +1420,10 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
       }
     }
 
-    // If expense was included in rent, remove it from rent first
+    // If included in rent → Adjust rent record
+    let removedFromRent = false;
+    let removedAmount = 0;
+
     if (expense.includeInRent) {
       const currentRent = await Rent.findOne({
         flat: expense.flat,
@@ -1420,7 +1431,14 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
       }).sort({ createdAt: -1 });
 
       if (currentRent) {
-        currentRent.expenses = Math.max(0, (currentRent.expenses || 0) - expense.amount);
+        removedFromRent = true;
+        removedAmount = expense.amount;
+
+        currentRent.expenses = Math.max(
+          0,
+          (currentRent.expenses || 0) - removedAmount
+        );
+
         await currentRent.save();
       }
     }
@@ -1428,12 +1446,16 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
     // Delete the expense
     await FlatExpense.findByIdAndDelete(expenseId);
 
+    // Final proper response
     return res.status(200).json(
-      ApiResponse.success("Flat expense deleted successfully", {
-        deletedExpenseId: expenseId,
-        removedFromRent: expense.includeInRent,
-        removedAmount: expense.includeInRent ? expense.amount : 0
-      })
+      ApiResponse.success(
+        {
+          deletedExpenseId: expenseId,
+          removedFromRent,
+          removedAmount
+        },
+        "Flat expense deleted successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error deleting flat expense:", error);
