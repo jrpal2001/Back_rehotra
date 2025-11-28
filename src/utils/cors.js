@@ -7,7 +7,9 @@ const corsOptions = {
       'http://localhost:5173',
       'http://localhost:5174',
       'http://localhost:5175',
-      'https://dynamic-puppy-6a24ab.netlify.app'
+      'https://cheery-tiramisu-9e4ee7.netlify.app',
+      'https://glistening-gecko-059136.netlify.app'
+      
     ];
 
     if (!origin || allowedOrigins.includes(origin)) {
