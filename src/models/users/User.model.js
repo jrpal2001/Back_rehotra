@@ -11,6 +11,10 @@ const userBaseOptions = {
 
 const UserSchema = new Schema(
   {
+    token: {
+      type: [String],
+      default: [],
+    },
     fullName: { type: String, required: true, trim: true },
     phone: { type: String, required: true, trim: true },
     email: { type: String, lowercase: true, trim: true },

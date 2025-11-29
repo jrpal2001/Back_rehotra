@@ -5,7 +5,7 @@ import buildingRoutes from './building/building.routes.js';
 import flatRoutes from './flat/flat.routes.js';
 import sellRoutes from './sell/sell.routes.js';
 import servicesRoutes from './services/services.routes.js';
-
+import notification from '../firebase/notification.rouat.js';
 
 const router = express.Router();
 
@@ -16,5 +16,6 @@ router.use('/building', buildingRoutes);
 router.use('/flat', flatRoutes);
 router.use('/sell', sellRoutes);
 router.use('/services', servicesRoutes);
+router.use('/notifications', notification);
 
 export default router;
