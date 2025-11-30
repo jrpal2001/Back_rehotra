@@ -2,6 +2,7 @@ import moment from "moment-timezone";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import Notification from "./notification.model.js";
 import admin from "./firebase.js";
+import { User } from "../models/users/User.model.js";
 
 // Constants
 const IST_TIMEZONE = 'Asia/Kolkata';
@@ -88,7 +89,7 @@ async function scheduleNotificationWithCron(scheduleDate, message, tokens, notif
         try {
           const response = await admin.messaging().send({ ...message, token });
           results.push({ token, success: true, response });
-          await DeviceToken.findOneAndUpdate(
+          await User.findOneAndUpdate(
             { token },
             { $inc: { count: 1 } },
             { upsert: true }
@@ -126,7 +127,7 @@ async function scheduleNotificationWithoutCron(message, tokens, notificationId) 
         results.push({ token, success: true, response });
         console.log(`Notification sent to ${token}`);
 
-        await DeviceToken.findOneAndUpdate(
+        await User.findOneAndUpdate(
           { token },
           { $inc: { count: 1 } },
           { upsert: true }
@@ -204,69 +205,34 @@ const getNotifications = asyncHandler(async (req, res) => {
 
 
 const saveAndSubscribeToken = asyncHandler(async (req, res) => {
-  const { token, id } = req.body;
-  // console.log("🚀 ~ saveAndSubscribeToken ~ req.body:", req.body);
+    const { token } = req.body;
+    console.log("🚀 Token received:", token);
 
-  // Validate input
-  if (!token || typeof token !== "string") {
-    return res.status(400).json({ message: "Valid device token is required." });
-  }
-
-  try {
-    // Subscribe token to the 'all' topic first
-    const response = await admin.messaging().subscribeToTopic(token, "all");
-    if (!response || response.failureCount > 0) {
-      const errorInfo =
-        response.errors?.[0]?.error ||
-        "Unknown error while subscribing to topic.";
-      // console.log("FCM Subscription Error:", errorInfo);
-
-      return res.status(400).json({
-        message: "Failed to subscribe token to topic 'all'.",
-        error: errorInfo,
-      });
+    if (!token || typeof token !== "string") {
+        return res.status(400).json({ message: "Valid device token is required." });
     }
 
-    // console.log("Token subscribed to 'all' topic 📡:", response);
+    try {
+        // ✅ Subscribe token to a topic "all"
+        const response = await admin.messaging().subscribeToTopic(token, "all");
 
-    // Save or update token
-    const existing = await DeviceToken.findOne({ id });
+        if (response.failureCount > 0) {
+            return res.status(400).json({
+                message: "Failed to subscribe token",
+                error: response.errors[0].error,
+            });
+        }
 
-    if (existing) {
-      // Update existing token
-      existing.token = token;
-      await existing.save();
-      // console.log("Token updated for user:", id);
-    } else {
-      // Create new token entry
-      await DeviceToken.create({ id, token });
-      // console.log("New token saved for user:", id);
+
+        return res.status(200).json({
+            message: "Token subscribed to 'all' topic successfully",
+            firebaseResponse: response,
+        });
+    } catch (error) {
+        console.error("🔥 Subscription Error:", error);
+        return res.status(500).json({ message: "Internal Server Error", error: error.message });
     }
-
-    res.status(200).json({
-      message: "Token saved and subscribed to topic 'all' successfully.",
-      firebaseResponse: response,
-    });
-  } catch (error) {
-    console.log("Error in saveAndSubscribeToken:", error);
-
-    if (error.code && error.message) {
-      return res.status(500).json({
-        message: "Firebase error occurred while subscribing token.",
-        error: {
-          code: error.code,
-          message: error.message,
-        },
-      });
-    }
-
-    res.status(500).json({
-      message: "Internal server error occurred while processing token.",
-      error: error.message || "Unexpected error",
-    });
-  }
 });
-
 export const sendNotification = asyncHandler(async (req, res) => {
 
   // console.log("Single notification request:  file", req.file);
@@ -309,7 +275,7 @@ export const sendNotification = asyncHandler(async (req, res) => {
 
 
   try {
-    const userTokenDocs = await DeviceToken.find({ _id: { $in: selectedIds } });
+    const userTokenDocs = await User.find({ _id: { $in: selectedIds } });
 
     if (!userTokenDocs?.length) {
       return res.status(404).json({ message: "No valid device tokens found for the provided IDs" });
@@ -332,7 +298,7 @@ export const sendNotification = asyncHandler(async (req, res) => {
       img: imageUrl ?? "",
       link: link ?? "",
       groupName: "",
-      deviceTokens: selectedIds,
+      user: selectedIds,
       NotificationTime: notificationTime,
       sent: false,
 
@@ -380,103 +346,124 @@ export const sendNotification = asyncHandler(async (req, res) => {
   }
 });
 
+// export const sendNotificationToAll = asyncHandler(async (req, res) => {
+//     const { title, body, link, img } = req.body;
+
+//     if (!title || !body) {
+//         return res.status(400).json({ message: "Title and body are required" });
+//     }
+
+//     try {
+//         // Build notification payload
+//         const message = {
+//             notification: { title, body, image: img || undefined },
+//             topic: "all",
+//             android: { priority: "high" },
+//             apns: { payload: { aps: { sound: "default" } } },
+//             webpush: {
+//                 notification: { title, body, icon: img || "icon.png" },
+//                 fcm_options: { link: link || "https://yourwebsite.com" },
+//             },
+//             data: link ? { link } : {},
+//         };
+
+//         // Send notification via Firebase
+//         const firebaseResponse = await admin.messaging().send(message);
+
+//         // Save notification to DB
+//         const newNotification = await Notification.create({
+//             title,
+//             body,
+//             link: link ?? "",
+//             img: img ?? "",
+//         });
+
+//         // Optionally link notification to all customers
+//         // await User.updateMany(
+//         //     {}, // all customers
+//         //     { $push: { notifications: newNotification._id } }
+//         // );
+
+//         return res.status(200).json({
+//             message: "Notification sent successfully to topic 'all' and linked to customers",
+//             firebaseResponse,
+//             sentAtIST: moment().tz(IST_TIMEZONE).format("YYYY-MM-DD HH:mm"),
+//         });
+
+//     } catch (error) {
+//         console.error("🔥 Error sending notifications:", error);
+//         return res.status(500).json({ message: "Failed to send notifications", error: error.message });
+//     }
+// });
+
 export const sendNotificationToAll = asyncHandler(async (req, res) => {
-  // console.log(req.body, "body");
-
-  const file = req.file; // ✅ Image file (if uploaded via multipart/form-data)
-  let { title, body, NotificationTime, link } = req.body;
-  console.log('Broadcast notification request:', req.body);
-
-  if (!title || !body) {
-    return res.status(400).json({
-      message: 'Title and body are required'
-    });
-  }
-
-  // ✅ Upload image if present
-  let imageUrl = "";
-  if (file) {
-    try {
-      const filePath = `notification-images/${Date.now()}-${file.originalname}`;
-      const { url } = await putObject(
-        { data: file.buffer, mimetype: file.mimetype },
-        filePath
-      );
-      imageUrl = url;
-    } catch (uploadError) {
-      console.error("Image upload failed:", uploadError);
-      return res.status(500).json({ message: "Image upload failed" });
-    }
-  }
-
   try {
-    const notificationTime = NotificationTime
-      ? convertDateTimeFormat(NotificationTime)
-      : moment().tz(IST_TIMEZONE).toDate();
+    const { title, body, link, img } = req.body;
 
-    const notification = new Notification({
-      title,
-      body,
-      link: link ?? "",
-      groupName: "ALL",
-      deviceTokens: [], // no individual tokens needed
-      NotificationTime: notificationTime,
-      sent: false
-    });
-    await notification.save();
-    // console.log(notification, "notification");
+    const message = {
+      topic: "all",
 
-    const message = createNotificationMessageToAll(title, body);
-    const notificationTimeIST = moment(notificationTime)
-      .tz(IST_TIMEZONE)
-      .format('YYYY-MM-DD HH:mm');
+      // (Android + iOS use this)
+      notification: {
+        title,
+        body,
+        image: img || undefined,
+      },
 
-    if (!NotificationTime) {
-      const response = await admin.messaging().send(message);
+      // (WEB PUSH uses THIS ONLY)
+      webpush: {
+        headers: {
+          TTL: "4500",
+        },
 
-      await Notification.findByIdAndUpdate(notification._id, { sent: true });
+        notification: {
+          title,
+          body,
+          icon: img || "/icon.png",
+          image: img || undefined,
+          click_action: link || "/", // <-- CRITICAL FOR WEB PUSH POPUP
+        },
 
-      return res.status(200).json({
-        message: `Notification sent to topic 'all'`,
-        notification,
-        firebaseResponse: response,
-        sentAtIST: moment().tz(IST_TIMEZONE).format('YYYY-MM-DD HH:mm')
-      });
-    }
+        fcm_options: {
+          link: link || "https://yourwebsite.com", // IMPORTANT
+        },
+      },
 
-    // Schedule if future
-    if (moment(notificationTime).tz(IST_TIMEZONE).isBefore(moment())) {
-      return res.status(200).json({
-        message: 'Notification saved but not sent (scheduled time in the past)',
-        notification,
-        scheduledNotificationTimeIST: notificationTimeIST
-      });
-    }
+      android: {
+        priority: "high",
+      },
 
-    await scheduleJob(notificationTime, async () => {
-      try {
-        const response = await admin.messaging().send(message);
-        await Notification.findByIdAndUpdate(notification._id, { sent: true });
-        console.log('Scheduled topic notification sent:', response);
-      } catch (err) {
-        console.error('Error sending scheduled topic notification:', err.message);
-      }
-    });
+      apns: {
+        payload: {
+          aps: {
+            sound: "default",
+          },
+        },
+      },
+
+      data: {
+        link: link || "",
+      },
+    };
+
+    console.log("🚀 message:", message);
+
+    const firebaseResponse = await admin.messaging().send(message);
+    console.log("🚀 firebaseResponse:", firebaseResponse);
 
     return res.status(200).json({
-      message: 'Notification to topic "all" scheduled successfully',
-      notification,
-      scheduledNotificationTimeIST: notificationTimeIST
+      success: true,
+      message: "Notification sent to topic 'all'",
+      firebaseResponse,
     });
 
   } catch (error) {
-    console.error('Error processing broadcast notification:', error);
-    return res.status(500).json({
-      message: 'Failed to send broadcast notification',
-      error: error.message
-    });
+    console.error("Error sending FCM:", error);
+    res.status(500).json({ success: false, error: error.message });
   }
 });
+
+
 
 export const notificationController = {
     sendNotificationToAll,
