@@ -23,6 +23,7 @@ export const validateSendOtp = validate(sendOtpSchema);
 const verifyOtpSchema = Joi.object({
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).required().label("Phone Number"),
   otp: Joi.string().length(6).required().label("OTP"),
+  FcmTokens: Joi.string().optional(),
   role: Joi.string()
     .valid("Owner", "Manager", "Tenant")
     .required()

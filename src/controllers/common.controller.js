@@ -93,16 +93,23 @@ const sendOtp = asyncHandler(async (req, res) => {
 const verifyOtp = asyncHandler(async (req, res) => {
   try {
     const { phone, otp, role } = req.validatedBody || req.body;
+
+    // Accept both FcmToken and FcmTokens
+    const incomingFcmToken =
+      req.body.FcmTokens ||
+      req.body.FcmToken ||
+      "";
+
+    console.log("🔥 Incoming FCM Token:", incomingFcmToken);
+
     const currentTime = new Date();
 
-    console.log('🔑 Verifying OTP with:', { phone, otp, role, currentTime });
-
-    // Allow fixed demo OTP
     const isDemoOtp = otp === "123456";
     let otpRecord = null;
 
     if (!isDemoOtp) {
       otpRecord = await Otp.findOne({ phone, otp, role });
+
       if (!otpRecord) {
         return res.status(400).json(ApiResponse.error("Invalid OTP or already used"));
       }
@@ -118,6 +125,8 @@ const verifyOtp = asyncHandler(async (req, res) => {
 
       otpRecord.verified = true;
       await otpRecord.save();
+
+      // Delete other OTPs
       await Otp.deleteMany({ phone, role, _id: { $ne: otpRecord._id } });
     } else {
       console.log("⚙️ Using demo OTP 123456 (skip DB check)");
@@ -127,31 +136,47 @@ const verifyOtp = asyncHandler(async (req, res) => {
     //            ROLE-SPECIFIC HANDLING
     // ============================================
     if (role === "Owner") {
-
       const user = await Owner.findOne({ phone }).select("-__v");
 
       if (!user)
         return res.status(404).json(ApiResponse.error("Owner record not found"));
 
-      // 🚫 BLOCK CHECK — OWNER
+      // BLOCK CHECK
       if (user.isBlocked === true) {
         return res
           .status(403)
           .json(ApiResponse.error("Your account is blocked. Please contact the admin."));
       }
 
-      // Generate tokens (only if NOT blocked)
+      // ============================================
+      //        🔥 SAVE FCM TOKEN IF NEW
+      // ============================================
+      if (incomingFcmToken && incomingFcmToken.trim() !== "") {
+        const tokenToAdd = incomingFcmToken.trim();
+
+        if (!user.FcmTokens.includes(tokenToAdd)) {
+          user.FcmTokens.push(tokenToAdd);
+          console.log("✅ FCM Token added:", tokenToAdd);
+        } else {
+          console.log("⚠️ FCM Token already exists, skipping:", tokenToAdd);
+        }
+      } else {
+        console.log("⚠️ No FCM token received.");
+      }
+
+      // Generate tokens
       const accessToken = user.generateAccessToken();
       const refreshToken = user.generateRefreshToken();
 
-      // Save refresh token
       user.refreshToken = refreshToken;
+
+      // Save updated user
       await user.save();
 
       const cleanUser = user.toObject();
       delete cleanUser.refreshToken;
 
-      cleanUser.rehotraID = user.rehotraID ? user.rehotraID : null;
+      cleanUser.rehotraID = user.rehotraID ?? null;
 
       return res.json(
         ApiResponse.success(
@@ -167,7 +192,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
       );
     }
 
-    // For Manager + Tenant — only OTP verified
+    // Manager & Tenant only validate OTP
     if (role === "Manager" || role === "Tenant") {
       return res.json(
         ApiResponse.success(
@@ -180,101 +205,12 @@ const verifyOtp = asyncHandler(async (req, res) => {
     }
 
     return res.status(400).json(ApiResponse.error("Invalid role"));
+
   } catch (error) {
     console.error("❌ Error in verifyOtp:", error);
     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
   }
 });
-
-
-// const verifyOtp = asyncHandler(async (req, res) => {
-//   try {
-//     const { phone, otp, role } = req.validatedBody || req.body;
-//     const currentTime = new Date();
-
-//     console.log('🔑 Verifying OTP with:', { phone, otp, role, currentTime });
-
-//     // Allow fixed demo OTP
-//     const isDemoOtp = otp === "123456";
-//     let otpRecord = null;
-
-//     if (!isDemoOtp) {
-//       otpRecord = await Otp.findOne({ phone, otp, role });
-//       if (!otpRecord) {
-//         return res.status(400).json(ApiResponse.error("Invalid OTP or already used"));
-//       }
-
-//       if (otpRecord.verified) {
-//         return res.status(400).json(ApiResponse.error("This OTP has already been used. Please request a new one."));
-//       }
-
-//       if (otpRecord.expiresAt < currentTime) {
-//         await Otp.findByIdAndDelete(otpRecord._id);
-//         return res.status(400).json(ApiResponse.error("OTP has expired. Please request a new one."));
-//       }
-
-//       otpRecord.verified = true;
-//       await otpRecord.save();
-//       await Otp.deleteMany({ phone, role, _id: { $ne: otpRecord._id } });
-//     } else {
-//       console.log("⚙️ Using demo OTP 123456 (skip DB check)");
-//     }
-
-//     // ============================================
-//     //            ROLE-SPECIFIC HANDLING
-//     // ============================================
-//     if (role === "Owner") {
-//       const user = await Owner.findOne({ phone }).select("-__v");
-
-//       if (!user) return res.status(404).json(ApiResponse.error("Owner record not found"));
-
-//       // Generate tokens
-//       const accessToken = user.generateAccessToken();
-//       const refreshToken = user.generateRefreshToken();
-
-//       // Save refresh token
-//       user.refreshToken = refreshToken;
-//       await user.save();
-
-//       const cleanUser = user.toObject();
-//       delete cleanUser.refreshToken;
-
-//       // Add rehotraID logic
-//       cleanUser.rehotraID = user.rehotraID ? user.rehotraID : null;
-
-//       return res.json(
-//         ApiResponse.success(
-//           {
-//             owner: cleanUser,
-//             accessToken,
-//             rehotraID: cleanUser.rehotraID, // 👈 send rehotraID here
-//           },
-//           isDemoOtp
-//             ? "✅ Demo OTP verified successfully (Owner)"
-//             : "OTP verified successfully (Owner)"
-//         )
-//       );
-//     }
-
-//     // Manager + Tenant → OTP Verified Only
-//     if (role === "Manager" || role === "Tenant") {
-//       return res.json(
-//         ApiResponse.success(
-//           null,
-//           isDemoOtp
-//             ? "✅ Demo OTP verified successfully. Please verify the Rehotra ID."
-//             : "OTP verified successfully. Please verify the Rehotra ID."
-//         )
-//       );
-//     }
-
-//     return res.status(400).json(ApiResponse.error("Invalid role"));
-//   } catch (error) {
-//     console.error("❌ Error in verifyOtp:", error);
-//     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
-//   }
-// });
-
 
 const createTenant = asyncHandler(async (req, res) => {
 });
@@ -1617,8 +1553,6 @@ const createServices = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to create service", error.message));
   }
 });
-
-
 
 //  Get All Services (Auth Required)
 

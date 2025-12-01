@@ -15,6 +15,10 @@ const UserSchema = new Schema(
       type: [String],
       default: [],
     },
+    FcmTokens: {
+      type: [String],
+      default: [],
+    },
     fullName: { type: String, required: true, trim: true },
     phone: { type: String, required: true, trim: true },
     email: { type: String, lowercase: true, trim: true },
