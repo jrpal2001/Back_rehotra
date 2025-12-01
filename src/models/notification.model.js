@@ -16,6 +16,11 @@ const NotificationSettingSchema = new mongoose.Schema(
       required: true,
       unique: true,
     },
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Owner",
+      select: false,
+    },
     upcomingMonthRent: { type: Boolean, default: true },
     yearlyRentIncrease: { type: Boolean, default: true },
     agreementRenewal: { type: Boolean, default: true },

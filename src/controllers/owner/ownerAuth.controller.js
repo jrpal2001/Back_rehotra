@@ -26,7 +26,7 @@ const ensureOwnerNotificationSettings = async (ownerId) => {
   const existing = await NotificationSetting.findOne({ owner: ownerId });
   if (existing) return existing;
 
-  return NotificationSetting.create({ owner: ownerId });
+  return NotificationSetting.create({ owner: ownerId, user: ownerId });
 };
 
 const getOwnerDashboard = asyncHandler(async (req, res) => {
@@ -1035,7 +1035,10 @@ const toggleOwnerNotification = asyncHandler(async (req, res) => {
 
     const updatedSettings = await NotificationSetting.findOneAndUpdate(
       { owner: user._id },
-      { $set: updatePayload },
+      {
+        $set: updatePayload,
+        $setOnInsert: { owner: user._id, user: user._id },
+      },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
