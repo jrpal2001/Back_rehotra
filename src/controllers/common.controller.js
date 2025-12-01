@@ -1489,6 +1489,7 @@ const createServices = asyncHandler(async (req, res) => {
       return value;
     };
 
+    // Parse fields
     req.body.serviceCharges = parseMaybeJSON(req.body.serviceCharges);
     req.body.workingHours = parseMaybeJSON(req.body.workingHours);
     req.body.location = parseMaybeJSON(req.body.location);
@@ -1513,6 +1514,7 @@ const createServices = asyncHandler(async (req, res) => {
       licenseNumber,
     } = req.body;
 
+    // Required fields
     if (
       !fullName ||
       !phoneNumber ||
@@ -1529,6 +1531,39 @@ const createServices = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("All required service fields must be provided."));
     }
 
+    // --------------------------------------------
+    // ✅ Validate Working Hours Format
+    // --------------------------------------------
+    const validDays = [
+      "Monday","Tuesday","Wednesday","Thursday",
+      "Friday","Saturday","Sunday"
+    ];
+
+    const formattedWorkingHours = {};
+
+    for (const day of validDays) {
+      const dayData = workingHours[day];
+
+      if (!dayData) continue; // skip days not provided
+
+      if (
+        !dayData.start ||
+        !dayData.end
+      ) {
+        return res.status(400).json(
+          ApiResponse.error(`Working hours for ${day} must include start and end time.`)
+        );
+      }
+
+      formattedWorkingHours[day] = {
+        start: dayData.start,
+        end: dayData.end,
+      };
+    }
+
+    // --------------------------------------------
+    // Upload Files
+    // --------------------------------------------
     const uploads = req.s3Uploads || {};
 
     const getUploadUrl = (upload) => {
@@ -1543,6 +1578,9 @@ const createServices = asyncHandler(async (req, res) => {
     const licenseNumberImage = getUploadUrl(uploads.licenseNumberImage);
     const panCard = getUploadUrl(uploads.panCard);
 
+    // --------------------------------------------
+    // Create Service Provider
+    // --------------------------------------------
     const newService = await Service.create({
       fullName,
       phoneNumber,
@@ -1558,7 +1596,7 @@ const createServices = asyncHandler(async (req, res) => {
       serviceProvided,
       serviceType,
       serviceCharges,
-      workingHours,
+      workingHours: formattedWorkingHours, // <-- updated
       serviceAreaAvailability,
       serviceRangeKm,
       location,
@@ -1634,9 +1672,58 @@ const updateServices = asyncHandler(async (req, res) => {
     if (!existingService)
       return res.status(404).json(ApiResponse.error("Service not found"));
 
+    // Parse JSON fields
+    const parseMaybeJSON = (value) => {
+      if (typeof value === "string") {
+        try {
+          return JSON.parse(value);
+        } catch {
+          return value;
+        }
+      }
+      return value;
+    };
+
+    req.body.serviceCharges = parseMaybeJSON(req.body.serviceCharges);
+    req.body.workingHours = parseMaybeJSON(req.body.workingHours);
+    req.body.location = parseMaybeJSON(req.body.location);
+
+    // ------------------------------
+    // Format working hours (same as create)
+    // ------------------------------
+    let formattedWorkingHours = existingService.workingHours;
+
+    if (req.body.workingHours) {
+      const validDays = [
+        "Monday", "Tuesday", "Wednesday", "Thursday",
+        "Friday", "Saturday", "Sunday"
+      ];
+
+      formattedWorkingHours = {};
+
+      for (const day of validDays) {
+        const dayData = req.body.workingHours[day];
+        if (!dayData) continue;
+
+        if (!dayData.start || !dayData.end) {
+          return res.status(400).json(
+            ApiResponse.error(`Working hours for ${day} must include start & end time`)
+          );
+        }
+
+        formattedWorkingHours[day] = {
+          start: dayData.start,
+          end: dayData.end,
+        };
+      }
+    }
+
+    // Handle files
     const uploads = req.s3Uploads || {};
+
     const updatedData = {
       ...req.body,
+      workingHours: formattedWorkingHours,
       profileImage: uploads.profileImage?.[0]?.url || existingService.profileImage,
       idProof: uploads.idProof?.[0]?.url || existingService.idProof,
       addressProof: uploads.addressProof?.[0]?.url || existingService.addressProof,
@@ -1652,7 +1739,11 @@ const updateServices = asyncHandler(async (req, res) => {
 
     return res
       .status(200)
-      .json(ApiResponse.success("Service updated successfully", updatedService));
+      .json(ApiResponse.success(
+        { service: updatedService },
+        "Service updated successfully"
+      ));
+
   } catch (error) {
     console.error("❌ Error updating service:", error);
     return res
@@ -1660,7 +1751,6 @@ const updateServices = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to update service", error.message));
   }
 });
-
 
 //  Delete Service (Auth Required)
 

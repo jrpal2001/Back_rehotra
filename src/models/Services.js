@@ -136,27 +136,8 @@ const serviceSchema = new Schema(
 
     // ⏰ Working Hours
     workingHours: {
-      days: {
-        type: [String],
-        enum: [
-          "Monday",
-          "Tuesday",
-          "Wednesday",
-          "Thursday",
-          "Friday",
-          "Saturday",
-          "Sunday",
-        ],
-        required: true,
-      },
-      startTime: {
-        type: String, // e.g. "09:00 AM"
-        required: true,
-      },
-      endTime: {
-        type: String, // e.g. "06:00 PM"
-        required: true,
-      },
+    type: Object,  // allow flexible structure
+    required: true,
     },
 
     // 📍 Location & Range
