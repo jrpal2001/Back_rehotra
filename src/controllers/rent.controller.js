@@ -96,30 +96,41 @@ const addPayment = async (req, res) => {
       paymentMethod,
       paymentDate,
       remarks,
-      transactionId,   // <-- keep it here (optional)
+      transactionId,
       rentId,
     } = req.body;
 
-    if (!amount || !paymentMethod)
+    if (!amount || !paymentMethod) {
       return res
         .status(400)
         .json(ApiResponse.error("Amount and paymentMethod are required."));
+    }
 
-    // Fetch or ensure rent
+    // Fetch rent by rentId or ensure current rent
     let rent = rentId ? await Rent.findById(rentId) : null;
-    if (!rent)
+    if (!rent) {
       rent = await ensureCurrentRent(tenantId, paymentDate || new Date());
+    }
 
-    // Authorization
+    // ✅ IMPORTANT VALIDATION (your missing logic)
+    if (String(rent.tenant) !== String(tenantId)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("This rent does not belong to the given tenant."));
+    }
+
+    // Authorization checks
     const user = req.user;
-    const isOwner = user?.role === "Owner" && String(rent.owner) === String(user._id);
+    const isOwner =
+      user?.role === "Owner" && String(rent.owner) === String(user._id);
     const isManager =
       user?.role === "Manager" && String(rent.manager) === String(user._id);
 
-    if (!isOwner && !isManager)
+    if (!isOwner && !isManager) {
       return res.status(403).json(ApiResponse.error("Not authorized"));
+    }
 
-    // Create payment (transactionId optional)
+    // Create payment
     const payment = await Payment.create({
       rent: rent._id,
       tenant: rent.tenant,
@@ -130,19 +141,17 @@ const addPayment = async (req, res) => {
       amount: Number(amount),
       paymentMethod,
       paymentDate: paymentDate || new Date(),
-
-      // ⬇ Only add IF provided
       transactionId: transactionId || null,
-
       remarks: remarks || "",
       receivedBy: isOwner ? "Owner" : "Manager",
     });
 
-    // Update rent totals
+    // Update rent
     rent.totalPaid += Number(amount);
     rent.remainingBalance = Math.max(0, rent.totalPayable - rent.totalPaid);
     rent.paymentStatus =
       rent.remainingBalance <= 0 ? "Paid" : "Partially Paid";
+
     await rent.save();
 
     const updatedRent = await Rent.findById(rent._id).populate("payments");
