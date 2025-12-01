@@ -233,116 +233,76 @@ const saveAndSubscribeToken = asyncHandler(async (req, res) => {
         return res.status(500).json({ message: "Internal Server Error", error: error.message });
     }
 });
-export const sendNotification = asyncHandler(async (req, res) => {
-
-  // console.log("Single notification request:  file", req.file);
-  console.log(req.body, "body================");
-
-  let { title, body, selectedIds, NotificationTime, link } = req.body;
-  console.log("🚀 ~ sendSingleNotification ~ body:", body)
-  console.log("🚀 ~ sendSingleNotification ~ title:", title)
-  console.log("🚀 ~ sendSingleNotification ~ selectedIds:", selectedIds)
-  const file = req.file; // ✅ Image file (if uploaded via multipart/form-data)
-  console.log("Single notification request:", req.body);
-  if (typeof selectedIds === "string") {
-    try {
-      selectedIds = JSON.parse(selectedIds);
-    } catch {
-      selectedIds = [];
-    }
-  }
-  if (!title || !body || !Array.isArray(selectedIds) || !selectedIds.length) {
-    return res.status(400).json({
-      message: "Title, body, and a non-empty array of user IDs are required",
-    });
-  }
-
-  // ✅ Upload image if present
-  let imageUrl = "";
-  if (file) {
-    try {
-      const filePath = `notification-images/${Date.now()}-${file.originalname}`;
-      const { url } = await putObject(
-        { data: file.buffer, mimetype: file.mimetype },
-        filePath
-      );
-      imageUrl = url;
-    } catch (uploadError) {
-      console.error("Image upload failed:", uploadError);
-      return res.status(500).json({ message: "Image upload failed" });
-    }
-  }
-
-
+export const sendNotificationToUsers = asyncHandler(async (req, res) => {
   try {
-    const userTokenDocs = await User.find({ _id: { $in: selectedIds } });
+    const { userIds, title, body } = req.body;
 
-    if (!userTokenDocs?.length) {
-      return res.status(404).json({ message: "No valid device tokens found for the provided IDs" });
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+      return res.status(400).json({ message: "userIds must be a non-empty array" });
     }
 
-    // Collect all tokens from each device's token array
-    const tokens = userTokenDocs.flatMap(doc => doc.token).filter(Boolean);
-
-    if (!tokens.length) {
-      return res.status(404).json({ message: "No valid tokens found in user records." });
+    if (!title || !body) {
+      return res.status(400).json({ message: "Title and body are required" });
     }
 
-    const notificationTime = NotificationTime
-      ? convertDateTimeFormat(NotificationTime)
-      : moment().tz(IST_TIMEZONE).toDate();
+    // 1️⃣ Fetch all users
+    const users = await User.find({ _id: { $in: userIds } });
 
-    const notification = new Notification({
-      title,
-      body,
-      img: imageUrl ?? "",
-      link: link ?? "",
-      groupName: "",
-      user: selectedIds,
-      NotificationTime: notificationTime,
-      sent: false,
-
-    });
-    await notification.save();
-    console.log("Notification saved:", notification);
-    const message = createNotificationMessage(title, body);
-    const notificationTimeIST = moment(notificationTime)
-      .tz(IST_TIMEZONE)
-      .format("YYYY-MM-DD HH:mm");
-
-    if (!NotificationTime) {
-      const { results, errors } = await scheduleNotificationWithoutCron(message, tokens, notification._id);
-
-      return res.status(200).json({
-        message: `Notification sent. ${results.length} succeeded, ${errors.length} failed`,
-        notification,
-        sentAtIST: moment().tz(IST_TIMEZONE).format("YYYY-MM-DD HH:mm"),
-        firebaseResponse: { successCount: results.length, failureCount: errors.length, errors },
-      });
+    if (users.length === 0) {
+      return res.status(404).json({ message: "No users found for the given IDs" });
     }
 
-    // Scheduled send
-    if (moment(notificationTime).tz(IST_TIMEZONE).isBefore(moment())) {
-      return res.status(200).json({
-        message: "Notification saved but not sent (scheduled time in the past)",
-        notification,
-        scheduledNotificationTimeIST: notificationTimeIST,
-      });
-    }
+    const results = [];
 
-    await scheduleNotificationWithCron(notificationTime, message, tokens, notification._id);
+    // 2️⃣ Extract FCM tokens and send notification
+    for (const user of users) {
+      if (!user.FcmTokens || user.FcmTokens.length === 0) {
+        results.push({
+          userId: user._id,
+          name: user.fullName,
+          status: "no-token",
+          message: "User has no FCM tokens",
+        });
+        continue;
+      }
+
+      // Send notification to each token of this user
+      for (const token of user.FcmTokens) {
+        const message = {
+          notification: { title, body },
+          token,
+        };
+
+        try {
+          const response = await admin.messaging().send(message);
+          results.push({
+            userId: user._id,
+            name: user.fullName,
+            token,
+            status: "success",
+            response,
+          });
+        } catch (error) {
+          results.push({
+            userId: user._id,
+            name: user.fullName,
+            token,
+            status: "failed",
+            error: error.message,
+          });
+        }
+      }
+    }
 
     return res.status(200).json({
-      message: "Notification scheduled and saved successfully",
-      notification,
-      scheduledNotificationTimeIST: notificationTimeIST,
+      success: true,
+      message: "Notifications processed",
+      results,
     });
+
   } catch (error) {
-    console.error("Error processing single notification:", error);
-    return res.status(500).json({
-      message: "Failed to process notification",
-      error: error.message,
-    });
+    console.error("🔥 Error sending notifications:", error);
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -466,8 +426,8 @@ export const sendNotificationToAll = asyncHandler(async (req, res) => {
 
 
 export const notificationController = {
-    sendNotificationToAll,
-  sendNotification,
+  sendNotificationToAll,
+  sendNotificationToUsers,
   getNotifications,
   saveAndSubscribeToken,
 };
