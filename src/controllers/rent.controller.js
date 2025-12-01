@@ -88,7 +88,7 @@ export const ensureCurrentRentHttp = async (req, res) => {
 /* ============================================================
    💰 Add Payment API
 ============================================================ */
-export const addPayment = async (req, res) => {
+const addPayment = async (req, res) => {
   try {
     const { tenantId } = req.params;
     const {
@@ -96,7 +96,7 @@ export const addPayment = async (req, res) => {
       paymentMethod,
       paymentDate,
       remarks,
-      transactionId,
+      transactionId,   // <-- keep it here (optional)
       rentId,
     } = req.body;
 
@@ -105,22 +105,21 @@ export const addPayment = async (req, res) => {
         .status(400)
         .json(ApiResponse.error("Amount and paymentMethod are required."));
 
-    // ✅ Fetch or ensure rent
+    // Fetch or ensure rent
     let rent = rentId ? await Rent.findById(rentId) : null;
     if (!rent)
       rent = await ensureCurrentRent(tenantId, paymentDate || new Date());
 
-    // ✅ Role validation
+    // Authorization
     const user = req.user;
     const isOwner = user?.role === "Owner" && String(rent.owner) === String(user._id);
     const isManager =
       user?.role === "Manager" && String(rent.manager) === String(user._id);
-    if (!isOwner && !isManager)
-      return res
-        .status(403)
-        .json(ApiResponse.error("Not authorized to record this payment."));
 
-    // ✅ Create payment
+    if (!isOwner && !isManager)
+      return res.status(403).json(ApiResponse.error("Not authorized"));
+
+    // Create payment (transactionId optional)
     const payment = await Payment.create({
       rent: rent._id,
       tenant: rent.tenant,
@@ -131,12 +130,15 @@ export const addPayment = async (req, res) => {
       amount: Number(amount),
       paymentMethod,
       paymentDate: paymentDate || new Date(),
+
+      // ⬇ Only add IF provided
       transactionId: transactionId || null,
+
       remarks: remarks || "",
       receivedBy: isOwner ? "Owner" : "Manager",
     });
 
-    // ✅ Update totals
+    // Update rent totals
     rent.totalPaid += Number(amount);
     rent.remainingBalance = Math.max(0, rent.totalPayable - rent.totalPaid);
     rent.paymentStatus =
