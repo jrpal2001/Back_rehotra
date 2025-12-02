@@ -207,11 +207,12 @@ const getManagerResponsibilities = asyncHandler(async (req, res) => {
 
 const getManagerDashboard = asyncHandler(async (req, res) => {
   const user = req.user;
+  const userType = req.userType?.toLowerCase();
 
   // ================================
   // 1️⃣ Access Validation
   // ================================
-  if (!user || user.role !== "Manager") {
+  if (!user || userType !== "manager") {
     throw new ApiError(403, "Only managers can access this dashboard");
   }
 
@@ -219,14 +220,6 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   if (!manager) {
     throw new ApiError(404, "Manager not found");
-  }
-
-  // Check responsibility
-  if (!manager.responsibilities.managerDashboard) {
-    throw new ApiError(
-      403,
-      "You do not have permission to access the manager dashboard"
-    );
   }
 
   const ownerId = manager.owner;

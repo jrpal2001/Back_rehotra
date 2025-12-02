@@ -1473,22 +1473,21 @@ const getTenantInfoById = asyncHandler(async (req, res) => {
   try {
     const { tenantId } = req.params;
 
-    // Validate ID
     if (!mongoose.Types.ObjectId.isValid(tenantId)) {
       return res.status(400).json(ApiResponse.error("Invalid Tenant ID"));
     }
 
-    // Fetch Tenant + Linked Entities
+    // Fetch tenant with relations
     const tenant = await Tenant.findById(tenantId)
-      .populate("owner", "name renotraId phoneNumber")
-      .populate("manager", "name renotraId phoneNumber")
+      .populate("owner", "fullName rehotraID phone")
+      .populate("manager", "fullName rehotraID phone")
       .populate(
         "building",
-        "buildingName address city state pincode landmark country"
+        "buildingName buildingAddress buildingCity buildingState buildingPinCode"
       )
       .populate(
         "flat",
-        "flatNumber floorLabel flatType rent securityDeposit membersAllowed"
+        "flatNumber flatType rent securityDeposit membersAllowed floorLabel"
       )
       .lean();
 
@@ -1506,69 +1505,97 @@ const getTenantInfoById = asyncHandler(async (req, res) => {
     // -----------------------------------------
     // FORMAT RESPONSE
     // -----------------------------------------
-    const response = {
-      tenantProfile: {
-        name: tenant.name || null,
-        profileImage: tenant.profileImage || null,
-        tenantID: tenant.renotraId || null,
-        phoneNumber: tenant.phoneNumber || null,
-        email: tenant.email || null,
-        dob: tenant.dob || null,
-        gender: tenant.gender || null,
-        religion: tenant.religion || null,
-        education: tenant.education || null,
-        workAddress: tenant.workAddress || null,
-        maritalStatus: tenant.maritalStatus || null,
-        address: tenant.address || null,
-        moveInDate: tenant.conditions?.moveInDate || null,
-        dateJoined: tenant.createdAt || null,
 
-        addedBy: tenant.manager
-          ? {
-              name: tenant.manager.name,
-              role: "Manager",
-              renotraId: tenant.manager.renotraId,
-            }
-          : tenant.owner
-          ? {
-              name: tenant.owner.name,
-              role: "Owner",
-              renotraId: tenant.owner.renotraId,
-            }
-          : null,
-      },
-
-      flatDetails: tenant.flat || null,
-
-      buildingDetails: tenant.building || null,
-
-      rentAndPayments:
-        rentHistory.map((r) => ({
-          month: r.month,
-          year: r.year,
-          baseRent: r.baseRent,
-          previousBalance: r.previousBalance,
-          expenses: r.expenses,
-          totalPayable: r.totalPayable,
-          totalPaid: r.totalPaid,
-          remainingBalance: r.remainingBalance,
-          paymentStatus: r.paymentStatus,
-          rentDueDate: r.rentDueDate,
-          lastPaymentDate: r.lastPaymentDate,
-          transactionMode:
-            r?.payments?.length > 0
-              ? r.payments[r.payments.length - 1].transactionMode
-              : "-",
-          paidDate: r.lastPaymentDate,
-          flatNumber: r.flat?.flatNumber || null,
-        })) || [],
+    const tenantProfile = {
+      name: tenant.fullName || "",
+      profileImage: tenant.profilePhoto || "",
+      tenantID: tenant.rehotraID || "",
+      phoneNumber: tenant.phone || "",
+      email: tenant.email || "",
+      dob: tenant.dateOfBirth || "",
+      gender: tenant.gender || "",
+      religion: tenant.religion || "",
+      education: tenant.education || "",
+      occupation: tenant.occupation || "",
+      workAddress: tenant.workAddress || "",
+      maritalStatus: tenant.maritalStatus || "",
+      address: tenant.address || "",
+      moveInDate: tenant.conditions?.moveInDate || "",
+      dateJoined: tenant.createdAt || "",
+      addedBy: tenant.manager
+        ? {
+            name: tenant.manager.fullName || "",
+            role: "Manager",
+            rehotraId: tenant.manager.rehotraID || "",
+          }
+        : tenant.owner
+        ? {
+            name: tenant.owner.fullName || "",
+            role: "Owner",
+            rehotraId: tenant.owner.rehotraID || "",
+          }
+        : "",
     };
 
+    const flatDetails = tenant.flat
+      ? {
+          flatNumber: tenant.flat.flatNumber || "",
+          flatType: tenant.flat.flatType || "",
+          rent: tenant.flat.rent || 0,
+          securityDeposit: tenant.flat.securityDeposit || 0,
+          membersAllowed: tenant.flat.membersAllowed || 0,
+          floorLabel: tenant.flat.floorLabel || "",
+        }
+      : null;
+
+    const buildingDetails = tenant.building
+      ? {
+          buildingName: tenant.building.buildingName || "",
+          address: tenant.building.buildingAddress || "",
+          city: tenant.building.buildingCity || "",
+          state: tenant.building.buildingState || "",
+          pincode: tenant.building.buildingPinCode || "",
+        }
+      : null;
+
+    const rentAndPayments =
+      rentHistory.map((r) => ({
+        month: r.month || "",
+        year: r.year || "",
+        baseRent: r.baseRent || 0,
+        previousBalance: r.previousBalance || 0,
+        expenses: r.expenses || 0,
+        totalPayable: r.totalPayable || 0,
+        totalPaid: r.totalPaid || 0,
+        remainingBalance: r.remainingBalance || 0,
+        paymentStatus: r.paymentStatus || "",
+        rentDueDate: r.rentDueDate || "",
+        lastPaymentDate: r.lastPaymentDate || "",
+        transactionMode:
+          r.payments?.length > 0
+            ? r.payments[r.payments.length - 1].transactionMode
+            : "",
+        paidAmount:
+          r.payments?.length > 0
+            ? r.payments[r.payments.length - 1].paidAmount
+            : 0,
+        paidDate:
+          r.payments?.length > 0
+            ? r.payments[r.payments.length - 1].date
+            : "",
+        flatNumber: r.flat?.flatNumber || "",
+      })) || [];
+
     return res.status(200).json({
-     success: true,
-     message: "Tenant details fetched successfully",
-     data: response,
-     });
+      success: true,
+      message: "Tenant details fetched successfully",
+      data: {
+        tenantProfile,
+        flatDetails,
+        buildingDetails,
+        rentAndPayments,
+      },
+    });
   } catch (err) {
     return res.status(500).json(ApiResponse.error(err.message));
   }
