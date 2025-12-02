@@ -1623,6 +1623,7 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       flatImage: flat.flatImage || null,
       flatNumber: flat.flatNumber || "",
       buildingName: building?.buildingName || "",
+      buildingImage: building?.buildingImage || "",
       address: building?.buildingAddress || "",
       city: building?.buildingCity || "",
       state: building?.buildingState || "",

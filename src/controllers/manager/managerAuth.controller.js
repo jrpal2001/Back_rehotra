@@ -48,19 +48,29 @@ const managerProfile = asyncHandler(async (req, res) => {
         path: "assignedProperties.flats",
         select: "flatNumber floorLabel isAvailable"
       })
-      .lean(); // no projection needed
+      .lean();
 
     if (!manager) {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
 
     // ⭐ Convert all nullable fields → ""
-    manager.profilePhoto     = manager.profilePhoto     || "";
-    manager.idProof         = manager.idProof         || "";
-    manager.addressProof    = manager.addressProof    || "";
-    manager.panCard         = manager.panCard         || "";
-    manager.dateOfBirth     = manager.dateOfBirth     ? manager.dateOfBirth : "";
-    manager.religion        = manager.religion        || "";
+    manager.profilePhoto  = manager.profilePhoto  || "";
+    manager.idProof       = manager.idProof       || "";
+    manager.addressProof  = manager.addressProof  || "";
+    manager.panCard       = manager.panCard       || "";
+    manager.dateOfBirth   = manager.dateOfBirth   ? manager.dateOfBirth : "";
+    manager.religion      = manager.religion      || "";
+
+    // ⭐ FIX: BANK DETAILS EMPTY VALUES
+    manager.bankDetails = {
+      bankName: manager.bankDetails?.bankName || "",
+      accountNumber: manager.bankDetails?.accountNumber || "",
+      ifscCode: manager.bankDetails?.ifscCode || "",
+      accountHolderName: manager.bankDetails?.accountHolderName || "",
+      upiId: manager.bankDetails?.upiId || "",
+      signature: manager.bankDetails?.signature || "",
+    };
 
     return res.status(200).json(
       ApiResponse.success(
@@ -76,6 +86,7 @@ const managerProfile = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch manager profile", error.message));
   }
 });
+
 
 //Edit Manager Profile (by ID)
 
