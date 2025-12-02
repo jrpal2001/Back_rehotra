@@ -55,12 +55,16 @@ const managerProfile = asyncHandler(async (req, res) => {
     }
 
     // ⭐ Convert all nullable fields → ""
-    manager.profilePhoto  = manager.profilePhoto  || "";
-    manager.idProof       = manager.idProof       || "";
-    manager.addressProof  = manager.addressProof  || "";
-    manager.panCard       = manager.panCard       || "";
-    manager.dateOfBirth   = manager.dateOfBirth   ? manager.dateOfBirth : "";
-    manager.religion      = manager.religion      || "";
+    manager.profilePhoto = manager.profilePhoto || "";
+    manager.idProof = manager.idProof || "";
+    manager.addressProof = manager.addressProof || "";
+    manager.panCard = manager.panCard || "";
+    manager.dateOfBirth = manager.dateOfBirth ? manager.dateOfBirth : "";
+    manager.religion = manager.religion || "";
+
+    // ⭐ NEW → Add education & occupation
+    manager.education = manager.education || "";
+    manager.occupation = manager.occupation || "";
 
     // ⭐ FIX: BANK DETAILS EMPTY VALUES
     manager.bankDetails = {
@@ -73,10 +77,7 @@ const managerProfile = asyncHandler(async (req, res) => {
     };
 
     return res.status(200).json(
-      ApiResponse.success(
-        manager,
-        "Manager profile fetched successfully"
-      )
+      ApiResponse.success(manager, "Manager profile fetched successfully")
     );
 
   } catch (error) {
@@ -150,8 +151,9 @@ const managerEditProfile = asyncHandler(async (req, res) => {
     }
 
     return res
-      .status(200)
-      .json(ApiResponse.success("Manager profile updated successfully", updatedManager));
+    .status(200)
+    .json(ApiResponse.success(updatedManager, "Manager profile updated successfully"));
+
   } catch (error) {
     console.error("❌ Error updating manager profile:", error);
     return res
