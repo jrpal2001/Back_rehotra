@@ -1649,6 +1649,14 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     const flatInfo = {
       flatImage: flat.flatImage || null,
       flatNumber: flat.flatNumber || "",
+      flatType: flat.flatType || "",
+      floorLabel: flat.floorLabel || "",
+      areaInSqFt: flat.areaInSqFt || 0,
+      membersAllowed: flat.membersAllowed || 1,
+      rent: flat.rent || 0,
+      securityDeposit: flat.securityDeposit || 0,
+      maintenanceCharges: flat.maintenanceCharges || 0,
+      layoutDetails: flat.layoutDetails || {},
       buildingName: building?.buildingName || "",
       buildingImage: building?.buildingImage || "",
       address: building?.buildingAddress || "",
@@ -1699,14 +1707,43 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       rentIncreaseType: tenant.conditions?.rentIncreaseType,
     };
 
-    const family = {
-      totalMembers: tenant.familyDetails?.length || 0,
-      members: tenant.familyDetails?.map((m) => ({
-        name: m.name,
-        phone: m.phone,
-        relation: m.relation,
-      })),
-    };
+    // ------------------------------------------
+    // FAMILY OR BACHELOR ROOMMATES
+    // ------------------------------------------
+    let familyOrRoommates = {};
+    
+    if (tenant.maritalStatus === "Bachelor") {
+      // Find other bachelor tenants in the same flat
+      const otherTenants = await Tenant.find({
+        flat: flat._id,
+        _id: { $ne: tenantId }, // exclude current tenant
+      })
+        .select("fullName phone email profilePhoto rehotraID")
+        .lean();
+
+      familyOrRoommates = {
+        type: "Bachelor",
+        totalRoommates: otherTenants.length,
+        roommates: otherTenants.map((t) => ({
+          name: t.fullName || "",
+          phone: t.phone || "",
+          email: t.email || "",
+          profilePhoto: t.profilePhoto || "",
+          rehotraID: t.rehotraID || "",
+        })),
+      };
+    } else {
+      // Family members
+      familyOrRoommates = {
+        type: "Family",
+        totalMembers: tenant.familyDetails?.length || 0,
+        members: tenant.familyDetails?.map((m) => ({
+          name: m.name || "",
+          phone: m.phone || "",
+          relation: m.relation || "",
+        })) || [],
+      };
+    }
 
     return res.status(200).json({
       success: true,
@@ -1716,7 +1753,7 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
         fittings,
         rentDetails,
         agreement,
-        family,
+        familyOrRoommates,
         paymentHistory,
       },
     });

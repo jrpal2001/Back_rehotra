@@ -655,53 +655,127 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
 
-    // Ensure Manager access
     if (!user || user.role !== "Manager") {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only Managers can access this."));
     }
 
-    // Fetch manager details
-    const manager = await Manager.findById(user._id)
-      .populate("owner", "fullName phone")
-      .lean();
-
+    const manager = await Manager.findById(user._id).lean();
     if (!manager) {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
 
-    // Fetch buildings assigned to manager
-    const buildings = await BuildingModel.find({
-      _id: { $in: manager.managedBuildings },
-    })
-      .populate("owner", "fullName phone")
-      .populate({
-        path: "flats",
-        match: { manager: manager._id },
-        select: "flatNumber floorLabel isAvailable rent securityDeposit",
-      })
-      .lean();
+    // ⭐ Pagination
+    let { page = 1, limit = 10, search = "" } = req.query;
+    page = parseInt(page);
+    limit = parseInt(limit);
+    const skip = (page - 1) * limit;
 
-    // No buildings assigned
-    if (!buildings.length) {
-      return res.status(200).json(
-        ApiResponse.success([], "No buildings assigned yet.")
-      );
+    search = search.trim().toLowerCase();
+
+    // ⭐ Building IDs from assignedProperties + managedBuildings
+    const buildingIds = manager.assignedProperties
+      ?.map((p) => p.building)
+      .filter(Boolean) || [];
+
+    const mergedBuildingIds = [
+      ...new Set([
+        ...buildingIds.map((id) => id.toString()),
+        ...(manager.managedBuildings || []).map((id) => id.toString()),
+      ]),
+    ];
+
+    if (!mergedBuildingIds.length) {
+      return res.status(200).json({
+        success: true,
+        message: "No buildings assigned yet.",
+        data: [],
+        meta: {
+          page,
+          limit,
+          total: 0,
+          totalPages: 0
+        }
+      });
     }
 
-    // SUCCESS Response (fixed)
-    return res.status(200).json(
-      ApiResponse.success(
-        {
-          managerId: manager._id,
-          managerName: manager.fullName,
-          assignedBuildingsCount: buildings.length,
-          buildings,
-        },
-        "Assigned buildings fetched successfully"
-      )
+    // ⭐ Search filter for buildings
+    const searchFilter = search
+      ? {
+          $or: [
+            { buildingName: { $regex: search, $options: "i" } },
+            { buildingCity: { $regex: search, $options: "i" } },
+            { buildingPinCode: { $regex: search, $options: "i" } }
+          ],
+        }
+      : {};
+
+    // ⭐ Count buildings
+    const totalBuildings = await BuildingModel.countDocuments({
+      _id: { $in: mergedBuildingIds },
+      ...searchFilter,
+    });
+
+    // ⭐ Fetch paginated buildings
+    const buildings = await BuildingModel.find({
+      _id: { $in: mergedBuildingIds },
+      ...searchFilter,
+    })
+      .populate("owner", "fullName phone")
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // ⭐ Search filter for flats
+    const flatSearchFilter = search
+      ? {
+          $or: [
+            { flatNumber: { $regex: search, $options: "i" } },
+            { floorLabel: { $regex: search, $options: "i" } },
+          ],
+        }
+      : {};
+
+    // ⭐ Attach assigned flats
+    const buildingsWithFlats = await Promise.all(
+      buildings.map(async (building) => {
+        const assignedProp = manager.assignedProperties?.find(
+          (p) => p.building?.toString() === building._id.toString()
+        );
+
+        const assignedFlatIds = assignedProp?.flats || [];
+
+        const flats = await FlatModel.find({
+          _id: { $in: assignedFlatIds },
+          building: building._id,
+          ...flatSearchFilter,
+        })
+          .select("flatNumber floorLabel isAvailable rent securityDeposit")
+          .lean();
+
+        return { ...building, flats };
+      })
     );
+
+    // ⭐ Success (pagination → meta)
+    return res.status(200).json({
+      success: true,
+      message: "Assigned buildings fetched successfully",
+      data: {
+        managerId: manager._id,
+        managerName: manager.fullName,
+        assignedBuildingsCount: totalBuildings,
+        buildings: buildingsWithFlats,
+      },
+      meta: {
+        page,
+        limit,
+        total: totalBuildings,
+        totalPages: Math.ceil(totalBuildings / limit),
+      },
+    });
+
   } catch (error) {
     console.error("❌ Error fetching buildings by manager:", error);
     return res
@@ -709,6 +783,7 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch assigned buildings", error.message));
   }
 });
+
 
 const selectbuilding = asyncHandler(async (req, res) => {
   try {
