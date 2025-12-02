@@ -344,6 +344,8 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     const cleanUser = user.toObject();
     delete cleanUser.refreshToken;
 
+    cleanUser.profilePhoto = cleanUser.profilePhoto || "";
+
     const responseData = {
       [normalizedRole]: cleanUser,
       accessToken,

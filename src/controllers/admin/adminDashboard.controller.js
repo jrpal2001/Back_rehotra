@@ -203,16 +203,23 @@ const verifyServiceProvider = asyncHandler(async (req, res) => {
     id,
     { isVerified },
     { new: true }
-  );
+  ).lean();
 
   if (!updatedService) {
     throw new ApiError(404, "Service provider not found");
   }
 
+  // ⭐ Remove unwanted image fields from API response
+  delete updatedService.profileImage;
+  delete updatedService.idProof;
+  delete updatedService.addressProof;
+  delete updatedService.panCard;
+  delete updatedService.licenseNumberImage;
+
   return res.status(200).json(
     ApiResponse.success(
-      `Service provider has been ${isVerified ? "verified" : "unverified"} successfully`,
-      updatedService
+      updatedService,
+      `Service provider has been ${isVerified ? "verified" : "unverified"} successfully`
     )
   );
 });
