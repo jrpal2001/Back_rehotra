@@ -55,10 +55,13 @@ const managerProfile = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
 
+    // ⭐ ADD PROFILE IMAGE IN RESPONSE
+    manager.profilePhoto = manager.profilePhoto || manager.profileImage || null;
+
     return res.status(200).json(
       ApiResponse.success(
-        manager,  // ✅ correct data
-        "Manager profile fetched successfully" // ✅ correct message
+        manager,
+        "Manager profile fetched successfully"
       )
     );
   } catch (error) {

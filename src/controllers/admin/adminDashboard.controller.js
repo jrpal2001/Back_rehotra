@@ -14,6 +14,7 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import Rent from "../../models/rent.model.js";
 import Service from "../../models/Services.js";
+import Payment from "../../models/payment.model.js"; 
 
 
 const formatPrice = (price) => {
@@ -352,9 +353,7 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    // ===============================
-    // 🔍 1️⃣ Search Match Stage
-    // ===============================
+    // 🔍 MATCH MANAGER + SEARCH
     let matchStage = {
       role: "Manager",
     };
@@ -367,13 +366,11 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
       ];
     }
 
-    // ===============================
-    // 2️⃣ Aggregation Pipeline
-    // ===============================
+    // AGGREGATION PIPELINE
     const pipeline = [
       { $match: matchStage },
 
-      // Join Owner Data
+      // Join Owner details
       {
         $lookup: {
           from: "users",
@@ -409,7 +406,7 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // Fields for final output
+      // FINAL FIELDS TO RETURN
       {
         $project: {
           _id: 1,
@@ -420,6 +417,9 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
           assignedBuildingNames: 1,
           isBlocked: 1,
           createdAt: 1,
+
+          // ⭐ ADDED
+          profilePhoto: 1,
         },
       },
 
@@ -432,9 +432,7 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
 
     const managers = await User.aggregate(pipeline);
 
-    // ===============================
-    // 📌 Count Total For Pagination
-    // ===============================
+    // COUNT TOTAL
     const totalPipeline = [
       { $match: matchStage },
       { $count: "total" },
@@ -466,37 +464,19 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
 
 const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
   try {
-    const {
-      search = "",
-      page = 1,
-      limit = 10,
-    } = req.query;
+    const { search = "", page = 1, limit = 10 } = req.query;
 
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    // ===============================
-    // 🔍 1️⃣ MATCH TENANTS + SEARCH
-    // ===============================
-    let matchStage = {
-      role: "Tenant",
-    };
-
-    if (searchTrimmed) {
-      matchStage.$or = [
-        { rehotraID: { $regex: searchTrimmed, $options: "i" } },
-        { fullName: { $regex: searchTrimmed, $options: "i" } },
-        { phone: { $regex: searchTrimmed, $options: "i" } },
-      ];
-    }
+    // Base match
+    let baseMatch = { role: "Tenant" };
 
     const pipeline = [
-      { $match: matchStage },
+      { $match: baseMatch },
 
-      // ===============================
-      // 2️⃣ LOOKUP OWNER
-      // ===============================
+      // OWNER
       {
         $lookup: {
           from: "users",
@@ -511,9 +491,7 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // ===============================
-      // 3️⃣ LOOKUP MANAGER
-      // ===============================
+      // MANAGER
       {
         $lookup: {
           from: "users",
@@ -528,9 +506,7 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // ===============================
-      // 4️⃣ LOOKUP FLAT INFO (flatNumber + building)
-      // ===============================
+      // FLAT
       {
         $lookup: {
           from: "flats",
@@ -546,9 +522,7 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // ===============================
-      // 5️⃣ LOOKUP BUILDING NAME
-      // ===============================
+      // BUILDING
       {
         $lookup: {
           from: "buildings",
@@ -563,65 +537,126 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // ===============================
-      // 6️⃣ SEARCH inside building / flat too
-      // ===============================
-      ...(searchTrimmed
-        ? [
-            {
-              $match: {
-                $or: [
-                  { buildingName: { $regex: searchTrimmed, $options: "i" } },
-                  { flatNumber: { $regex: searchTrimmed, $options: "i" } },
-                  { ownerName: { $regex: searchTrimmed, $options: "i" } },
-                  { managerName: { $regex: searchTrimmed, $options: "i" } },
-                ],
-              },
-            },
-          ]
-        : []),
-
-      // ===============================
-      // 7️⃣ FINAL FIELDS
-      // ===============================
+      // Add moveInDate + rentStartDate + rentDueDay (NO dueDate calculation)
       {
-        $project: {
-          _id: 1,
-          rehotraID: 1,
-          fullName: 1,
-          phone: 1,
-          ownerName: 1,
-          managerName: 1,
-          buildingName: 1,
-          flatNumber: 1,
+        $addFields: {
           moveInDate: "$conditions.moveInDate",
-          isBlocked: 1,
-          createdAt: 1,
+          rentStartDate: "$conditions.rentStartDate",
+          rentDueDay: "$rentDueDay",
         },
       },
-
-      // ===============================
-      // 8️⃣ SORT (newest first)
-      // ===============================
-      { $sort: { createdAt: -1 } },
-
-      // ===============================
-      // 9️⃣ PAGINATION
-      // ===============================
-      { $skip: (currentPage - 1) * perPage },
-      { $limit: perPage },
     ];
+
+    // 🔍 UNIFIED SEARCH FILTER
+    if (searchTrimmed) {
+      pipeline.push({
+        $match: {
+          $or: [
+            { rehotraID: { $regex: searchTrimmed, $options: "i" } },
+            { fullName: { $regex: searchTrimmed, $options: "i" } },
+            { phone: { $regex: searchTrimmed, $options: "i" } },
+            { ownerName: { $regex: searchTrimmed, $options: "i" } },
+            { managerName: { $regex: searchTrimmed, $options: "i" } },
+            { buildingName: { $regex: searchTrimmed, $options: "i" } },
+            { flatNumber: { $regex: searchTrimmed, $options: "i" } },
+          ],
+        },
+      });
+    }
+
+    // PROJECT
+    pipeline.push({
+      $project: {
+        _id: 1,
+        rehotraID: 1,
+        fullName: 1,
+        phone: 1,
+        ownerName: 1,
+        managerName: 1,
+        buildingName: 1,
+        flatNumber: 1,
+        createdAt: 1,
+        isBlocked: 1,
+        profilePhoto: 1,
+
+        // Required fields
+        moveInDate: 1,
+        rentStartDate: 1,
+        rentDueDay: 1,
+      },
+    });
+
+    pipeline.push({ $sort: { createdAt: -1 } });
+    pipeline.push({ $skip: (currentPage - 1) * perPage });
+    pipeline.push({ $limit: perPage });
 
     const tenants = await User.aggregate(pipeline);
 
-    // ===============================
-    // 🔢 COUNT TOTAL
-    // ===============================
-    const totalPipeline = [
-      { $match: matchStage },
-      { $count: "total" },
+    // COUNT PIPELINE
+    const countPipeline = [
+      { $match: baseMatch },
+
+      {
+        $lookup: {
+          from: "users",
+          localField: "owner",
+          foreignField: "_id",
+          as: "ownerData",
+        },
+      },
+      {
+        $addFields: {
+          ownerName: { $arrayElemAt: ["$ownerData.fullName", 0] },
+        },
+      },
+
+      {
+        $lookup: {
+          from: "flats",
+          localField: "flat",
+          foreignField: "_id",
+          as: "flatData",
+        },
+      },
+      {
+        $addFields: {
+          flatNumber: { $arrayElemAt: ["$flatData.flatNumber", 0] },
+        },
+      },
+
+      {
+        $lookup: {
+          from: "buildings",
+          localField: "flatData.building",
+          foreignField: "_id",
+          as: "buildingData",
+        },
+      },
+      {
+        $addFields: {
+          buildingName: { $arrayElemAt: ["$buildingData.buildingName", 0] },
+        },
+      },
     ];
-    const totalRes = await User.aggregate(totalPipeline);
+
+    if (searchTrimmed) {
+      countPipeline.push({
+        $match: {
+          $or: [
+            { rehotraID: { $regex: searchTrimmed, $options: "i" } },
+            { fullName: { $regex: searchTrimmed, $options: "i" } },
+            { phone: { $regex: searchTrimmed, $options: "i" } },
+            { ownerName: { $regex: searchTrimmed, $options: "i" } },
+            { buildingName: { $regex: searchTrimmed, $options: "i" } },
+            { flatNumber: { $regex: searchTrimmed, $options: "i" } },
+          ],
+        },
+      });
+    }
+
+    countPipeline.push({ $count: "total" });
+
+    const totalRes = await User.aggregate(countPipeline);
     const total = totalRes[0]?.total || 0;
 
     return res.json(
@@ -633,10 +668,8 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
       })
     );
   } catch (error) {
-    console.log("❌ Error getAllTenantsForAdmin:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch tenants", error.message));
+    console.log("❌ Error:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch tenants", error.message));
   }
 });
 
@@ -1542,12 +1575,16 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid tenant ID" });
     }
 
-    // Fetch Tenant with full relations
     const tenant = await Tenant.findById(tenantId)
-      .populate("flat")
-      .populate("building")
-      .populate("owner", "name phoneNumber renotraId")
-      .populate("manager", "name phoneNumber renotraId")
+      .populate({
+        path: "flat",
+        populate: {
+          path: "building",
+          model: "Building",
+        },
+      })
+      .populate("owner", "fullName phone rehotraID")
+      .populate("manager", "fullName phone rehotraID")
       .lean();
 
     if (!tenant || !tenant.flat) {
@@ -1558,27 +1595,35 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     }
 
     const flat = tenant.flat;
-    const building = tenant.building;
+    const building = flat.building;
 
-    // Latest Rent Record
     const latestRent = await Rent.findOne({ tenant: tenantId })
       .sort({ createdAt: -1 })
       .lean();
 
+    let paymentHistory = [];
+
+    if (latestRent) {
+      paymentHistory = await Payment.find({ rent: latestRent._id })
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+
     // ------------------------------------------
-    // 1️⃣ FLAT BASIC DETAILS
+    // FIXED: FLAT INFO WITH CORRECT BUILDING FIELDS
     // ------------------------------------------
     const flatInfo = {
-      flatImage: flat.flatImage,
-      flatName: `${building?.buildingName || ""} (Flat ${flat.flatNumber})`,
-      address: building?.address || "",
-      city: building?.city || "",
-      state: building?.state || "",
-      pincode: building?.pincode || "",
+      flatImage: flat.flatImage || null,
+      flatNumber: flat.flatNumber || "",
+      buildingName: building?.buildingName || "",
+      address: building?.buildingAddress || "",
+      city: building?.buildingCity || "",
+      state: building?.buildingState || "",
+      pincode: building?.buildingPinCode || "",
     };
 
     // ------------------------------------------
-    // 2️⃣ FITTINGS & FIXTURES
+    // FITTINGS
     // ------------------------------------------
     const fittings = {
       flatType: flat.flatType,
@@ -1596,21 +1641,14 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       smartTV: flat.entertainment?.smarttv || false,
     };
 
-    // ------------------------------------------
-    // 3️⃣ RENT & OTHER DETAILS  (DISCOUNT REMOVED)
-    // ------------------------------------------
     const rentDetails = {
       rentAmount: latestRent?.baseRent || tenant.rentAmount || 0,
       nextPaymentDate: latestRent?.rentDueDate || null,
       totalPayable: latestRent?.totalPayable || 0,
       advanceAmount: tenant.securityDeposit?.totalDeposit || 0,
-      oldRentalBalance: latestRent?.previousBalance || 0
-      // ❌ discount removed
+      oldRentalBalance: latestRent?.previousBalance || 0,
     };
 
-    // ------------------------------------------
-    // 4️⃣ AGREEMENT DETAILS
-    // ------------------------------------------
     const agreement = {
       startDate: tenant.conditions?.rentStartDate || tenant.leaseStart || null,
       nextAgreementDate: tenant.leaseEnd || null,
@@ -1626,9 +1664,6 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       rentIncreaseType: tenant.conditions?.rentIncreaseType,
     };
 
-    // ------------------------------------------
-    // 5️⃣ FAMILY DETAILS
-    // ------------------------------------------
     const family = {
       totalMembers: tenant.familyDetails?.length || 0,
       members: tenant.familyDetails?.map((m) => ({
@@ -1638,9 +1673,6 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       })),
     };
 
-    // ------------------------------------------
-    // FINAL RESPONSE
-    // ------------------------------------------
     return res.status(200).json({
       success: true,
       message: "Tenant flat details fetched successfully",
@@ -1650,8 +1682,10 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
         rentDetails,
         agreement,
         family,
+        paymentHistory,
       },
     });
+
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -1686,31 +1720,30 @@ const getServiceProviderDetailsById = asyncHandler(async (req, res) => {
 
     daysOfWeek.forEach((day) => {
       workingHoursFormatted[day] =
-        service.workingHours.days.includes(day)
+        service.workingHours?.days?.includes(day)
           ? `${service.workingHours.startTime} to ${service.workingHours.endTime}`
           : "N/A";
     });
 
-    // Response (Matches your UI)
+    // ⭐ FINAL RESPONSE (Images filtered as requested)
     const response = {
       profile: {
         fullName: service.fullName,
-        profileImage: service.profileImage,
+        profileImage: service.profileImage || null,   // ONLY THIS
         phoneNumber: service.phoneNumber,
         dateOfBirth: service.dateOfBirth,
         gender: service.gender,
         religion: service.religion,
         isVerified: service.isVerified,
         dateJoined: service.createdAt,
-        address: service.addressProof || null,
-        addedBy: null,   // ❗No owner/manager in schema
+        addedBy: null,  // no owner/manager relation
       },
 
       serviceDetails: {
         serviceProvided: service.serviceProvided,
         serviceType: service.serviceType,
         businessLicense: service.licenseNumber,
-        licenseImage: service.licenseNumberImage,
+        licenseImage: service.licenseNumberImage || null, // ONLY THIS
         serviceRangeKm: service.serviceRangeKm,
         serviceAreaAvailability: service.serviceAreaAvailability,
       },
@@ -1722,6 +1755,11 @@ const getServiceProviderDetailsById = asyncHandler(async (req, res) => {
 
       workingHours: workingHoursFormatted,
     };
+
+    // ❌ NOT sending:
+    // - addressProof
+    // - idProof
+    // - panCard
 
     return res.status(200).json({
       success: true,

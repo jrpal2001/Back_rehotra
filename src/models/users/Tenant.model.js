@@ -74,7 +74,7 @@ const TenantSchema = new mongoose.Schema(
     rentAmount: { type: Number },
     leaseStart: { type: Date },
     leaseEnd: { type: Date },
-    rentDueDay: { type: Number }, // rent due day (e.g., 5th of month)
+    rentDueDay: { type: Number },
 
     // 💵 Security Deposit (auto from Flat when assigned)
     securityDeposit: {
