@@ -1775,8 +1775,136 @@ const getServiceProviderDetailsById = asyncHandler(async (req, res) => {
   }
 });
 
+const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType?.toLowerCase();
 
+    // Only Admin can access
+    if (!user || userType !== "admin") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only admins can view all tolet flats."));
+    }
 
+    // Pagination and search
+    const { search = "", page = 1, limit = 10 } = req.query;
+    const currentPage = parseInt(page);
+    const perPage = parseInt(limit);
+    const searchTrimmed = search.trim();
+
+    // Build query for flats with tolet: true
+    let flatQuery = { tolet: true };
+
+    // If search provided, search in building name or flat number
+    if (searchTrimmed) {
+      // First, find buildings matching the search
+      const matchedBuildings = await Building.find({
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      }).select("_id");
+
+      const buildingIds = matchedBuildings.map(b => b._id);
+
+      // Search in either building name or flat number
+      flatQuery.$or = [
+        { building: { $in: buildingIds } },
+        { flatNumber: { $regex: searchTrimmed, $options: "i" } }
+      ];
+    }
+
+    // Get total count for pagination
+    const total = await Flat.countDocuments(flatQuery);
+    const totalPages = Math.ceil(total / perPage);
+
+    // Fetch flats with populated data
+    const flats = await Flat.find(flatQuery)
+      .populate({
+        path: "building",
+        select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode createdAt updatedAt owner",
+        populate: {
+          path: "owner",
+          select: "fullName phone email rehotraID"
+        }
+      })
+      .populate("owner", "fullName phone email rehotraID")
+      .populate("manager", "fullName phone email")
+      .populate("tenant", "fullName phone email")
+      .select("_id flatNumber flatType floorLabel floorNumber isAvailable tolet rent securityDeposit areaInSqFt layoutDetails flatImage createdAt updatedAt")
+      .sort({ updatedAt: -1 })
+      .skip((currentPage - 1) * perPage)
+      .limit(perPage)
+      .lean();
+
+    // Format response
+    const formattedFlats = flats.map(flat => ({
+      // Flat details
+      flatId: flat._id,
+      flatNumber: flat.flatNumber,
+      flatType: flat.flatType,
+      floorLabel: flat.floorLabel,
+      floorNumber: flat.floorNumber,
+      isAvailable: flat.isAvailable,
+      tolet: flat.tolet,
+      rent: flat.rent,
+      securityDeposit: flat.securityDeposit,
+      areaInSqFt: flat.areaInSqFt,
+      layoutDetails: flat.layoutDetails,
+      flatImage: flat.flatImage,
+      flatCreatedAt: flat.createdAt,
+      flatUpdatedAt: flat.updatedAt,
+
+      // Building details
+      buildingId: flat.building?._id,
+      buildingName: flat.building?.buildingName,
+      buildingImage: flat.building?.buildingImage,
+      buildingAddress: flat.building?.buildingAddress,
+      buildingCity: flat.building?.buildingCity,
+      buildingState: flat.building?.buildingState,
+      buildingPinCode: flat.building?.buildingPinCode,
+      buildingCreatedAt: flat.building?.createdAt,
+      buildingUpdatedAt: flat.building?.updatedAt,
+
+      // Owner details
+      ownerId: flat.building?.owner?._id,
+      ownerName: flat.building?.owner?.fullName,
+      ownerPhone: flat.building?.owner?.phone,
+      ownerEmail: flat.building?.owner?.email,
+      ownerRehotraID: flat.building?.owner?.rehotraID,
+
+      // Manager details (if any)
+      managerId: flat.manager?._id,
+      managerName: flat.manager?.fullName,
+      managerPhone: flat.manager?.phone,
+      managerEmail: flat.manager?.email,
+
+      // Tenant details (if any)
+      tenantId: flat.tenant?._id,
+      tenantName: flat.tenant?.fullName,
+      tenantPhone: flat.tenant?.phone,
+      tenantEmail: flat.tenant?.email,
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        formattedFlats,
+        formattedFlats.length
+          ? "All tolet flats fetched successfully"
+          : "No tolet flats found",
+        {
+          page: currentPage,
+          limit: perPage,
+          total,
+          totalPages,
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching all tolet flats for admin:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tolet flats", error.message));
+  }
+});
 
 export const adminDashboardController = {
   adminDashboard,
@@ -1796,4 +1924,5 @@ export const adminDashboardController = {
   getTenantInfoById,
   getTenantFlatDetailsForAdmin,
   getServiceProviderDetailsById,
+  getAllToletFlatsForAdmin,
 };

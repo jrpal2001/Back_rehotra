@@ -28,7 +28,7 @@ const MONTH_NAMES = [
 // });
 const managerProfile = asyncHandler(async (req, res) => {
   try {
-    const user = req.user; // from verifyJWT
+    const user = req.user;
 
     if (!user || user.role !== "Manager") {
       return res
@@ -48,15 +48,19 @@ const managerProfile = asyncHandler(async (req, res) => {
         path: "assignedProperties.flats",
         select: "flatNumber floorLabel isAvailable"
       })
-      .select("-refreshToken")
-      .lean();
+      .lean(); // no projection needed
 
     if (!manager) {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
 
-    // ⭐ ADD PROFILE IMAGE IN RESPONSE
-    manager.profilePhoto = manager.profilePhoto || manager.profileImage || null;
+    // ⭐ Convert all nullable fields → ""
+    manager.profilePhoto     = manager.profilePhoto     || "";
+    manager.idProof         = manager.idProof         || "";
+    manager.addressProof    = manager.addressProof    || "";
+    manager.panCard         = manager.panCard         || "";
+    manager.dateOfBirth     = manager.dateOfBirth     ? manager.dateOfBirth : "";
+    manager.religion        = manager.religion        || "";
 
     return res.status(200).json(
       ApiResponse.success(
@@ -64,6 +68,7 @@ const managerProfile = asyncHandler(async (req, res) => {
         "Manager profile fetched successfully"
       )
     );
+
   } catch (error) {
     console.error("❌ Error fetching manager profile:", error);
     return res
