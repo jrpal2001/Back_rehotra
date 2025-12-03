@@ -641,6 +641,47 @@ const managerbuildings = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch manager buildings", error.message));
   }
 });
+// manager's buildings list (name and id only)
+const managerbuildingslist = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role !== "Manager") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only managers can view assigned buildings"));
+    }
+
+    const buildings = await Building.find({ manager: user._id })
+      .select("_id buildingName")
+      .lean();
+
+    if (!buildings.length) {
+      return res
+        .status(200)
+        .json(
+          ApiResponse.success(
+            [],
+            "No buildings assigned to this manager"
+          )
+        );
+    }
+
+    const results = buildings.map((b) => ({
+      _id: b._id,
+      buildingName: b.buildingName,
+    }));
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(results, "Manager buildings list fetched successfully"));
+  } catch (error) {
+    console.error("❌ Error fetching manager buildings list:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch manager buildings list", error.message));
+  }
+});
 const managertenants = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1097,6 +1138,7 @@ getsecurityDeposit,
 buildingrentdashboard,
 rentdetails,
 managerbuildings,
+managerbuildingslist,
 managertenants,
 managerrentdashboard,
 managertenantsrentdetails,
