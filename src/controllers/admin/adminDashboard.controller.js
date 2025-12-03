@@ -423,6 +423,7 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
       search = "",
       page = 1,
       limit = 10,
+      isBlocked,
     } = req.query;
 
     const currentPage = parseInt(page);
@@ -430,6 +431,12 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
     const searchTrimmed = search.trim();
 
     let matchStage = { role: "Owner" };
+
+    if (isBlocked === "true") {
+      matchStage.isBlocked = true;
+    } else if (isBlocked === "false") {
+      matchStage.isBlocked = false;
+    }
 
     if (searchTrimmed) {
       matchStage.$or = [
@@ -515,6 +522,7 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
       search = "",
       page = 1,
       limit = 10,
+      isBlocked,
     } = req.query;
 
     const currentPage = parseInt(page);
@@ -525,6 +533,12 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
     let matchStage = {
       role: "Manager",
     };
+
+    if (isBlocked === "true") {
+      matchStage.isBlocked = true;
+    } else if (isBlocked === "false") {
+      matchStage.isBlocked = false;
+    }
 
     if (searchTrimmed) {
       matchStage.$or = [
@@ -632,7 +646,7 @@ const getAllManagersForAdmin = asyncHandler(async (req, res) => {
 
 const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
   try {
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const { search = "", page = 1, limit = 10, isBlocked } = req.query;
 
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
@@ -640,6 +654,12 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
 
     // Base match
     let baseMatch = { role: "Tenant" };
+
+    if (isBlocked === "true") {
+      baseMatch.isBlocked = true;
+    } else if (isBlocked === "false") {
+      baseMatch.isBlocked = false;
+    }
 
     const pipeline = [
       { $match: baseMatch },

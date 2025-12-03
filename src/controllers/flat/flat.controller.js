@@ -6,6 +6,7 @@ import Flat from "../../models/Flat.model.js";
 import Building from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
+import { Manager } from "../../models/users/Manager.model.js";
 
 // 🧠 Helper: safely parse JSON in case fields come as string (form-data from Postman)
 //
@@ -981,6 +982,170 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
   }
 });
 
+const getManagerDashboardFlats = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { buildingId } = req.params;
+    const { page = 1, limit = 10, flatNo = "" } = req.query;
+
+    // Verify user is a manager
+    if (!user || user.role !== "Manager") {
+      throw new ApiError(403, "Access denied. Only managers can access this endpoint.");
+    }
+
+    if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
+      throw new ApiError(400, "Valid building ID is required");
+    }
+
+    const building = await Building.findById(buildingId).lean();
+    if (!building) throw new ApiError(404, "Building not found");
+
+    // Get manager details
+    const manager = await Manager.findById(user._id).lean();
+    if (!manager) {
+      throw new ApiError(403, "Manager not found");
+    }
+
+    // Find the assignedProperties entry for this building
+    const assignedProp = manager.assignedProperties?.find(
+      (prop) => prop.building?.toString() === buildingId.toString()
+    );
+
+    if (!assignedProp || !assignedProp.flats?.length) {
+      // Manager has no flats assigned in this building
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            buildingName: building.buildingName,
+            buildingId: building._id,
+            occupiedFlats: [],
+            emptyFlats: [],
+          },
+          "Dashboard flat details fetched successfully",
+          {
+            currentPage: Number(page),
+            totalPages: 0,
+            totalFlats: 0,
+            limit: Number(limit),
+          }
+        )
+      );
+    }
+
+    // Build query filter - restrict to assigned flats only
+    const query = {
+      building: buildingId,
+      _id: { $in: assignedProp.flats },
+    };
+
+    if (flatNo) {
+      query.flatNumber = { $regex: flatNo, $options: "i" };
+    }
+
+    // Pagination
+    const skip = (Number(page) - 1) * Number(limit);
+    const totalFlats = await Flat.countDocuments(query);
+
+    const flats = await Flat.find(query)
+      .populate({
+        path: "tenant",
+        select: "fullName phone rentAmount rentDueDay totalMembers",
+      })
+      .populate({
+        path: "previousTenants.tenant",
+        select: "fullName",
+      })
+      .skip(skip)
+      .limit(Number(limit))
+      .lean();
+
+    const occupiedFlats = [];
+    const emptyFlats = [];
+
+    for (const flat of flats) {
+      // ---------------- OCCUPIED FLATS ----------------
+      if (flat.tenant) {
+        const latestRent = await Rent.findOne({
+          flat: flat._id,
+          tenant: flat.tenant._id,
+        })
+          .sort({ createdAt: -1 })
+          .lean();
+
+        occupiedFlats.push({
+          flatId: flat._id,
+          flatNo: flat.flatNumber || "",
+          tenantId: flat.tenant._id || "",
+          name: flat.tenant.fullName || "",
+          floor: flat.floorLabel || "",
+          rent: flat.rent || "",
+          roomType: flat.flatType || "",
+          dueDate: latestRent ? latestRent.rentDueDate : "",
+          paymentStatus: latestRent ? latestRent.paymentStatus : "",
+          rentAmount: flat.tenant.rentAmount || flat.rent || "",
+        });
+      }
+
+      // ---------------- EMPTY FLATS ----------------
+      else {
+        if (flat.previousTenants?.length > 0) {
+          const lastTenant = flat.previousTenants[flat.previousTenants.length - 1];
+
+          emptyFlats.push({
+            flatId: flat._id,
+            type: "vacated",
+            vacatedDate: lastTenant.moveOutDate || "",
+            flatNo: flat.flatNumber || "",
+            lastTenant: lastTenant.tenant?.fullName ?? "",
+            floor: flat.floorLabel || "",
+            rent: flat.rent || "",
+            roomType: flat.flatType || "",
+          });
+        } else {
+          emptyFlats.push({
+            flatId: flat._id,
+            type: "new",
+            flatNo: flat.flatNumber || "",
+            lastTenant: "",
+            floor: flat.floorLabel || "",
+            rent: flat.rent || "",
+            roomType: flat.flatType || "",
+          });
+        }
+      }
+    }
+
+    // ---------------- FIX: Always return array (never null, never empty object) ----------------
+    const finalOccupied = occupiedFlats.length > 0 ? occupiedFlats : [];
+    const finalEmpty = emptyFlats.length > 0 ? emptyFlats : [];
+
+    // Pagination meta
+    const paginationMeta = {
+      currentPage: Number(page),
+      totalPages: Math.ceil(totalFlats / Number(limit)) || 1,
+      totalFlats,
+      limit: Number(limit),
+    };
+
+    // ---------------- RETURN RESPONSE ----------------
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          buildingName: building.buildingName,
+          buildingId: building._id,
+          occupiedFlats: finalOccupied,
+          emptyFlats: finalEmpty,
+        },
+        "Dashboard flat details fetched successfully",
+        paginationMeta
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in getManagerDashboardFlats:", error);
+    return res.status(500).json(ApiResponse.error(error.message));
+  }
+});
+
 
 export const flatController = {
   getFlatTypes,
@@ -993,4 +1158,5 @@ export const flatController = {
   getFlatById,
   getFlatDetailsWithHistory,
   getDashboardAllFlats,
+  getManagerDashboardFlats,
 };

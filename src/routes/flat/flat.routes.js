@@ -27,6 +27,7 @@ router
   .patch(upload.any(), uploadManagerDocsToS3, flatController.updateFlat)
   .delete(flatController.deleteFlat);
 
+  router.get("/manager/dashboard/flats/:buildingId",flatController.getManagerDashboardFlats);
   router.get('/getFlatsByBuilding/:buildingId',commonController.getFlatsByBuilding);
   router.get('/details/:flatId', flatController.getFlatDetailsWithHistory);
   router.patch("/tolet/:id", verifyJWT, flatController.toletFlat);
