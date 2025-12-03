@@ -229,6 +229,26 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       };
     });
 
+    // ⭐ PAGINATION ⭐
+    const { page = 1, limit = 10 } = req.query; // Accept pagination via query params
+
+    const currentPage = Math.max(parseInt(page) || 1, 1);
+    const perPage = Math.max(parseInt(limit) || 10, 1);
+
+    const totalProviders = providersWithDistance.length;
+    const totalPages = Math.ceil(totalProviders / perPage);
+    const paginationInfo = {
+      page: currentPage,
+      limit: perPage,
+      totalProviders,
+      totalPages,
+    };
+
+    // Slice data for current page
+    const paginatedProviders = providersWithDistance.slice(
+      (currentPage - 1) * perPage,
+      currentPage * perPage
+    );
     // Group by distance ranges
     const grouped = {
       within5km: providersWithDistance.filter(p => p.distance.km <= 5),
@@ -236,19 +256,25 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       moreThan10km: providersWithDistance.filter(p => p.distance.km > 10)
     };
 
+
     return res.status(200).json(
-      ApiResponse.success("Nearby service providers retrieved successfully", {
-        userLocation: { latitude, longitude },
-        searchRadius: { min: minDistanceKm, max: maxDistanceKm },
-        totalProviders: providersWithDistance.length,
-        providers: providersWithDistance,
-        grouped: {
-          within5km: grouped.within5km.length,
-          within10km: grouped.within10km.length,
-          moreThan10km: grouped.moreThan10km.length
+      ApiResponse.success(
+        {
+          userLocation: { latitude, longitude },
+          searchRadius: { min: minDistanceKm, max: maxDistanceKm },
+          totalProviders: providersWithDistance.length,
+          providers: paginatedProviders,
+          groupedCount: {
+            within5km: grouped.within5km.length,
+            within10km: grouped.within10km.length,
+            moreThan10km: grouped.moreThan10km.length
+          },
         },
-        providersByRange: grouped
-      })
+        "Nearby service providers retrieved successfully",
+        {
+          pagination: paginationInfo,
+        }
+      )
     );
   } catch (error) {
     console.error("❌ Error fetching nearby service providers:", error);

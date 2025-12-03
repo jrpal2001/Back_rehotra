@@ -789,6 +789,7 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
       { $match: landSearch },
       {
         $project: {
+          _id: 1,     // ⭐ ADDED
           type: 1,
           propertyName: 1,
           address: 1,
@@ -807,6 +808,7 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
       { $match: buildingSearch },
       {
         $project: {
+          _id: 1,     // ⭐ ADDED
           type: 1,
           buildingName: 1,
           address: 1,
@@ -826,6 +828,7 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
     let combined = [
       // LAND
       ...lands.map((l) => ({
+        id: l._id,      // ⭐ ADDED
         type: "land",
         title: l.propertyName,
         address: `${l.address}, ${l.city}`,
@@ -840,6 +843,7 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
 
       // BUILDINGS
       ...buildings.map((b) => ({
+        id: b._id,      // ⭐ ADDED
         type: "building",
         title: b.buildingName,
         address: `${b.address}, ${b.city}`,
@@ -994,11 +998,14 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Owner not found"));
     }
 
+    // Helper: Convert null → ""
+    const safe = (v) => (v ? v : "");
+
     // 2️⃣ Fetch buildings
     const buildings = await Building.find({ owner: ownerId }).lean();
     const totalBuildings = buildings.length;
 
-    // 3️⃣ Fetch flats from all buildings
+    // 3️⃣ Fetch flats from buildings
     const buildingIds = buildings.map((b) => b._id);
     const flats = await Flat.find({ building: { $in: buildingIds } }).lean();
 
@@ -1014,7 +1021,7 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
       building: { $in: buildingIds },
     });
 
-    // 6️⃣ Rent Analytics → Current Month
+    // 6️⃣ Rent Analytics: Current Month
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
@@ -1037,22 +1044,25 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
     const currentMonthRentBalance =
       currentMonthTotalRent - currentMonthRentReceived;
 
-    // FINAL RESPONSE
+    // 7️⃣ FINAL RESPONSE
     return res.status(200).json(
       ApiResponse.success(
         {
           ownerProfile: {
-            name: owner.fullName,
-            email: owner.email,
-            phone: owner.phone,
-            dob: owner.dob,
-            gender: owner.gender,
-            religion: owner.religion,
-            profession: owner.profession,
-            education: owner.education,
-            address: owner.address,
-            profileImage: owner.profileImage,
-            dateJoined: owner.createdAt,
+            name: safe(owner.fullName),
+            email: safe(owner.email),
+            phone: safe(owner.phone),
+            dob: owner.dateOfBirth ? owner.dateOfBirth : "",
+            gender: safe(owner.gender),
+            religion: safe(owner.religion),
+            profession: safe(owner.profession),
+            education: safe(owner.education),
+            address: safe(owner.address),
+
+            // ⭐ FIXED → use profilePhoto
+            profilePhoto: safe(owner.profilePhoto),
+
+            dateJoined: safe(owner.createdAt),
           },
 
           buildingAnalytics: {
@@ -1208,7 +1218,7 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
     const assignedBuildings = await Building.find({ manager: managerId })
       .select("buildingName address");
 
-    // Assigned Flats Only
+    // Assigned Flats
     const flats = await Flat.find({ manager: managerId });
 
     const totalFlats = flats.length;
@@ -1216,7 +1226,7 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
     const emptyFlats = flats.filter(f => f.isAvailable).length;
     const totalTenants = flats.filter(f => f.tenant !== null).length;
 
-    // Helper to convert null → empty string
+    // Convert null → ""
     const safe = (v) => (v ? v : "");
 
     return res.json(
@@ -1228,14 +1238,11 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
             email: safe(manager.email),
             phone: safe(manager.phone),
 
-            // ⭐ FIXED IMAGE (correct model field)
-            profileImage: safe(manager.profilePhoto),
+            // ⭐ FIXED → your field is profilePhoto (not profileImage)
+            profilePhoto: safe(manager.profilePhoto),
 
             gender: safe(manager.gender),
-
-            // ⭐ FIXED DOB
             dob: manager.dateOfBirth ? manager.dateOfBirth : "",
-
             religion: safe(manager.religion),
             address: safe(manager.address),
             dateJoined: safe(manager.createdAt),
