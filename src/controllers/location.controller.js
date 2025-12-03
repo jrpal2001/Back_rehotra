@@ -146,7 +146,10 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       maxDistance, // in kilometers (e.g., 10 for 10km)
       minDistance, // optional, in kilometers
       serviceType, // optional filter by service provided
-      isVerifiedOnly // optional, show only verified providers
+      isVerifiedOnly, // optional, show only verified providers
+      minCost,
+      maxCost,
+      search,
     } = req.body;
 
     // Validate required fields
@@ -186,6 +189,34 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
 
     if (isVerifiedOnly === true) {
       query.isVerified = true;
+    }
+
+    const keyword = typeof search === "string" ? search.trim() : "";
+    if (keyword) {
+      const regex = new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      query.$or = [
+        { fullName: regex },
+        { serviceProvided: regex },
+        { serviceAreaAvailability: regex },
+      ];
+    }
+
+    if (minCost !== undefined || maxCost !== undefined) {
+      const serviceChargeFilter = {};
+      const parsedMinCost = parseFloat(minCost);
+      const parsedMaxCost = parseFloat(maxCost);
+
+      if (!Number.isNaN(parsedMinCost)) {
+        serviceChargeFilter.$gte = parsedMinCost;
+      }
+
+      if (!Number.isNaN(parsedMaxCost)) {
+        serviceChargeFilter.$lte = parsedMaxCost;
+      }
+
+      if (Object.keys(serviceChargeFilter).length) {
+        query["serviceCharges.price"] = serviceChargeFilter;
+      }
     }
 
     // Find nearby service providers

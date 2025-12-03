@@ -184,6 +184,167 @@ const adminDashboard = asyncHandler(async (req, res) => {
   }
 });
 
+const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType?.toLowerCase();
+    const { flatId } = req.params;
+
+    if (!user || userType !== "admin") {
+      return res.status(403).json(ApiResponse.error("Access denied. Only admins can view tolet flat details."));
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(flatId)) {
+      return res.status(400).json(ApiResponse.error("Invalid flat ID"));
+    }
+
+    const flat = await Flat.findOne({ _id: flatId, tolet: true })
+      .populate({
+        path: "building",
+        populate: {
+          path: "owner",
+          select: "fullName phone email profilePhoto rehotraID"
+        }
+      })
+      .populate("owner", "fullName phone email profilePhoto rehotraID")
+      .lean();
+
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Tolet flat not found"));
+    }
+
+    const sanitizeObject = (obj = {}) => {
+      if (!obj || typeof obj !== "object") return {};
+      const sanitized = {};
+      Object.entries(obj).forEach(([key, value]) => {
+        if (value === null || value === undefined) {
+          sanitized[key] = "";
+        } else if (Array.isArray(value)) {
+          sanitized[key] = value.map((item) =>
+            typeof item === "object" ? sanitizeObject(item) : item ?? ""
+          );
+        } else if (typeof value === "object") {
+          sanitized[key] = sanitizeObject(value);
+        } else {
+          sanitized[key] = value;
+        }
+      });
+      return sanitized;
+    };
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    const building = flat.building;
+    const owner = building?.owner || flat.owner;
+
+    const fittings = {
+      flatType: flat.flatType,
+      parkingSlots: Number(flat.parking) || 0,
+      furnished: flat.fullyFurnished
+        ? "Fully Furnished"
+        : flat.semiFurnished
+        ? "Semi Furnished"
+        : "Unfurnished",
+      smartLock: flat.security?.smartlock ? "Enabled" : "Disabled",
+      fans: Number(flat.appliances?.ceilingFan) || 0,
+      lights: Number(flat.appliances?.light) || 0,
+      airConditioners:
+        Number(flat.appliances?.splitAC) ||
+        Number(flat.appliances?.windowAC) ||
+        Number(flat.appliances?.airCooler) ||
+        0,
+      curtains: Number(flat.decorations?.curtains) || 0,
+      tables: Number(flat.furnitureItems?.table) || 0,
+      beds:
+        Number(flat.furnitureItems?.doubleBed) ||
+        Number(flat.furnitureItems?.singleBed) ||
+        0,
+      dustbins: Number(flat.other?.dustbin) || 0,
+      shoeRacks: Number(flat.other?.shoeRack) || 0,
+      smartTV: flat.entertainment?.smarttv ? "Included" : "Not Included",
+    };
+
+    const flatInfo = {
+      flatId: flat._id,
+      flatNumber: safe(flat.flatNumber),
+      floorLabel: safe(flat.floorLabel),
+      flatType: safe(flat.flatType),
+      areaInSqFt: Number(flat.areaInSqFt) || 0,
+      rent: Number(flat.rent) || 0,
+      securityDeposit: Number(flat.securityDeposit) || 0,
+      maintenanceCharges: Number(flat.maintenanceCharges) || 0,
+      membersAllowed: Number(flat.membersAllowed) || 0,
+      rentNegotiable: Boolean(flat.rentNegotiable),
+      isAvailable: Boolean(flat.isAvailable),
+      tolet: Boolean(flat.tolet),
+      flatImage: safe(flat.flatImage),
+    };
+
+    const buildingInfo = {
+      buildingId: building?._id,
+      buildingName: safe(building?.buildingName),
+      address: safe(building?.buildingAddress),
+      city: safe(building?.buildingCity),
+      state: safe(building?.buildingState),
+      pincode: safe(building?.buildingPinCode),
+      buildingImage: safe(building?.buildingImage),
+    };
+
+    const ownerInfo = owner
+      ? {
+          ownerId: owner._id,
+          fullName: safe(owner.fullName),
+          phone: safe(owner.phone),
+          email: safe(owner.email),
+          profilePhoto: safe(owner.profilePhoto),
+          rehotraID: safe(owner.rehotraID),
+        }
+      : {
+          ownerId: "",
+          fullName: "",
+          phone: "",
+          email: "",
+          profilePhoto: "",
+          rehotraID: "",
+        };
+
+    const preferences = flat.preferences || {};
+
+    const response = {
+      basic: flatInfo,
+      building: buildingInfo,
+      owner: ownerInfo,
+      fittings,
+      layout: sanitizeObject(flat.layoutDetails),
+      preferences: {
+        membersAllowed: Number(flat.membersAllowed) || 0,
+        religion: sanitizeObject(preferences.religion),
+        maritalStatus: sanitizeObject(preferences.maritalStatus),
+        food: sanitizeObject(preferences.food),
+      },
+      amenities: {
+        appliances: sanitizeObject(flat.appliances),
+        electronics: sanitizeObject(flat.electronnics),
+        kitchenAppliances: sanitizeObject(flat.kitchenAppliances),
+        entertainment: sanitizeObject(flat.entertainment),
+        furnitureItems: sanitizeObject(flat.furnitureItems),
+        decorations: sanitizeObject(flat.decorations),
+        security: sanitizeObject(flat.security),
+        other: sanitizeObject(flat.other),
+      },
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Tolet flat details fetched successfully"));
+  } catch (error) {
+    console.error("❌ Error fetching tolet flat details for admin:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tolet flat details", error.message));
+  }
+});
+
 const verifyServiceProvider = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { isVerified } = req.body; // expected: true/false
@@ -2004,4 +2165,5 @@ export const adminDashboardController = {
   getTenantFlatDetailsForAdmin,
   getServiceProviderDetailsById,
   getAllToletFlatsForAdmin,
+  getToletFlatDetailsForAdmin,
 };
