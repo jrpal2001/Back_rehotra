@@ -754,7 +754,17 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
           .select("flatNumber floorLabel isAvailable rent securityDeposit")
           .lean();
 
-        return { ...building, flats };
+        const occupiedFlats = flats.filter((flat) => flat.isAvailable === false);
+        const totalAssignedFlats = flats.length;
+        const vacantFlats = totalAssignedFlats - occupiedFlats.length;
+
+        return {
+          ...building,
+          totalFlats: totalAssignedFlats,
+          occupiedFlats: occupiedFlats.length,
+          vacantFlats: Math.max(vacantFlats, 0),
+          flats,
+        };
       })
     );
 

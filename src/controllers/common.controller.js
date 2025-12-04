@@ -227,10 +227,11 @@ const createRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Unauthorized. Please log in first."));
     }
 
-    if (user.role !== "Owner") {
+    const allowedCreators = ["Owner", "Manager"];
+    if (!allowedCreators.includes(user.role)) {
       return res
         .status(403)
-        .json(ApiResponse.error("Access denied. Only owners can create Rehotra IDs."));
+        .json(ApiResponse.error("Access denied. Only owners or managers can create Rehotra IDs."));
     }
 
     if (!aadharCard || !role) {
