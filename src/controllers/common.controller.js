@@ -194,9 +194,14 @@ const verifyOtp = asyncHandler(async (req, res) => {
 
     // Manager & Tenant only validate OTP
     if (role === "Manager" || role === "Tenant") {
+      const UserModel = role === "Manager" ? Manager : Tenant;
+      const user = await UserModel.findOne({ phone }).select("rehotraID");
+
+      const rehotraID = user?.rehotraID || "";
+
       return res.json(
         ApiResponse.success(
-          null,
+          { rehotraID },
           isDemoOtp
             ? "✅ Demo OTP verified successfully. Please verify the Rehotra ID."
             : "OTP verified successfully. Please verify the Rehotra ID."

@@ -159,7 +159,7 @@ const flatSchema = new Schema(
       customerId: { type: String, default: null },
     },
 
-    tolet: { type: Boolean, default: false },
+    tolet: { type: Boolean, default: true },
 
     // ⚙️ Appliances, Furniture, and Other Amenities
     appliances: {

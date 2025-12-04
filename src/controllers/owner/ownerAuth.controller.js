@@ -1432,6 +1432,8 @@ const getOccupiedflats = asyncHandler(async(req,res)=>{
   }
 });
 
+
+
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,

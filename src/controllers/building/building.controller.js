@@ -6,6 +6,7 @@ import Building from "../../models/Building.model.js";
 import { uploadManagerDocsToS3 } from "../../Middlewares/s3UploadMiddleware.js";
 import BuildingModel from "../../models/Building.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import { Tenant } from "../../models/users/Tenant.model.js";
 import FlatModel from "../../models/Flat.model.js";
 
 
@@ -896,11 +897,11 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    if (!user || !["Owner", "Manager"].includes(user.role)) {
+    if (!user || !["Owner", "Manager", "Tenant"].includes(user.role)) {
       return res.status(403).json(ApiResponse.error("Access denied"));
     }
 
-    let ownerId;
+    let ownerId = null;
 
     // Manager → get linked owner
     if (user.role === "Manager") {
@@ -908,17 +909,31 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
       if (!manager)
         return res.status(404).json(ApiResponse.error("Manager not found"));
       ownerId = manager.owner;
-    } else {
+    } else if (user.role === "Owner") {
       ownerId = user._id;
+    } else if (user.role === "Tenant") {
+      const tenant = await Tenant.findById(user._id).select("owner");
+      if (!tenant) {
+        return res.status(404).json(ApiResponse.error("Tenant not found"));
+      }
+      if (!tenant.owner) {
+        return res.status(400).json(ApiResponse.error("Tenant is not linked to any owner"));
+      }
+      ownerId = tenant.owner;
     }
 
     // -----------------------------------------------
     // 1️⃣ SEARCH buildings by buildingName
     // -----------------------------------------------
-    const matchedBuildings = await Building.find({
-      owner: ownerId,
+    const buildingQuery = {
       buildingName: { $regex: searchTrimmed, $options: "i" },
-    })
+    };
+
+    if (ownerId) {
+      buildingQuery.owner = ownerId;
+    }
+
+    const matchedBuildings = await Building.find(buildingQuery)
       .select(
         "_id buildingName buildingAddress buildingCity buildingState buildingImage createdAt updatedAt"
       )
@@ -971,11 +986,16 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
       // -----------------------------------------------
       // 2️⃣ SEARCH by flat number if no building match
       // -----------------------------------------------
-      const flats = await FlatModel.find({
-        owner: ownerId,
+      const flatQuery = {
         isAvailable: true,
         flatNumber: { $regex: searchTrimmed, $options: "i" },
-      })
+      };
+
+      if (ownerId) {
+        flatQuery.owner = ownerId;
+      }
+
+      const flats = await FlatModel.find(flatQuery)
         .populate({
           path: "building",
           select:
