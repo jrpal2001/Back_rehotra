@@ -15,7 +15,11 @@ const buildingSaleSchema = new Schema(
       ref: "User",
       required: true,
     },
-
+    propertyType: {
+      type: String,
+      enum: ["Residential", "Commercial", "Agricultural", "Industrial"],
+      
+    },
     listedByRole: {
       type: String,
       enum: ["Owner", "Tenant"],

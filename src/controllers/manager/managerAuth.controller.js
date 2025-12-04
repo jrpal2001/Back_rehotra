@@ -380,7 +380,281 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   );
 });
 
+const getManagerTotalFlats = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10 } = req.query;
 
+    if (!user || user.role !== "Manager") {
+      return res.status(403).json(ApiResponse.error("Only managers can view their flats"));
+    }
+
+    const managerRecord = await Manager.findById(user._id).select("owner").lean();
+    if (!managerRecord) {
+      return res.status(404).json(ApiResponse.error("Manager record not found"));
+    }
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    const filter = { manager: user._id };
+    const orConditions = [];
+
+    if (searchTrimmed) {
+      const buildingMatches = await BuildingModel.find({
+        owner: managerRecord.owner,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const buildingIds = buildingMatches.map((b) => b._id);
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      filter.$or = orConditions;
+    }
+
+    const total = await FlatModel.countDocuments(filter);
+
+    const flats = await FlatModel.find(filter)
+      .populate({
+        path: "building",
+        select: "_id buildingName",
+      })
+      .populate({
+        path: "tenant",
+        select: "_id fullName",
+      })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const tenantIds = flats
+      .filter((flat) => flat.tenant)
+      .map((flat) => flat.tenant._id);
+
+    const rentMap = new Map();
+    if (tenantIds.length) {
+      const rentRecords = await Rent.find({ tenant: { $in: tenantIds } })
+        .sort({ createdAt: -1 })
+        .select("tenant rentDueDate flat")
+        .lean();
+
+      rentRecords.forEach((record) => {
+        if (!rentMap.has(record.tenant.toString())) {
+          rentMap.set(record.tenant.toString(), record);
+        }
+      });
+    }
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    const list = flats.map((flat) => {
+      const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
+
+      const tenantInfo = isOccupied
+        ? {
+            tenantId: flat.tenant?._id || "",
+            tenantName: safe(flat.tenant?.fullName),
+            rentDueDate: safe(
+              rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate,
+              ""
+            ),
+          }
+        : {
+            tenantId: "",
+            tenantName: "",
+            rentDueDate: "",
+          };
+
+      const buildingInfo = flat.building
+        ? {
+            buildingId: flat.building._id,
+            buildingName: safe(flat.building.buildingName),
+          }
+        : {
+            buildingId: "",
+            buildingName: "",
+          };
+
+      return {
+        flatId: flat._id,
+        flatNumber: safe(flat.flatNumber),
+        roomType: safe(flat.flatType),
+        status: isOccupied ? "Occupied" : "Vacant",
+        floorNumber: safe(flat.floorNumber, 0),
+        floorLabel: safe(flat.floorLabel),
+        building: buildingInfo,
+        tenant: tenantInfo,
+      };
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Assigned flats fetched successfully", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager flats:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flats", error.message));
+  }
+});
+
+const getOccupiedmanagerflats = asyncHandler(async(req,res)=>{
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10 } = req.query;
+
+    if (!user || user.role !== "Manager") {
+      return res.status(403).json(ApiResponse.error("Only managers can view occupied flats"));
+    }
+
+    const managerRecord = await Manager.findById(user._id).select("owner").lean();
+    if (!managerRecord) {
+      return res.status(404).json(ApiResponse.error("Manager record not found"));
+    }
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    const filter = { manager: user._id, isAvailable: false };
+    const orConditions = [];
+
+    if (searchTrimmed) {
+      const buildingMatches = await BuildingModel.find({
+        owner: managerRecord.owner,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const buildingIds = buildingMatches.map((b) => b._id);
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+
+      const tenantMatches = await Tenant.find({
+        owner: managerRecord.owner,
+        fullName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const tenantIds = tenantMatches.map((t) => t._id);
+      if (tenantIds.length) {
+        orConditions.push({ tenant: { $in: tenantIds } });
+      }
+
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      filter.$or = orConditions;
+    }
+
+    const total = await FlatModel.countDocuments(filter);
+
+    const flats = await FlatModel.find(filter)
+      .populate({
+        path: "building",
+        select: "_id buildingName floors owner",
+        populate: {
+          path: "owner",
+          select: "_id fullName",
+        },
+      })
+      .populate({
+        path: "tenant",
+        select: "_id fullName",
+      })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const flatIds = flats.map((flat) => flat._id);
+
+    const rentRecords = await Rent.find({ flat: { $in: flatIds } })
+      .sort({ createdAt: -1 })
+      .select("flat rentDueDate totalPayable paymentStatus")
+      .lean();
+
+    const rentMap = new Map();
+    rentRecords.forEach((record) => {
+      const flatId = record.flat?.toString();
+      if (flatId && !rentMap.has(flatId)) {
+        rentMap.set(flatId, record);
+      }
+    });
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    const list = flats.map((flat) => {
+      const rentInfo = rentMap.get(flat._id.toString());
+      const floorMeta = flat.building?.floors?.find(
+        (floor) => floor.floorNumber === flat.floorNumber
+      );
+
+      return {
+        flatId: flat._id,
+        flatNumber: safe(flat.flatNumber),
+        roomType: safe(flat.flatType),
+        floorNumber: safe(flat.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
+        floorId: floorMeta?._id || "",
+        building: {
+          buildingId: flat.building?._id || "",
+          buildingName: safe(flat.building?.buildingName),
+        },
+        owner: {
+          ownerId: flat.building?.owner?._id || "",
+          ownerName: safe(flat.building?.owner?.fullName),
+        },
+        tenant: {
+          tenantId: flat.tenant?._id || "",
+          tenantName: safe(flat.tenant?.fullName),
+        },
+        rent: {
+          dueDate: safe(rentInfo?.rentDueDate),
+          amount: safe(rentInfo?.totalPayable, 0),
+          paymentStatus: safe(rentInfo?.paymentStatus),
+        },
+      };
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Manager occupied flats fetched successfully", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager occupied flats:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch occupied flats", error.message));
+  }
+});
 
 export const managerAuthController = {
   // managerLogin,
@@ -389,4 +663,6 @@ export const managerAuthController = {
   managerDeleteProfile,
   getManagerResponsibilities,
   getManagerDashboard,
+  getManagerTotalFlats,
+  getOccupiedmanagerflats,
 };

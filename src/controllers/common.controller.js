@@ -318,9 +318,27 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     // Get user model
     const UserModel = normalizedRole === "manager" ? Manager : Tenant;
 
-    const user = await UserModel.findOne({
+    let userQuery = UserModel.findOne({
       rehotraID: rehotraID.trim()
     }).select("-refreshToken -__v");
+
+    if (normalizedRole === "manager") {
+      userQuery = userQuery
+        .populate({
+          path: "owner",
+          select: "_id fullName",
+        })
+        .populate({
+          path: "assignedProperties.building",
+          select: "_id buildingName floors",
+        })
+        .populate({
+          path: "assignedProperties.flats",
+          select: "_id flatNumber floorNumber floorLabel building",
+        });
+    }
+
+    const user = await userQuery;
 
     if (!user) {
       return res.status(404).json(ApiResponse.error(`${normalizedRole} record not found for this Rehotra ID`));
@@ -333,6 +351,15 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Your account is blocked. Please contact the admin."));
     }
 
+    // 🔄 Refresh quick stats for managers so counts are accurate
+    if (normalizedRole === "manager" && typeof user.updateManagerStats === "function") {
+      try {
+        await user.updateManagerStats();
+      } catch (statsError) {
+        console.error("⚠️ Failed to refresh manager stats:", statsError);
+      }
+    }
+
     // Generate tokens only if NOT blocked
     const accessToken = user.generateAccessToken();
     const refreshToken = user.generateRefreshToken();
@@ -341,15 +368,95 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     user.refreshToken = refreshToken;
     await user.save();
 
-    const cleanUser = user.toObject();
+    const cleanUser = user.toObject({ virtuals: true });
     delete cleanUser.refreshToken;
 
     cleanUser.profilePhoto = cleanUser.profilePhoto || "";
+    cleanUser.lastLogin = cleanUser.lastLogin || "";
 
     const responseData = {
       [normalizedRole]: cleanUser,
       accessToken,
     };
+
+    if (normalizedRole === "manager") {
+      const managerResponsibilities = { ...(cleanUser.responsibilities || {}) };
+      delete cleanUser.responsibilities;
+      if (cleanUser.owner && typeof cleanUser.owner === "object") {
+        cleanUser.ownerId = cleanUser.owner._id || "";
+        cleanUser.ownerName = cleanUser.owner.fullName || "";
+        delete cleanUser.owner;
+      }
+      if (cleanUser.assignedProperties) {
+        delete cleanUser.assignedProperties;
+      }
+
+      const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+      const ownerInfo = user.owner
+        ? {
+            ownerId: user.owner._id,
+            ownerName: safe(user.owner.fullName),
+          }
+        : {
+            ownerId: "",
+            ownerName: "",
+          };
+
+      const uniqueBuildingIds = new Set();
+      const uniqueFlatIds = new Set();
+
+      const buildingSummaries = (user.assignedProperties || []).map((prop) => {
+        const building = prop.building || {};
+        const floorsMeta = Array.isArray(building.floors) ? building.floors : [];
+
+        const floorsMap = {};
+
+        (prop.flats || []).forEach((flatDoc) => {
+          const floorNumber = flatDoc.floorNumber ?? 0;
+          const floorLabel = flatDoc.floorLabel || floorsMeta.find((f) => f.floorNumber === floorNumber)?.floorLabel || `Floor ${floorNumber}`;
+          const floorId = floorsMeta.find((f) => f.floorNumber === floorNumber)?._id || "";
+
+          if (!floorsMap[floorNumber]) {
+            floorsMap[floorNumber] = {
+              floorId,
+              floorNumber,
+              floorLabel,
+              flats: [],
+            };
+          }
+
+          floorsMap[floorNumber].flats.push({
+            flatId: flatDoc._id,
+            flatNumber: safe(flatDoc.flatNumber),
+          });
+
+          if (flatDoc._id) {
+            uniqueFlatIds.add(flatDoc._id.toString());
+          }
+        });
+
+        if (building._id) {
+          uniqueBuildingIds.add(building._id.toString());
+        }
+
+        return {
+          buildingId: building._id || "",
+          buildingName: safe(building.buildingName),
+          responsibilities: managerResponsibilities,
+          floors: Object.values(floorsMap).sort((a, b) => a.floorNumber - b.floorNumber),
+        };
+      });
+
+      // Reflect real counts from current assignment snapshot
+      cleanUser.buildingCount = uniqueBuildingIds.size || cleanUser.managedBuildings?.length || 0;
+      cleanUser.flatCount = uniqueFlatIds.size || cleanUser.managedFlats?.length || 0;
+
+      responseData.managerMeta = {
+        owner: ownerInfo,
+        assignedBuildings: buildingSummaries,
+      };
+    }
 
     return res.json(
       ApiResponse.success(

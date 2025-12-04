@@ -53,10 +53,12 @@ router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCre
 
 router.route("/owner/profile/:id").patch(upload.any(), uploadManagerDocsToS3, validateOwnerEditProfile,
     ownerAuthController.ownerEditProfile ).delete(ownerAuthController.ownerDeleteProfile);
-router.get("/:buildingId/flats",verifyJWT,ownerAuthController.getallflatbybuilding);
+router.get('/owner/flats', ownerAuthController.gettotalflats);
+router.get('/owner/flats/occupied', ownerAuthController.getOccupiedflats);
 router.post('/owner/assign-property', ownerAuthController.assignPropertyToManager);
 router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
+router.get('/owner/assigned-flats', ownerAuthController.getassignesdflats);
 router.post('/owner/flat/assignTenant', commonController.assignTenant);
 router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
@@ -73,12 +75,17 @@ router.delete('/owner/flat/expense/:expenseId', commonController.deleteFlatExpen
 // Manager Routes (Protected)
 router.get('/manager/profile', managerAuthController.managerProfile);
 router.get('/manager/dashboard', managerAuthController.getManagerDashboard)
+router.get('/manager/flats', managerAuthController.getManagerTotalFlats);
+router.get('/manager/flats/occupied', managerAuthController.getOccupiedmanagerflats);
 router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', commonController.assignTenant);
 router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
+
+// Shared building flats lookup (keep after specific /owner /manager routes)
+router.get("/:buildingId/flats",verifyJWT,ownerAuthController.getallflatbybuilding);
 
 // 💰 Manager Flat Expense Routes
 router.get('/manager/flat/service-types', commonController.getServiceTypes);

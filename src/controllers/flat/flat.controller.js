@@ -748,117 +748,6 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
   }
 });
 
-// const getFlatsSummary = asyncHandler(async (req, res) => {
-//   try {
-//     const { buildingId } = req.params;
-
-//     // Validate buildingId
-//     if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
-//       throw new ApiError(400, "Valid building ID is required");
-//     }
-
-//     // Fetch building details
-//     const building = await Building.findById(buildingId);
-//     if (!building) {
-//       throw new ApiError(404, "Building not found");
-//     }
-
-//     // Fetch all flats for the building
-//     const flats = await Flat.find({ building: buildingId })
-//       .populate({
-//         path: "tenant",
-//         select: "name phone rentAmount rentDueDay totalMembers",
-//       })
-//       .populate({
-//         path: "previousTenants.tenant",
-//         select: "name",
-//       })
-//       .lean();
-
-//     // Import Rent model
-//     const Rent = mongoose.model("Rent");
-
-//     // Separate occupied and empty flats
-//     const occupiedFlats = [];
-//     const emptyFlats = [];
-
-//     for (const flat of flats) {
-//       if (flat.tenant && !flat.isAvailable) {
-//         // Occupied flat - fetch latest rent record
-//         const latestRent = await Rent.findOne({
-//           flat: flat._id,
-//           tenant: flat.tenant._id,
-//         })
-//           .sort({ createdAt: -1 })
-//           .lean();
-
-//         occupiedFlats.push({
-//           flatNo: flat.flatNumber,
-//           name: flat.tenant.name,
-//           floor: flat.floorLabel || flat.floorNumber,
-//           rent: flat.rent,
-//           roomType: flat.flatType,
-//           dueDate: latestRent ? latestRent.rentDueDate : null,
-//           paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
-//         });
-//       } else {
-//         // Empty flat
-//         // Check if there was a previous tenant in previousTenants array
-//         if (flat.previousTenants && flat.previousTenants.length > 0) {
-//           // Get the last previous tenant (most recent)
-//           const lastPreviousTenant = flat.previousTenants[flat.previousTenants.length - 1];
-          
-//           // Vacated flat
-//           emptyFlats.push({
-//             type: "vacated",
-//             vacatedDate: lastPreviousTenant.moveOutDate,
-//             doorNo: flat.flatNumber,
-//             lastTenant: lastPreviousTenant.tenant?.name || "N/A",
-//             floor: flat.floorLabel || flat.floorNumber,
-//             rent: flat.rent,
-//             roomType: flat.flatType,
-//           });
-//         } else {
-//           // New flat (never occupied)
-//           emptyFlats.push({
-//             type: "new",
-//             doorNo: flat.flatNumber,
-//             lastTenant: "N/A",
-//             floor: flat.floorLabel || flat.floorNumber,
-//             rent: flat.rent,
-//             roomType: flat.flatType,
-//           });
-//         }
-//       }
-//     }
-
-//     // Response data
-//     const responseData = {
-//       buildingName: building.buildingName,
-//       occupiedFlats,
-//       emptyFlats,
-//     };
-
-//     return res
-//       .status(200)
-//       .json(
-//         ApiResponse.success(
-//           responseData,
-//           "Flats summary fetched successfully"
-//         )
-//       );
-//   } catch (error) {
-//     console.error("❌ Error in getFlatsSummary:", error);
-//     return res
-//       .status(error.statusCode || 500)
-//       .json(
-//         ApiResponse.error(
-//           error.message || "Failed to fetch flats summary",
-//           error.message
-//         )
-//       );
-//   }
-// });
 
 const getDashboardAllFlats = asyncHandler(async (req, res) => {
   try {
@@ -1145,7 +1034,10 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error(error.message));
   }
 });
-
+ 
+const getownertotalflat =asyncHandler(async (req, res) => {
+    
+});
 
 export const flatController = {
   getFlatTypes,
@@ -1159,4 +1051,5 @@ export const flatController = {
   getFlatDetailsWithHistory,
   getDashboardAllFlats,
   getManagerDashboardFlats,
+  getownertotalflat,
 };

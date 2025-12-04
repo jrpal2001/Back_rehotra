@@ -863,29 +863,50 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
 
 const getAllServiceProviders = asyncHandler(async (req, res) => {
   try {
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const {
+      search = "",
+      page = 1,
+      limit = 10,
+      serviceProvided,
+      isVerified,
+    } = req.query;
 
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
+    const filters = [];
 
-    // MATCH stage
-    let matchStage = {};
+    if (serviceProvided?.trim()) {
+      filters.push({ serviceProvided: serviceProvided.trim() });
+    }
+
+    if (typeof isVerified !== "undefined" && isVerified !== "") {
+      const normalized = isVerified.toString().toLowerCase();
+      if (["true", "false"].includes(normalized)) {
+        filters.push({ isVerified: normalized === "true" });
+      }
+    }
 
     if (searchTrimmed) {
-      matchStage.$or = [
+      const lowerSearch = searchTrimmed.toLowerCase();
+      const orConditions = [
         { fullName: { $regex: searchTrimmed, $options: "i" } },
         { phoneNumber: { $regex: searchTrimmed, $options: "i" } },
         { serviceProvided: { $regex: searchTrimmed, $options: "i" } },
-        {
-          isVerified:
-            searchTrimmed.toLowerCase() === "verified"
-              ? true
-              : searchTrimmed.toLowerCase() === "not verified"
-              ? false
-              : undefined,
-        },
       ];
+
+      if (["verified", "not verified"].includes(lowerSearch)) {
+        orConditions.push({ isVerified: lowerSearch === "verified" });
+      }
+
+      filters.push({ $or: orConditions });
+    }
+
+    let matchStage = {};
+    if (filters.length === 1) {
+      matchStage = filters[0];
+    } else if (filters.length > 1) {
+      matchStage = { $and: filters };
     }
 
     const pipeline = [
@@ -938,40 +959,98 @@ const getAllServiceProviders = asyncHandler(async (req, res) => {
 
 const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
   try {
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const { search = "", page = 1, limit = 10, propertyType, timeRange } = req.query;
 
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    let landSearch = {};
-    let buildingSearch = {};
+    const landFilters = [];
+    const buildingFilters = [];
+
+    if (propertyType?.trim()) {
+      const typeFilter = propertyType.trim();
+      landFilters.push({ propertyType: typeFilter });
+      buildingFilters.push({ propertyType: typeFilter });
+    }
+
+    if (timeRange?.trim()) {
+      const normalizedRange = timeRange.trim().toLowerCase();
+      const now = new Date();
+      let fromDate = null;
+
+      switch (normalizedRange) {
+        case "1day":
+        case "1-day":
+        case "day":
+        case "24h":
+          fromDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+          break;
+        case "1week":
+        case "1-week":
+        case "week":
+        case "7d":
+        case "7days":
+          fromDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+          break;
+        case "1month":
+        case "1-month":
+        case "month":
+        case "30d":
+        case "30days":
+          fromDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+          break;
+        default:
+          break;
+      }
+
+      if (fromDate) {
+        const dateFilter = { lastUpdated: { $gte: fromDate } };
+        landFilters.push(dateFilter);
+        buildingFilters.push(dateFilter);
+      }
+    }
 
     if (searchTrimmed) {
-      landSearch = {
+      landFilters.push({
         $or: [
           { propertyName: { $regex: searchTrimmed, $options: "i" } },
           { address: { $regex: searchTrimmed, $options: "i" } },
           { city: { $regex: searchTrimmed, $options: "i" } },
         ],
-      };
+      });
 
-      buildingSearch = {
+      buildingFilters.push({
         $or: [
           { buildingName: { $regex: searchTrimmed, $options: "i" } },
           { address: { $regex: searchTrimmed, $options: "i" } },
           { city: { $regex: searchTrimmed, $options: "i" } },
         ],
-      };
+      });
     }
+
+    const landMatch =
+      landFilters.length === 0
+        ? {}
+        : landFilters.length === 1
+        ? landFilters[0]
+        : { $and: landFilters };
+
+    const buildingMatch =
+      buildingFilters.length === 0
+        ? {}
+        : buildingFilters.length === 1
+        ? buildingFilters[0]
+        : { $and: buildingFilters };
 
     // ================================ LAND ================================
     const lands = await LandSell.aggregate([
-      { $match: landSearch },
+      { $match: landMatch },
       {
         $project: {
           _id: 1,     // ⭐ ADDED
           type: 1,
+          propertyType: 1,
           propertyName: 1,
           address: 1,
           city: 1,
@@ -986,11 +1065,12 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
 
     // ================================ BUILDINGS ================================
     const buildings = await BuildingSale.aggregate([
-      { $match: buildingSearch },
+      { $match: buildingMatch },
       {
         $project: {
           _id: 1,     // ⭐ ADDED
           type: 1,
+          propertyType: 1,
           buildingName: 1,
           address: 1,
           city: 1,
@@ -1011,6 +1091,7 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
       ...lands.map((l) => ({
         id: l._id,      // ⭐ ADDED
         type: "land",
+        propertyType: l.propertyType || null,
         title: l.propertyName,
         address: `${l.address}, ${l.city}`,
         price: l.totalPrice,
@@ -1026,6 +1107,7 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
       ...buildings.map((b) => ({
         id: b._id,      // ⭐ ADDED
         type: "building",
+        propertyType: b.propertyType || null,
         title: b.buildingName,
         address: `${b.address}, ${b.city}`,
         totalFloors: b.totalFloors,
@@ -1283,6 +1365,7 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
     // Fetch building
     const building = await Building.findById(buildingId)
       .populate("owner", "fullName phone email profileImage address")
+      .populate("manager", "fullName phone email profilePhoto address rehotraID")
       .lean();
 
     if (!building) {
@@ -1366,6 +1449,15 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
             profileImage: building.owner?.profileImage,
             address: building.owner?.address,
           },
+
+          managerInfo: building.manager ? {
+            name: building.manager.fullName,
+            phone: building.manager.phone,
+            email: building.manager.email,
+            profilePhoto: building.manager.profilePhoto,
+            address: building.manager.address,
+            rehotraID: building.manager.rehotraID,
+          } : null,
 
           floors,
         },
@@ -1468,7 +1560,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
     const { managerId } = req.params;
 
     // Validate manager
-    const manager = await Manager.findById(managerId).select("_id owner");
+    const manager = await Manager.findById(managerId).select("_id owner assignedProperties");
     if (!manager) {
       return res
         .status(404)
@@ -1495,15 +1587,97 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
     const total = await Building.countDocuments(buildingsQuery);
 
     const buildings = await Building.find(buildingsQuery)
-      .select("buildingName address totalFlats occupiedFlats emptyFlats buildingImage")
+      .select("buildingName address buildingImage")
       .skip(skip)
       .limit(limit);
 
+    // Map of assigned flats per building from manager record
+    const assignedFlatMap = new Map(); // buildingId -> Set(flatIds)
+    const assignedFlatIdsSet = new Set();
+
+    (manager.assignedProperties || []).forEach((prop) => {
+      if (!prop.building) return;
+
+      const buildingKey = prop.building.toString();
+      const existingSet = assignedFlatMap.get(buildingKey) || new Set();
+
+      (prop.flats || []).forEach((flatId) => {
+        if (!flatId) return;
+        const flatKey = flatId.toString();
+        existingSet.add(flatKey);
+        assignedFlatIdsSet.add(flatKey);
+      });
+
+      assignedFlatMap.set(buildingKey, existingSet);
+    });
+
+    // Gather assigned flat stats per building (only flats managed by this manager)
+    const buildingIds = buildings.map((b) => b._id);
+    const flatStatsMap = new Map();
+
+    const buildingObjectIds = buildingIds.map((id) => new mongoose.Types.ObjectId(id));
+    const assignedFlatObjectIds = Array.from(assignedFlatIdsSet).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+
+    const matchStage = assignedFlatObjectIds.length > 0
+      ? {
+          _id: { $in: assignedFlatObjectIds },
+          building: { $in: buildingObjectIds },
+        }
+      : {
+          manager: new mongoose.Types.ObjectId(managerId),
+          building: { $in: buildingObjectIds },
+        };
+
+    if (buildingIds.length > 0) {
+      const stats = await Flat.aggregate([
+        {
+          $match: matchStage,
+        },
+        {
+          $group: {
+            _id: "$building",
+            total: { $sum: 1 },
+            occupied: {
+              $sum: {
+                $cond: [{ $eq: ["$isAvailable", false] }, 1, 0],
+              },
+            },
+            empty: {
+              $sum: {
+                $cond: [{ $eq: ["$isAvailable", true] }, 1, 0],
+              },
+            },
+          },
+        },
+      ]);
+
+      stats.forEach((stat) => {
+        flatStatsMap.set(stat._id.toString(), {
+          total: stat.total || 0,
+          occupied: stat.occupied || 0,
+          empty: stat.empty || 0,
+        });
+      });
+    }
+
     // Format Response
-    const buildingList = buildings.map(b => {
-      const total = b.totalFlats || 0;
-      const occupied = b.occupiedFlats || 0;
-      const empty = b.emptyFlats || 0;
+    const buildingList = buildings.map((b) => {
+      const buildingKey = b._id.toString();
+      const stats = flatStatsMap.get(buildingKey) || {
+        total: 0,
+        occupied: 0,
+        empty: 0,
+      };
+
+      const assignedSet = assignedFlatMap.get(buildingKey);
+      const fallbackTotal = assignedSet ? assignedSet.size : 0;
+      const total = stats.total > 0 ? stats.total : fallbackTotal;
+      const occupied = total > 0 ? Math.min(stats.occupied || 0, total) : 0;
+      const empty = total > 0
+        ? Math.min(stats.empty || Math.max(total - occupied, 0), total - occupied)
+        : 0;
 
       return {
         buildingId: b._id,
@@ -1514,7 +1688,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
         occupiedUnits: occupied,
         emptyUnits: empty,
         occupiedPercent: total ? ((occupied / total) * 100).toFixed(1) : "0",
-        emptyPercent: total ? ((empty / total) * 100).toFixed(1) : "0"
+        emptyPercent: total ? ((empty / total) * 100).toFixed(1) : "0",
       };
     });
 
@@ -2048,13 +2222,43 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
     }
 
     // Pagination and search
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const { search = "", page = 1, limit = 10, letter } = req.query;
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
     // Build query for flats with tolet: true
     let flatQuery = { tolet: true };
+    const orConditions = [];
+
+    // Alphabet letter filter (A-Z)
+    if (letter?.trim()) {
+      const letterChar = letter.trim()[0];
+      if (/^[a-z]$/i.test(letterChar)) {
+        const letterRegex = new RegExp(`^${letterChar}`, "i");
+        const letterBuildings = await Building.find({
+          buildingName: { $regex: letterRegex },
+        }).select("_id");
+        const letterBuildingIds = letterBuildings.map((b) => b._id);
+
+        if (!letterBuildingIds.length) {
+          return res.status(200).json(
+            ApiResponse.success(
+              [],
+              "No tolet flats found",
+              {
+                page: currentPage,
+                limit: perPage,
+                total: 0,
+                totalPages: 0,
+              }
+            )
+          );
+        }
+
+        flatQuery.building = { $in: letterBuildingIds };
+      }
+    }
 
     // If search provided, search in building name or flat number
     if (searchTrimmed) {
@@ -2066,10 +2270,14 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
       const buildingIds = matchedBuildings.map(b => b._id);
 
       // Search in either building name or flat number
-      flatQuery.$or = [
-        { building: { $in: buildingIds } },
-        { flatNumber: { $regex: searchTrimmed, $options: "i" } }
-      ];
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      flatQuery.$or = orConditions;
     }
 
     // Get total count for pagination
