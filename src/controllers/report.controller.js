@@ -586,8 +586,23 @@ const managerbuildings = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. Only managers can view assigned buildings"));
     }
 
+    const managerDoc = await Manager.findById(user._id)
+      .select("assignedProperties")
+      .lean();
+
+    const assignedFlatMap = new Map(); // buildingId -> Set(flatIds)
+    (managerDoc?.assignedProperties || []).forEach((prop) => {
+      if (!prop.building) return;
+      const buildingKey = prop.building.toString();
+      const existing = assignedFlatMap.get(buildingKey) || new Set();
+      (prop.flats || []).forEach((flatId) => {
+        if (flatId) existing.add(flatId.toString());
+      });
+      assignedFlatMap.set(buildingKey, existing);
+    });
+
     const buildings = await Building.find({ manager: user._id })
-      .select("_id buildingName buildingCity buildingAddress totalFlats occupiedFlats vacantFlats owner manager")
+      .select("_id buildingName buildingCity buildingAddress owner manager")
       .lean();
 
     if (!buildings.length) {
@@ -612,9 +627,32 @@ const managerbuildings = asyncHandler(async (req, res) => {
 
     const results = await Promise.all(
       buildings.map(async (b) => {
+        const buildingKey = b._id.toString();
+        const assignedFlatIds = Array.from(assignedFlatMap.get(buildingKey) || []);
+        const assignedFlatObjectIds = assignedFlatIds.map((id) => new mongoose.Types.ObjectId(id));
+
+        const flatFilter = {
+          building: b._id,
+          manager: user._id,
+        };
+
+        if (assignedFlatObjectIds.length > 0) {
+          flatFilter._id = { $in: assignedFlatObjectIds };
+        }
+
+        const flats = await Flat.find(flatFilter)
+          .select("isAvailable")
+          .lean();
+
+        const totalFlats = flats.length;
+        const occupiedFlats = flats.filter((flat) => flat.isAvailable === false).length;
+        const emptyFlats = totalFlats - occupiedFlats;
+
         const totalTenants = await Tenant.countDocuments({
           building: b._id,
           isActiveTenant: true,
+          manager: user._id,
+          flat: { $in: assignedFlatObjectIds.length ? assignedFlatObjectIds : flats.map((f) => f._id) },
         });
 
         return {
@@ -622,9 +660,9 @@ const managerbuildings = asyncHandler(async (req, res) => {
           buildingName: b.buildingName,
           buildingCity: b.buildingCity,
           buildingAddress: b.buildingAddress,
-          totalFlats: b.totalFlats,
-          occupiedFlats: b.occupiedFlats,
-          emptyFlats: b.vacantFlats,
+          totalFlats,
+          occupiedFlats,
+          emptyFlats: Math.max(emptyFlats, 0),
           totalTenants,
           owner: ownerMap[b.owner?.toString()] || null,
         };
@@ -784,11 +822,26 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
     const limit = req.query.limit ? Math.max(1, parseInt(req.query.limit, 10)) : 10;
     const skip = (page - 1) * limit;
 
+    const managerDoc = await Manager.findById(user._id)
+      .select("assignedProperties")
+      .lean();
+
+    const assignedFlatMap = new Map(); // buildingId -> Set(flatIds)
+    (managerDoc?.assignedProperties || []).forEach((prop) => {
+      if (!prop.building) return;
+      const buildingKey = prop.building.toString();
+      const existing = assignedFlatMap.get(buildingKey) || new Set();
+      (prop.flats || []).forEach((flatId) => {
+        if (flatId) existing.add(flatId.toString());
+      });
+      assignedFlatMap.set(buildingKey, existing);
+    });
+
     const buildingFilter = { manager: user._id };
     const totalBuildingsCount = await Building.countDocuments(buildingFilter);
 
     const buildings = await Building.find(buildingFilter)
-      .select("_id buildingName totalFlats occupiedFlats vacantFlats")
+      .select("_id buildingName")
       .sort({ buildingName: 1 })
       .skip(skip)
       .limit(limit)
@@ -830,25 +883,39 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
     // 4️⃣ Process each building to get rent data (only for manager's assigned flats)
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
-        // Get only flats assigned to this manager in this building
-        const flats = await Flat.find({ 
+        const buildingKey = building._id.toString();
+        const assignedFlatIds = Array.from(assignedFlatMap.get(buildingKey) || []);
+        const assignedFlatObjectIds = assignedFlatIds.map((id) => new mongoose.Types.ObjectId(id));
+
+        const flatFilter = {
           building: building._id,
-          manager: user._id 
-        }).lean();
+          manager: user._id,
+        };
+
+        if (assignedFlatObjectIds.length > 0) {
+          flatFilter._id = { $in: assignedFlatObjectIds };
+        }
+
+        // Get only flats assigned to this manager in this building
+        const flats = await Flat.find(flatFilter).lean();
         
         const totalFlats = flats.length;
         const occupiedFlats = flats.filter(f => !f.isAvailable).length;
         const emptyFlats = totalFlats - occupiedFlats;
 
         // Get rent records only for flats assigned to this manager
-        const flatIds = flats.map(f => f._id);
-        const rentRecords = await Rent.find({
+        const rentFilter = {
           building: building._id,
-          flat: { $in: flatIds },
           manager: user._id,
           month: requestedMonth,
-          year: requestedYear
-        }).lean();
+          year: requestedYear,
+        };
+
+        if (assignedFlatObjectIds.length > 0) {
+          rentFilter.flat = { $in: assignedFlatObjectIds };
+        }
+
+        const rentRecords = await Rent.find(rentFilter).lean();
 
         // Calculate total rent for this month
         const totalRentThisMonth = rentRecords.reduce((sum, rent) => sum + rent.totalPayable, 0);
