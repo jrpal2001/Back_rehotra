@@ -55,6 +55,10 @@ router.route("/owner/profile/:id").patch(upload.any(), uploadManagerDocsToS3, va
     ownerAuthController.ownerEditProfile ).delete(ownerAuthController.ownerDeleteProfile);
 router.get('/owner/flats', ownerAuthController.gettotalflats);
 router.get('/owner/flats/occupied', ownerAuthController.getOccupiedflats);
+router.get('/owner/flats/empty', buildingController.getOwnerEmptyflats);
+router.get('/owner/flats/rents', ownerAuthController.getTotalflatrents);
+router.get('/owner/flats/rents/received', ownerAuthController.getOwnerReceivedflatrents);
+router.get('/owner/flats/rents/pending', ownerAuthController.getOwnernotpaidflatrents);
 router.post('/owner/assign-property', ownerAuthController.assignPropertyToManager);
 router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
@@ -77,6 +81,10 @@ router.get('/manager/profile', managerAuthController.managerProfile);
 router.get('/manager/dashboard', managerAuthController.getManagerDashboard)
 router.get('/manager/flats', managerAuthController.getManagerTotalFlats);
 router.get('/manager/flats/occupied', managerAuthController.getOccupiedmanagerflats);
+router.get('/manager/flats/empty', managerAuthController.getManagerEmptyflats);
+router.get('/manager/flats/rents', managerAuthController.getManagerTotalflatrents);
+router.get('/manager/flats/rents/received', managerAuthController.getManagerReceivedflatrents);
+router.get('/manager/flats/rents/pending', managerAuthController.getManagernotpaidflatrents);
 router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);

@@ -1157,7 +1157,131 @@ const getOwnerBuildingsList = asyncHandler(async (req, res) => {
   }
 });
 
+const getOwnerEmptyflats = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
 
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Only owners can view empty flats"));
+    }
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    const filter = { owner: user._id, isAvailable: true };
+
+    // Add month/year filter if provided
+    if (month && year) {
+      const selectedMonth = parseInt(month, 10);
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, selectedMonth - 1, 1);
+      const endDate = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    } else if (year) {
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, 0, 1);
+      const endDate = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    }
+    const orConditions = [];
+
+    if (searchTrimmed) {
+      const buildingMatches = await Building.find({
+        owner: user._id,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const buildingIds = buildingMatches.map((b) => b._id);
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      filter.$or = orConditions;
+    }
+
+    const total = await FlatModel.countDocuments(filter);
+
+    const flats = await FlatModel.find(filter)
+      .populate({
+        path: "building",
+        select: "_id buildingName floors",
+      })
+      .populate({
+        path: "manager",
+        select: "_id fullName",
+      })
+      .sort({ updatedAt: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    // Helper to get BHK label
+    const getBhkLabel = (flat) => {
+      if (flat.flatType === "1RK") return "1 RK";
+      if (flat.flatType === "BHK") {
+        const count = flat?.layoutDetails?.bedroomCount || 1;
+        return `${count} BHK`;
+      }
+      return flat.flatType || "";
+    };
+
+    const list = flats.map((flat) => {
+      const floorMeta = flat.building?.floors?.find(
+        (floor) => floor.floorNumber === flat.floorNumber
+      );
+
+      return {
+        flatId: flat._id,
+        flatNumber: safe(flat.flatNumber),
+        roomType: getBhkLabel(flat),
+        floorNumber: safe(flat.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
+        floorId: floorMeta?._id || "",
+        building: {
+          buildingId: flat.building?._id || "",
+          buildingName: safe(flat.building?.buildingName),
+        },
+        manager: {
+          managerId: flat.manager?._id || "",
+          managerName: safe(flat.manager?.fullName),
+        },
+        status: "Vacant",
+        tolet: Boolean(flat.tolet),
+        rent: safe(flat.rent, 0),
+        createdAt: flat.createdAt,
+        updatedAt: flat.updatedAt,
+      };
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Owner empty flats fetched successfully", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+        ...(month && { selectedMonth: parseInt(month, 10) }),
+        ...(year && { selectedYear: parseInt(year, 10) }),
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching owner empty flats:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch owner empty flats", error.message));
+  }
+});
 
 
 
@@ -1174,5 +1298,6 @@ export const buildingController = {
   selectbuilding,
   getBuildingFloors,
   getAvailableFlatsTolet,
-  getOwnerBuildingsList
+  getOwnerBuildingsList,
+  getOwnerEmptyflats
 };

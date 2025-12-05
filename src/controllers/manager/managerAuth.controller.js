@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import{ApiResponse}from"../../utils/ApiResponse.js";
 import {ApiError} from"../../utils/ApiError.js";
@@ -383,7 +384,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 const getManagerTotalFlats = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
 
     if (!user || user.role !== "Manager") {
       return res.status(403).json(ApiResponse.error("Only managers can view their flats"));
@@ -400,6 +401,21 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
     const searchTrimmed = search.trim();
 
     const filter = { manager: user._id };
+
+    // Add month/year filter if provided
+    if (month && year) {
+      const selectedMonth = parseInt(month, 10);
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, selectedMonth - 1, 1);
+      const endDate = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    } else if (year) {
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, 0, 1);
+      const endDate = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    }
+
     const orConditions = [];
 
     if (searchTrimmed) {
@@ -505,6 +521,8 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         limit: perPage,
         total,
         totalPages: Math.ceil(total / perPage),
+        ...(month && { selectedMonth: parseInt(month, 10) }),
+        ...(year && { selectedYear: parseInt(year, 10) }),
       })
     );
   } catch (error) {
@@ -518,7 +536,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
 const getOccupiedmanagerflats = asyncHandler(async(req,res)=>{
   try {
     const user = req.user;
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
 
     if (!user || user.role !== "Manager") {
       return res.status(403).json(ApiResponse.error("Only managers can view occupied flats"));
@@ -535,6 +553,21 @@ const getOccupiedmanagerflats = asyncHandler(async(req,res)=>{
     const searchTrimmed = search.trim();
 
     const filter = { manager: user._id, isAvailable: false };
+
+    // Add month/year filter if provided
+    if (month && year) {
+      const selectedMonth = parseInt(month, 10);
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, selectedMonth - 1, 1);
+      const endDate = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    } else if (year) {
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, 0, 1);
+      const endDate = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    }
+
     const orConditions = [];
 
     if (searchTrimmed) {
@@ -646,6 +679,8 @@ const getOccupiedmanagerflats = asyncHandler(async(req,res)=>{
         limit: perPage,
         total,
         totalPages: Math.ceil(total / perPage),
+        ...(month && { selectedMonth: parseInt(month, 10) }),
+        ...(year && { selectedYear: parseInt(year, 10) }),
       })
     );
   } catch (error) {
@@ -653,6 +688,761 @@ const getOccupiedmanagerflats = asyncHandler(async(req,res)=>{
     return res
       .status(500)
       .json(ApiResponse.error("Failed to fetch occupied flats", error.message));
+  }
+});
+
+const getManagerEmptyflats = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
+
+    if (!user || user.role !== "Manager") {
+      return res.status(403).json(ApiResponse.error("Only managers can view empty flats"));
+    }
+
+    const managerRecord = await Manager.findById(user._id)
+      .select("owner managedFlats assignedProperties")
+      .lean();
+    if (!managerRecord) {
+      return res.status(404).json(ApiResponse.error("Manager record not found"));
+    }
+
+    // Get all assigned flat IDs from both managedFlats and assignedProperties
+    const assignedFlatIds = new Set();
+    
+    // From managedFlats array
+    if (managerRecord.managedFlats?.length) {
+      managerRecord.managedFlats.forEach((id) => assignedFlatIds.add(id.toString()));
+    }
+    
+    // From assignedProperties array
+    if (managerRecord.assignedProperties?.length) {
+      managerRecord.assignedProperties.forEach((prop) => {
+        if (prop.flats?.length) {
+          prop.flats.forEach((id) => assignedFlatIds.add(id.toString()));
+        }
+      });
+    }
+
+    const assignedFlatObjectIds = Array.from(assignedFlatIds).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+
+    if (assignedFlatObjectIds.length === 0) {
+      return res.status(200).json(
+        ApiResponse.success([], "No assigned flats found", {
+          page: 1,
+          limit: parseInt(limit, 10) || 10,
+          total: 0,
+          totalPages: 0,
+        })
+      );
+    }
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    // Filter: only assigned flats that are available (empty)
+    const filter = { _id: { $in: assignedFlatObjectIds }, isAvailable: true };
+
+    // Add month/year filter if provided
+    if (month && year) {
+      const selectedMonth = parseInt(month, 10);
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, selectedMonth - 1, 1);
+      const endDate = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    } else if (year) {
+      const selectedYear = parseInt(year, 10);
+      const startDate = new Date(selectedYear, 0, 1);
+      const endDate = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
+      filter.updatedAt = { $gte: startDate, $lte: endDate };
+    }
+
+    const orConditions = [];
+
+    if (searchTrimmed) {
+      const buildingMatches = await BuildingModel.find({
+        owner: managerRecord.owner,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const buildingIds = buildingMatches.map((b) => b._id);
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      filter.$or = orConditions;
+    }
+
+    const total = await FlatModel.countDocuments(filter);
+
+    const flats = await FlatModel.find(filter)
+      .populate({
+        path: "building",
+        select: "_id buildingName floors owner",
+        populate: {
+          path: "owner",
+          select: "_id fullName",
+        },
+      })
+      .sort({ updatedAt: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    // Helper to get BHK label
+    const getBhkLabel = (flat) => {
+      if (flat.flatType === "1RK") return "1 RK";
+      if (flat.flatType === "BHK") {
+        const count = flat?.layoutDetails?.bedroomCount || 1;
+        return `${count} BHK`;
+      }
+      return flat.flatType || "";
+    };
+
+    const list = flats.map((flat) => {
+      const floorMeta = flat.building?.floors?.find(
+        (floor) => floor.floorNumber === flat.floorNumber
+      );
+
+      return {
+        flatId: flat._id,
+        flatNumber: safe(flat.flatNumber),
+        roomType: getBhkLabel(flat),
+        floorNumber: safe(flat.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
+        floorId: floorMeta?._id || "",
+        building: {
+          buildingId: flat.building?._id || "",
+          buildingName: safe(flat.building?.buildingName),
+        },
+        owner: {
+          ownerId: flat.building?.owner?._id || "",
+          ownerName: safe(flat.building?.owner?.fullName),
+        },
+        status: "Vacant",
+        tolet: Boolean(flat.tolet),
+        rent: safe(flat.rent, 0),
+        createdAt: flat.createdAt,
+        updatedAt: flat.updatedAt,
+      };
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(list, "Manager empty flats fetched successfully", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+        ...(month && { selectedMonth: parseInt(month, 10) }),
+        ...(year && { selectedYear: parseInt(year, 10) }),
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager empty flats:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch empty flats", error.message));
+  }
+});
+
+const getManagerTotalflatrents = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
+
+    if (!user || user.role !== "Manager") {
+      return res.status(403).json(ApiResponse.error("Only managers can view flat rents"));
+    }
+
+    const managerRecord = await Manager.findById(user._id)
+      .select("owner managedFlats assignedProperties")
+      .lean();
+    if (!managerRecord) {
+      return res.status(404).json(ApiResponse.error("Manager record not found"));
+    }
+
+    // Get all assigned flat IDs from both managedFlats and assignedProperties
+    const assignedFlatIds = new Set();
+
+    if (managerRecord.managedFlats?.length) {
+      managerRecord.managedFlats.forEach((id) => assignedFlatIds.add(id.toString()));
+    }
+
+    if (managerRecord.assignedProperties?.length) {
+      managerRecord.assignedProperties.forEach((prop) => {
+        if (prop.flats?.length) {
+          prop.flats.forEach((id) => assignedFlatIds.add(id.toString()));
+        }
+      });
+    }
+
+    const assignedFlatObjectIds = Array.from(assignedFlatIds).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+
+    if (assignedFlatObjectIds.length === 0) {
+      return res.status(200).json(
+        ApiResponse.success([], "No assigned flats found", {
+          page: 1,
+          limit: parseInt(limit, 10) || 10,
+          total: 0,
+          totalPages: 0,
+        })
+      );
+    }
+
+    // Default to current month/year if not provided
+    const now = new Date();
+    const selectedMonth = month ? parseInt(month, 10) : now.getMonth() + 1; // 1-12
+    const selectedYear = year ? parseInt(year, 10) : now.getFullYear();
+    const monthName = MONTH_NAMES[selectedMonth - 1];
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    // Get only assigned occupied flats
+    const flatFilter = { _id: { $in: assignedFlatObjectIds }, isAvailable: false };
+    const orConditions = [];
+
+    if (searchTrimmed) {
+      // Search by building name
+      const buildingMatches = await BuildingModel.find({
+        owner: managerRecord.owner,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const buildingIds = buildingMatches.map((b) => b._id);
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+
+      // Search by tenant name
+      const tenantMatches = await Tenant.find({
+        owner: managerRecord.owner,
+        fullName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const tenantIds = tenantMatches.map((t) => t._id);
+      if (tenantIds.length) {
+        orConditions.push({ tenant: { $in: tenantIds } });
+      }
+
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      flatFilter.$or = orConditions;
+    }
+
+    const total = await FlatModel.countDocuments(flatFilter);
+
+    const flats = await FlatModel.find(flatFilter)
+      .populate({
+        path: "building",
+        select: "_id buildingName floors owner",
+        populate: {
+          path: "owner",
+          select: "_id fullName",
+        },
+      })
+      .populate({
+        path: "tenant",
+        select: "_id fullName",
+      })
+      .sort({ updatedAt: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const flatIds = flats.map((f) => f._id);
+
+    // Get rent records for the selected month/year
+    const rentRecords = await Rent.find({
+      flat: { $in: flatIds },
+      month: monthName,
+      year: selectedYear,
+    })
+      .select("flat tenant totalPayable totalPaid remainingBalance paymentStatus rentDueDate")
+      .lean();
+
+    const rentMap = new Map();
+    rentRecords.forEach((r) => {
+      rentMap.set(r.flat.toString(), r);
+    });
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    // Helper to get BHK label
+    const getBhkLabel = (flat) => {
+      if (flat.flatType === "1RK") return "1 RK";
+      if (flat.flatType === "BHK") {
+        const count = flat?.layoutDetails?.bedroomCount || 1;
+        return `${count} BHK`;
+      }
+      return flat.flatType || "";
+    };
+
+    const list = flats.map((flat) => {
+      const rentInfo = rentMap.get(flat._id.toString());
+      const floorMeta = flat.building?.floors?.find(
+        (floor) => floor.floorNumber === flat.floorNumber
+      );
+
+      return {
+        flatId: flat._id,
+        flatNumber: safe(flat.flatNumber),
+        roomType: getBhkLabel(flat),
+        floorNumber: safe(flat.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
+        building: {
+          buildingId: flat.building?._id || "",
+          buildingName: safe(flat.building?.buildingName),
+        },
+        owner: {
+          ownerId: flat.building?.owner?._id || "",
+          ownerName: safe(flat.building?.owner?.fullName),
+        },
+        tenant: {
+          tenantId: flat.tenant?._id || "",
+          tenantName: safe(flat.tenant?.fullName),
+        },
+        rent: {
+          totalPayable: rentInfo?.totalPayable || 0,
+          totalPaid: rentInfo?.totalPaid || 0,
+          remainingBalance: rentInfo?.remainingBalance || 0,
+          paymentStatus: rentInfo?.paymentStatus || "No Record",
+          dueDate: rentInfo?.rentDueDate || null,
+        },
+        isPaid: rentInfo?.paymentStatus === "Paid",
+      };
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(list, `Flat rents for ${monthName} ${selectedYear} fetched successfully`, {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+        selectedMonth: monthName,
+        selectedYear,
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager flat rents:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flat rents", error.message));
+  }
+});
+
+const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
+
+    if (!user || user.role !== "Manager") {
+      return res.status(403).json(ApiResponse.error("Only managers can view received rents"));
+    }
+
+    const managerRecord = await Manager.findById(user._id)
+      .select("owner managedFlats assignedProperties")
+      .lean();
+    if (!managerRecord) {
+      return res.status(404).json(ApiResponse.error("Manager record not found"));
+    }
+
+    // Get all assigned flat IDs from both managedFlats and assignedProperties
+    const assignedFlatIds = new Set();
+
+    if (managerRecord.managedFlats?.length) {
+      managerRecord.managedFlats.forEach((id) => assignedFlatIds.add(id.toString()));
+    }
+
+    if (managerRecord.assignedProperties?.length) {
+      managerRecord.assignedProperties.forEach((prop) => {
+        if (prop.flats?.length) {
+          prop.flats.forEach((id) => assignedFlatIds.add(id.toString()));
+        }
+      });
+    }
+
+    const assignedFlatObjectIds = Array.from(assignedFlatIds).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+
+    if (assignedFlatObjectIds.length === 0) {
+      return res.status(200).json(
+        ApiResponse.success([], "No assigned flats found", {
+          page: 1,
+          limit: parseInt(limit, 10) || 10,
+          total: 0,
+          totalPages: 0,
+          totalReceivedAmount: 0,
+        })
+      );
+    }
+
+    // Default to current month/year if not provided
+    const now = new Date();
+    const selectedMonth = month ? parseInt(month, 10) : now.getMonth() + 1; // 1-12
+    const selectedYear = year ? parseInt(year, 10) : now.getFullYear();
+    const monthName = MONTH_NAMES[selectedMonth - 1];
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    // Build rent filter - only rents with payments received for assigned flats
+    const rentFilter = {
+      flat: { $in: assignedFlatObjectIds },
+      month: monthName,
+      year: selectedYear,
+      totalPaid: { $gt: 0 },
+    };
+
+    // For search, we need to get matching flat/tenant IDs first
+    if (searchTrimmed) {
+      const buildingMatches = await BuildingModel.find({
+        owner: managerRecord.owner,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const tenantMatches = await Tenant.find({
+        owner: managerRecord.owner,
+        fullName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const flatMatches = await FlatModel.find({
+        _id: { $in: assignedFlatObjectIds },
+        $or: [
+          { building: { $in: buildingMatches.map((b) => b._id) } },
+          { tenant: { $in: tenantMatches.map((t) => t._id) } },
+          { flatNumber: { $regex: searchTrimmed, $options: "i" } },
+          { flatType: { $regex: searchTrimmed, $options: "i" } },
+        ],
+      })
+        .select("_id")
+        .lean();
+
+      rentFilter.flat = { $in: flatMatches.map((f) => f._id) };
+    }
+
+    const total = await Rent.countDocuments(rentFilter);
+
+    const rentRecords = await Rent.find(rentFilter)
+      .populate({
+        path: "flat",
+        select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
+        populate: {
+          path: "building",
+          select: "_id buildingName floors owner",
+          populate: {
+            path: "owner",
+            select: "_id fullName",
+          },
+        },
+      })
+      .populate({
+        path: "tenant",
+        select: "_id fullName",
+      })
+      .sort({ lastPaymentDate: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    // Helper to get BHK label
+    const getBhkLabel = (flat) => {
+      if (!flat) return "";
+      if (flat.flatType === "1RK") return "1 RK";
+      if (flat.flatType === "BHK") {
+        const count = flat?.layoutDetails?.bedroomCount || 1;
+        return `${count} BHK`;
+      }
+      return flat.flatType || "";
+    };
+
+    const list = rentRecords.map((rent) => {
+      const flat = rent.flat;
+      const floorMeta = flat?.building?.floors?.find(
+        (floor) => floor.floorNumber === flat?.floorNumber
+      );
+
+      return {
+        flatId: flat?._id || "",
+        flatNumber: safe(flat?.flatNumber),
+        roomType: getBhkLabel(flat),
+        floorNumber: safe(flat?.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
+        building: {
+          buildingId: flat?.building?._id || "",
+          buildingName: safe(flat?.building?.buildingName),
+        },
+        owner: {
+          ownerId: flat?.building?.owner?._id || "",
+          ownerName: safe(flat?.building?.owner?.fullName),
+        },
+        tenant: {
+          tenantId: rent.tenant?._id || "",
+          tenantName: safe(rent.tenant?.fullName),
+        },
+        rent: {
+          totalPayable: rent.totalPayable || 0,
+          totalPaid: rent.totalPaid || 0,
+          remainingBalance: rent.remainingBalance || 0,
+          paymentStatus: rent.paymentStatus || "Pending",
+          dueDate: rent.rentDueDate || null,
+          lastPaymentDate: rent.lastPaymentDate || null,
+        },
+        receivedAmount: rent.totalPaid || 0,
+        isPaid: rent.paymentStatus === "Paid",
+      };
+    });
+
+    // Calculate total received amount for the month
+    const totalReceived = rentRecords.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
+
+    return res.status(200).json(
+      ApiResponse.success(list, `Received rents for ${monthName} ${selectedYear} fetched successfully`, {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+        selectedMonth: monthName,
+        selectedYear,
+        totalReceivedAmount: totalReceived,
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager received rents:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch received rents", error.message));
+  }
+});
+
+const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10, month, year } = req.query;
+
+    if (!user || user.role !== "Manager") {
+      return res.status(403).json(ApiResponse.error("Only managers can view unpaid rents"));
+    }
+
+    const managerRecord = await Manager.findById(user._id)
+      .select("owner managedFlats assignedProperties")
+      .lean();
+    if (!managerRecord) {
+      return res.status(404).json(ApiResponse.error("Manager record not found"));
+    }
+
+    // Get all assigned flat IDs from both managedFlats and assignedProperties
+    const assignedFlatIds = new Set();
+
+    if (managerRecord.managedFlats?.length) {
+      managerRecord.managedFlats.forEach((id) => assignedFlatIds.add(id.toString()));
+    }
+
+    if (managerRecord.assignedProperties?.length) {
+      managerRecord.assignedProperties.forEach((prop) => {
+        if (prop.flats?.length) {
+          prop.flats.forEach((id) => assignedFlatIds.add(id.toString()));
+        }
+      });
+    }
+
+    const assignedFlatObjectIds = Array.from(assignedFlatIds).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+
+    if (assignedFlatObjectIds.length === 0) {
+      return res.status(200).json(
+        ApiResponse.success([], "No assigned flats found", {
+          page: 1,
+          limit: parseInt(limit, 10) || 10,
+          total: 0,
+          totalPages: 0,
+          totalPendingAmount: 0,
+        })
+      );
+    }
+
+    // Default to current month/year if not provided
+    const now = new Date();
+    const selectedMonth = month ? parseInt(month, 10) : now.getMonth() + 1; // 1-12
+    const selectedYear = year ? parseInt(year, 10) : now.getFullYear();
+    const monthName = MONTH_NAMES[selectedMonth - 1];
+
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+    const skip = (currentPage - 1) * perPage;
+    const searchTrimmed = search.trim();
+
+    // Build rent filter - only rents with remaining balance (not fully paid) for assigned flats
+    const rentFilter = {
+      flat: { $in: assignedFlatObjectIds },
+      month: monthName,
+      year: selectedYear,
+      $or: [
+        { paymentStatus: "Pending" },
+        { paymentStatus: "Partially Paid" },
+        { paymentStatus: "Overdue" },
+        { remainingBalance: { $gt: 0 } },
+      ],
+    };
+
+    // For search, we need to get matching flat/tenant IDs first
+    if (searchTrimmed) {
+      const buildingMatches = await BuildingModel.find({
+        owner: managerRecord.owner,
+        buildingName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const tenantMatches = await Tenant.find({
+        owner: managerRecord.owner,
+        fullName: { $regex: searchTrimmed, $options: "i" },
+      })
+        .select("_id")
+        .lean();
+
+      const flatMatches = await FlatModel.find({
+        _id: { $in: assignedFlatObjectIds },
+        $or: [
+          { building: { $in: buildingMatches.map((b) => b._id) } },
+          { tenant: { $in: tenantMatches.map((t) => t._id) } },
+          { flatNumber: { $regex: searchTrimmed, $options: "i" } },
+          { flatType: { $regex: searchTrimmed, $options: "i" } },
+        ],
+      })
+        .select("_id")
+        .lean();
+
+      rentFilter.flat = { $in: flatMatches.map((f) => f._id) };
+    }
+
+    const total = await Rent.countDocuments(rentFilter);
+
+    const rentRecords = await Rent.find(rentFilter)
+      .populate({
+        path: "flat",
+        select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
+        populate: {
+          path: "building",
+          select: "_id buildingName floors owner",
+          populate: {
+            path: "owner",
+            select: "_id fullName",
+          },
+        },
+      })
+      .populate({
+        path: "tenant",
+        select: "_id fullName",
+      })
+      .sort({ rentDueDate: 1 })
+      .skip(skip)
+      .limit(perPage)
+      .lean();
+
+    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+    // Helper to get BHK label
+    const getBhkLabel = (flat) => {
+      if (!flat) return "";
+      if (flat.flatType === "1RK") return "1 RK";
+      if (flat.flatType === "BHK") {
+        const count = flat?.layoutDetails?.bedroomCount || 1;
+        return `${count} BHK`;
+      }
+      return flat.flatType || "";
+    };
+
+    const list = rentRecords.map((rent) => {
+      const flat = rent.flat;
+      const floorMeta = flat?.building?.floors?.find(
+        (floor) => floor.floorNumber === flat?.floorNumber
+      );
+
+      return {
+        flatId: flat?._id || "",
+        flatNumber: safe(flat?.flatNumber),
+        roomType: getBhkLabel(flat),
+        floorNumber: safe(flat?.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
+        building: {
+          buildingId: flat?.building?._id || "",
+          buildingName: safe(flat?.building?.buildingName),
+        },
+        owner: {
+          ownerId: flat?.building?.owner?._id || "",
+          ownerName: safe(flat?.building?.owner?.fullName),
+        },
+        tenant: {
+          tenantId: rent.tenant?._id || "",
+          tenantName: safe(rent.tenant?.fullName),
+        },
+        rent: {
+          totalPayable: rent.totalPayable || 0,
+          totalPaid: rent.totalPaid || 0,
+          remainingBalance: rent.remainingBalance || 0,
+          paymentStatus: rent.paymentStatus || "Pending",
+          dueDate: rent.rentDueDate || null,
+          lastPaymentDate: rent.lastPaymentDate || null,
+        },
+        balanceAmount: rent.remainingBalance || 0,
+        isPaid: false,
+      };
+    });
+
+    // Calculate total pending amount for the month
+    const totalPending = rentRecords.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+
+    return res.status(200).json(
+      ApiResponse.success(list, `Unpaid rents for ${monthName} ${selectedYear} fetched successfully`, {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+        selectedMonth: monthName,
+        selectedYear,
+        totalPendingAmount: totalPending,
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager unpaid rents:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch unpaid rents", error.message));
   }
 });
 
@@ -665,4 +1455,8 @@ export const managerAuthController = {
   getManagerDashboard,
   getManagerTotalFlats,
   getOccupiedmanagerflats,
+  getManagerEmptyflats,
+  getManagerTotalflatrents,
+  getManagerReceivedflatrents,
+  getManagernotpaidflatrents
 };
