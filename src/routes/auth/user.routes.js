@@ -151,6 +151,7 @@ router.get("/report/manager/buildings-list", reportController.managerbuildingsli
 router.get("/report/manager/tenants/:buildingId", reportController.managertenants);
 router.get("/report/manager/rent-dashboard", reportController.managerrentdashboard);
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
+router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
 
 // download requests
 router.post("/download/request", download.createDownloadRequest);

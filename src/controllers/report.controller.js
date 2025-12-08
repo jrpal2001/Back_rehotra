@@ -15,6 +15,7 @@ import Flat from "../models/Flat.model.js";
 import Building from "../models/Building.model.js"; 
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
+import Payment from "../models/payment.model.js";
 
 
 // owner's buildings report
@@ -1197,6 +1198,179 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch manager rent details", error.message));
   }
 });
+//tenent rent details
+const tenantsrentdetails = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType;
+
+    // 1️⃣ Only tenants can access this report
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only tenants can view this report"));
+    }
+
+    // 2️⃣ Get month and year from query params
+    const currentDate = new Date();
+    const requestedMonth = req.query.month || null; // null means show all months
+    const requestedYear = req.query.year ? parseInt(req.query.year) : currentDate.getFullYear();
+
+    const validMonths = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"
+    ];
+
+    // Validate month if provided
+    if (requestedMonth && !validMonths.includes(requestedMonth)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Invalid month. Please provide a valid month name (e.g., January, February)"));
+    }
+
+    if (Number.isNaN(requestedYear)) {
+      return res.status(400).json(ApiResponse.error("Invalid year value"));
+    }
+
+    // 3️⃣ Get tenant details with populated references
+    const tenant = await Tenant.findById(user._id)
+      .populate("flat", "flatNumber floorLabel rent securityDeposit")
+      .populate("building", "buildingName buildingCity buildingAddress")
+      .populate("owner", "fullName phone rehotraID")
+      .populate("manager", "fullName phone rehotraID")
+      .lean();
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    // 4️⃣ Build rent filter - if month provided filter by month, else get all months of year
+    const rentFilter = {
+      tenant: user._id,
+      year: requestedYear,
+    };
+    if (requestedMonth) {
+      rentFilter.month = requestedMonth;
+    }
+
+    // 5️⃣ Fetch rent records
+    const rentRecords = await Rent.find(rentFilter)
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .populate("owner", "fullName rehotraID")
+      .populate("manager", "fullName rehotraID")
+      .sort({ year: 1, createdAt: 1 })
+      .lean();
+
+    // 6️⃣ Build date range for payments and expenses
+    let startDate, endDate;
+    if (requestedMonth) {
+      const monthIndex = validMonths.indexOf(requestedMonth);
+      startDate = new Date(requestedYear, monthIndex, 1);
+      endDate = new Date(requestedYear, monthIndex + 1, 0, 23, 59, 59, 999);
+    } else {
+      // Full year
+      startDate = new Date(requestedYear, 0, 1);
+      endDate = new Date(requestedYear, 11, 31, 23, 59, 59, 999);
+    }
+
+    // 7️⃣ Fetch payment records
+    const payments = await Payment.find({
+      tenant: user._id,
+      paymentDate: { $gte: startDate, $lte: endDate },
+    })
+      .populate("rent", "month year baseRent totalPayable")
+      .populate("flat", "flatNumber floorLabel")
+      .sort({ paymentDate: -1 })
+      .lean();
+
+    // 8️⃣ Fetch expenses
+    const expenses = await FlatExpense.find({
+      tenant: user._id,
+      createdAt: { $gte: startDate, $lte: endDate },
+    })
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // 9️⃣ Calculate overall summary
+    const totalBaseRent = rentRecords.reduce((sum, rent) => sum + (rent.baseRent || 0), 0);
+    const totalExpensesAmount = rentRecords.reduce((sum, rent) => sum + (rent.expenses || 0), 0);
+    const totalPayable = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
+    const totalPaid = rentRecords.reduce((sum, rent) => sum + (rent.totalPaid || 0), 0);
+    const remainingBalance = rentRecords.reduce((sum, rent) => sum + (rent.remainingBalance || 0), 0);
+    const totalPaymentsAmount = payments.reduce((sum, payment) => sum + (payment.amount || 0), 0);
+
+    // 🔟 If only year selected, group rent by month
+    let monthlyBreakdown = null;
+    if (!requestedMonth) {
+      monthlyBreakdown = validMonths.map((month) => {
+        const monthRents = rentRecords.filter((r) => r.month === month);
+        const monthPayments = payments.filter((p) => p.rent?.month === month);
+        const monthExpenses = expenses.filter((e) => {
+          const expMonth = new Date(e.createdAt).toLocaleString('en-US', { month: 'long' });
+          return expMonth === month;
+        });
+
+        return {
+          month,
+          rentRecords: monthRents,
+          payments: monthPayments,
+          expenses: monthExpenses,
+          summary: {
+            baseRent: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
+            expenses: monthRents.reduce((sum, r) => sum + (r.expenses || 0), 0),
+            totalPayable: monthRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0),
+            totalPaid: monthRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0),
+            remainingBalance: monthRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),
+            paymentStatus: monthRents.length > 0 ? monthRents[0].paymentStatus : "No Records",
+          },
+        };
+      }).filter((m) => m.rentRecords.length > 0 || m.payments.length > 0 || m.expenses.length > 0);
+    }
+
+    // 1️⃣1️⃣ Prepare response
+    const response = {
+      tenant,
+      filter: {
+        month: requestedMonth || "All Months",
+        year: requestedYear,
+      },
+      summary: {
+        totalBaseRent,
+        totalExpenses: totalExpensesAmount,
+        totalPayable,
+        totalPaid,
+        remainingBalance,
+        totalPayments: totalPaymentsAmount,
+        totalRentRecords: rentRecords.length,
+        totalPaymentRecords: payments.length,
+        totalExpenseRecords: expenses.length,
+      },
+      // If month selected, show flat list; if only year, show monthly breakdown
+      ...(requestedMonth
+        ? {
+            rentDetails: rentRecords,
+            paymentDetails: payments,
+            expenseDetails: expenses,
+          }
+        : {
+            monthlyBreakdown,
+          }),
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Tenant rent details fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching tenant rent details:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tenant rent details", error.message));
+  }
+});
 
 export const reportController = {
 getbuildings,
@@ -1209,4 +1383,5 @@ managerbuildingslist,
 managertenants,
 managerrentdashboard,
 managertenantsrentdetails,
+tenantsrentdetails
 };
