@@ -256,9 +256,10 @@ const sendMessageToOwnerAndManager = asyncHandler(async (req, res) => {
     }
 
     return res.status(201).json(
-      ApiResponse.success("Message sent successfully", {
-        messages: sentMessages,
-      })
+      ApiResponse.success(
+        { messages: sentMessages },
+        "Message sent successfully"
+      )
     );
   } catch (err) {
     console.error("❌ sendMessageToUsers error:", err);
