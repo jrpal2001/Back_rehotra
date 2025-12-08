@@ -1523,7 +1523,7 @@ const createServices = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
 
-    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+    if (!user || !["owner", "manager", "admin", "tenant"].includes(user.role?.toLowerCase())) {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Please login to create a service provider."));
@@ -1675,11 +1675,11 @@ const getServices = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
 
-    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+    if (!user || !["owner", "manager", "admin", "tenant"].includes(user.role?.toLowerCase())) {
       return res.status(403).json(ApiResponse.error("Unauthorized access"));
     }
 
-    const filters = {};
+    const filters = {}
 
     if (req.query.serviceProvided) {
       filters.serviceProvided = req.query.serviceProvided;
@@ -1713,7 +1713,7 @@ const updateServices = asyncHandler(async (req, res) => {
     const user = req.user;
     const { id } = req.params;
 
-    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+    if (!user || !["owner", "manager", "admin", "tenant"].includes(user.role?.toLowerCase())) {
       return res.status(403).json(ApiResponse.error("Unauthorized access"));
     }
 
@@ -1808,7 +1808,7 @@ const deleteServices = asyncHandler(async (req, res) => {
     const user = req.user;
     const { id } = req.params;
 
-    if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+    if (!user || !["owner", "manager", "admin", "tenant"].includes(user.role?.toLowerCase())) {
       return res.status(403).json(ApiResponse.error("Unauthorized access"));
     }
 
