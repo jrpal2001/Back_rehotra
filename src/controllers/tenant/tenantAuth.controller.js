@@ -21,10 +21,10 @@ const tenantProfile = asyncHandler(async (req, res) => {
     }
 
     const tenant = await Tenant.findById(user._id)
-      .populate("owner", "fullName phone email")
-      .populate("manager", "fullName phone email")
-      .populate("building", "buildingName buildingCity buildingAddress")
-      .populate("flat", "flatNumber floorLabel rentAmount securityDeposit")
+      .populate("owner", "_id fullName phone email role")
+      .populate("manager", "_id fullName phone email role")
+      .populate("building", "_id buildingName buildingCity buildingAddress")
+      .populate("flat", "_id flatNumber floorLabel rent securityDeposit")
       .select("-refreshToken")
       .lean();
 
@@ -32,9 +32,142 @@ const tenantProfile = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Tenant not found."));
     }
 
+    // Structure the response
+    const profileData = {
+      _id: tenant._id || "",
+      rehotraID: tenant.rehotraID || "",
+      fullName: tenant.fullName || "",
+      phone: tenant.phone || "",
+      email: tenant.email || "",
+      address: tenant.address || "",
+      profilePhoto: tenant.profilePhoto || "",
+      gender: tenant.gender || "",
+      religion: tenant.religion || "",
+      dateOfBirth: tenant.dateOfBirth || "",
+      maritalStatus: tenant.maritalStatus || "",
+      workAddress: tenant.workAddress || "",
+      role: tenant.role || "",
+      isActive: tenant.isActive || false,
+      isBlocked: tenant.isBlocked || false,
+      isActiveTenant: tenant.isActiveTenant || false,
+
+      // Documents
+      documents: {
+        idProof: tenant.idProof || "",
+        addressProof: tenant.addressProof || "",
+        panCard: tenant.panCard || "",
+      },
+
+      // Bank Details
+      bankDetails: {
+        bankName: tenant.bankDetails?.bankName || "",
+        accountNumber: tenant.bankDetails?.accountNumber || "",
+        ifscCode: tenant.bankDetails?.ifscCode || "",
+        accountHolderName: tenant.bankDetails?.accountHolderName || "",
+        upiId: tenant.bankDetails?.upiId || "",
+        signature: tenant.bankDetails?.signature || "",
+      },
+
+      // Owner Info
+      owner: tenant.owner ? {
+        ownerId: tenant.owner._id || "",
+        fullName: tenant.owner.fullName || "",
+        phone: tenant.owner.phone || "",
+        email: tenant.owner.email || "",
+        role: tenant.owner.role || "",
+      } : {},
+
+      // Manager Info
+      manager: tenant.manager ? {
+        managerId: tenant.manager._id || "",
+        fullName: tenant.manager.fullName || "",
+        phone: tenant.manager.phone || "",
+        email: tenant.manager.email || "",
+        role: tenant.manager.role || "",
+      } : {},
+
+      // Building Info
+      building: tenant.building ? {
+        buildingId: tenant.building._id || "",
+        buildingName: tenant.building.buildingName || "",
+        buildingAddress: tenant.building.buildingAddress || "",
+        buildingCity: tenant.building.buildingCity || "",
+      } : {},
+
+      // Flat Info
+      flat: tenant.flat ? {
+        flatId: tenant.flat._id || "",
+        flatNumber: tenant.flat.flatNumber || "",
+        floorLabel: tenant.flat.floorLabel || "",
+        rent: tenant.flat.rent || 0,
+        securityDeposit: tenant.flat.securityDeposit || 0,
+      } : {},
+
+      // Rent Details
+      rentDetails: {
+        rentAmount: tenant.rentAmount || 0,
+        rentDueDay: tenant.rentDueDay || 0,
+        rentStatus: tenant.rentStatus || "",
+        leaseStart: tenant.leaseStart || "",
+        leaseEnd: tenant.leaseEnd || "",
+        securityDeposit: {
+          totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
+          paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
+          remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
+        },
+      },
+
+      // Rent Conditions
+      conditions: {
+        rentIncreaseAfterMonths: tenant.conditions?.rentIncreaseAfterMonths || 0,
+        rentIncreaseType: tenant.conditions?.rentIncreaseType || "",
+        rentIncreaseValue: tenant.conditions?.rentIncreaseValue || 0,
+        paymentMode: tenant.conditions?.paymentMode || "",
+        securityDepositAmount: tenant.conditions?.securityDepositAmount || 0,
+        securityDepositDate: tenant.conditions?.securityDepositDate || "",
+        moveInDate: tenant.conditions?.moveInDate || "",
+        rentStartDate: tenant.conditions?.rentStartDate || "",
+        leaseType: tenant.conditions?.leaseType || "",
+        lastIncreaseDate: tenant.conditions?.lastIncreaseDate || "",
+      },
+
+      // Rent Increase History
+      rentIncreaseHistory: tenant.rentIncreaseHistory || [],
+
+      // Family Details
+      familyDetails: (tenant.familyDetails || []).map(member => ({
+        name: member.name || "",
+        relation: member.relation || "",
+        phone: member.phone || "",
+        familyPhoto: member.familyPhoto || "",
+      })),
+
+      // Emergency Contact
+      emergencyContact: {
+        name: tenant.emergencyContact?.name || "",
+        relation: tenant.emergencyContact?.relation || "",
+        phone: tenant.emergencyContact?.phone || "",
+      },
+
+      // Stay Info
+      stayInfo: {
+        totalMembers: tenant.totalMembers || 0,
+        petsAllowed: tenant.petsAllowed || false,
+        foodPreference: tenant.foodPreference || "",
+        parking: {
+          car: tenant.parking?.car || false,
+          bike: tenant.parking?.bike || false,
+          auto: tenant.parking?.auto || false,
+        },
+      },
+
+      createdAt: tenant.createdAt || "",
+      updatedAt: tenant.updatedAt || "",
+    };
+
     return res
       .status(200)
-      .json(ApiResponse.success("Tenant profile fetched successfully", tenant));
+      .json(ApiResponse.success(profileData, "Tenant profile fetched successfully"));
   } catch (error) {
     console.error("❌ Error fetching tenant profile:", error);
     return res
