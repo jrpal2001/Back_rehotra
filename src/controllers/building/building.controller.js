@@ -891,11 +891,23 @@ const getBuildingFloors = asyncHandler(async (req, res) => {
 const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
-    const { search = "", page = 1, limit = 10 } = req.query;
+    const { search = "", page = 1, limit = 10, flatType } = req.query;
 
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
+
+    // Valid flat types from schema
+    const validFlatTypes = [
+      "1RK", "BHK", "Flat", "Office", "Shop", "Stall", "Restaurant",
+      "Warehouse", "Hospital", "Factory", "Company", "Showroom",
+      "Garage", "Basement", "Cabin", "Villa", "Other"
+    ];
+
+    // Validate flatType if provided
+    if (flatType && !validFlatTypes.includes(flatType)) {
+      return res.status(400).json(ApiResponse.error("Invalid flat type"));
+    }
 
     if (!user || !["Owner", "Manager", "Tenant"].includes(user.role)) {
       return res.status(403).json(ApiResponse.error("Access denied"));
@@ -944,10 +956,15 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
     if (matchedBuildings.length > 0) {
       // Fetch flats for each building
       for (const building of matchedBuildings) {
-        const flats = await FlatModel.find({
+        const flatQuery = {
           building: building._id,
           isAvailable: true,
-        })
+        };
+        if (flatType) {
+          flatQuery.flatType = flatType;
+        }
+
+        const flats = await FlatModel.find(flatQuery)
           .select(
             "_id flatNumber flatType floorLabel isAvailable tolet createdAt updatedAt"
           )
@@ -993,6 +1010,10 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
       if (ownerId) {
         flatQuery.owner = ownerId;
+      }
+
+      if (flatType) {
+        flatQuery.flatType = flatType;
       }
 
       const flats = await FlatModel.find(flatQuery)
