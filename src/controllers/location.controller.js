@@ -317,7 +317,7 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
 
 /**
  * 📍 Get Nearby Service Providers (Using Saved User Location)
- * GET API to find service providers near user's saved location
+ * GET API to find service providers near users saved location
  */
 export const getNearbyServiceProvidersFromProfile = asyncHandler(async (req, res) => {
   try {
