@@ -119,6 +119,7 @@ const TenantSchema = new mongoose.Schema(
     rentStartDate: { type: Date },
     leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
     lastIncreaseDate: { type: Date }, // track last rent hike date
+    agreement: String,
     },
 
     rentIncreaseHistory: [

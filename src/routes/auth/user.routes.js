@@ -63,7 +63,7 @@ router.post('/owner/assign-property', ownerAuthController.assignPropertyToManage
 router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.get('/owner/assigned-flats', ownerAuthController.getassignesdflats);
-router.post('/owner/flat/assignTenant', commonController.assignTenant);
+router.post('/owner/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
 router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
@@ -88,7 +88,7 @@ router.get('/manager/flats/rents/pending', managerAuthController.getManagernotpa
 router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
-router.post('/manager/flat/assignTenant', commonController.assignTenant);
+router.post('/manager/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
 router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
 

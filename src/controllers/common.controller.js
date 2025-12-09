@@ -651,6 +651,9 @@ const assignTenant = asyncHandler(async (req, res) => {
     const user = req.user; // owner or manager
     const { buildingId, flatId, tenantId, rentAmount, leaseEnd, conditions, parking } = req.body;
 
+    // Get agreement file URL from S3 upload middleware (if uploaded)
+    const agreementUrl = req.s3Uploads?.agreement?.url || null;
+
     if (!buildingId || !flatId || !tenantId || !rentAmount) {
       return res.status(400).json(ApiResponse.error("Required fields missing."));
     }
@@ -782,7 +785,8 @@ const assignTenant = asyncHandler(async (req, res) => {
       moveInDate: conditions?.moveInDate || new Date(),
       rentStartDate: conditions?.rentStartDate || new Date(),
       leaseType: conditions?.leaseType || "Until Tenant Leaves",
-      lastIncreaseDate: null
+      lastIncreaseDate: null,
+      agreement: agreementUrl
     };
 
     tenant.isActiveTenant = true;
