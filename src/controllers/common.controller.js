@@ -872,6 +872,134 @@ const assignTenant = asyncHandler(async (req, res) => {
   }
 });
 
+// Update assigned tenant details
+const updateAssignedTenant = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { tenantId } = req.params;
+    const { rentAmount, leaseEnd, conditions, parking } = req.body;
+
+    // Get agreement file URL from S3 upload middleware (if uploaded)
+    const agreementUrl = req.s3Uploads?.agreement?.url || null;
+
+    if (!tenantId) {
+      return res.status(400).json(ApiResponse.error("Tenant ID is required."));
+    }
+
+    // Fetch tenant
+    const tenant = await Tenant.findById(tenantId);
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    // Tenant must be assigned to a flat
+    if (!tenant.flat || !tenant.isActiveTenant) {
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat."));
+    }
+
+    // Fetch flat for permission check
+    const flat = await FlatModel.findById(tenant.flat);
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    // Permission check for Owner
+    if (user.role === "Owner") {
+      if (flat.owner.toString() !== user._id.toString()) {
+        return res.status(403).json(ApiResponse.error("Access denied. You do not own this flat."));
+      }
+    }
+
+    // Permission check for Manager
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.tenantAssign) {
+        return res.status(403).json(ApiResponse.error("Access denied. Tenant update permission missing."));
+      }
+      if (flat.manager?.toString() !== user._id.toString()) {
+        return res.status(403).json(ApiResponse.error("Access denied. You are not assigned to this flat."));
+      }
+    }
+
+    // Update rent amount if provided
+    if (rentAmount !== undefined) {
+      tenant.rentAmount = Number(rentAmount);
+    }
+
+    // Update lease end if provided
+    if (leaseEnd !== undefined) {
+      tenant.leaseEnd = leaseEnd;
+    }
+
+    // Update parking if provided
+    if (parking) {
+      tenant.parking = {
+        car: parking.car !== undefined ? parking.car : tenant.parking?.car || false,
+        bike: parking.bike !== undefined ? parking.bike : tenant.parking?.bike || false,
+        auto: parking.auto !== undefined ? parking.auto : tenant.parking?.auto || false,
+      };
+    }
+
+    // Update conditions if provided
+    if (conditions) {
+      tenant.conditions = {
+        rentIncreaseAfterMonths: conditions.rentIncreaseAfterMonths ?? tenant.conditions?.rentIncreaseAfterMonths,
+        rentIncreaseType: conditions.rentIncreaseType ?? tenant.conditions?.rentIncreaseType,
+        rentIncreaseValue: conditions.rentIncreaseValue ?? tenant.conditions?.rentIncreaseValue,
+        paymentMode: conditions.paymentMode ?? tenant.conditions?.paymentMode,
+        securityDepositAmount: conditions.securityDepositAmount ?? tenant.conditions?.securityDepositAmount,
+        securityDepositDate: conditions.securityDepositDate ?? tenant.conditions?.securityDepositDate,
+        moveInDate: conditions.moveInDate ?? tenant.conditions?.moveInDate,
+        rentStartDate: conditions.rentStartDate ?? tenant.conditions?.rentStartDate,
+        leaseType: conditions.leaseType ?? tenant.conditions?.leaseType,
+        lastIncreaseDate: conditions.lastIncreaseDate ?? tenant.conditions?.lastIncreaseDate,
+        agreement: agreementUrl || tenant.conditions?.agreement,
+      };
+    } else if (agreementUrl) {
+      // Only agreement file uploaded without other conditions
+      tenant.conditions = {
+        ...tenant.conditions,
+        agreement: agreementUrl,
+      };
+    }
+
+    // Update other fields if provided
+    if (conditions?.totalMembers !== undefined) {
+      tenant.totalMembers = conditions.totalMembers;
+    }
+    if (conditions?.petsAllowed !== undefined) {
+      tenant.petsAllowed = conditions.petsAllowed;
+    }
+    if (conditions?.foodPreference !== undefined) {
+      tenant.foodPreference = conditions.foodPreference;
+    }
+    if (conditions?.rentDueDay !== undefined) {
+      tenant.rentDueDay = conditions.rentDueDay;
+    }
+
+    await tenant.save();
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          tenantId: tenant._id,
+          flatId: tenant.flat,
+          buildingId: tenant.building,
+          rentAmount: tenant.rentAmount,
+          leaseEnd: tenant.leaseEnd,
+          parking: tenant.parking,
+          conditions: tenant.conditions,
+        },
+        "Tenant assignment updated successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error updating assigned tenant:", error);
+    return res.status(500).json(ApiResponse.error("Failed to update tenant assignment", error.message));
+  }
+});
+
 const unassignTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -1883,6 +2011,7 @@ export const commonController = {
   deleteServices,
   getFlatsByBuilding,
   assignTenant,
+  updateAssignedTenant,
   unassignTenant,
   addBachelorToSharedFlat,
   addFlatExpense,

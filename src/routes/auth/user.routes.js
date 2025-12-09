@@ -64,6 +64,7 @@ router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.get('/owner/assigned-flats', ownerAuthController.getassignesdflats);
 router.post('/owner/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
+router.patch('/owner/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
 router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
@@ -89,6 +90,7 @@ router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,ma
 router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
+router.patch('/manager/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
 router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
 
@@ -152,6 +154,7 @@ router.get("/report/manager/tenants/:buildingId", reportController.managertenant
 router.get("/report/manager/rent-dashboard", reportController.managerrentdashboard);
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
 router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
+router.get("/report/tenant/agreement", reportController.tenantagreement);
 
 // download requests
 router.post("/download/request", download.createDownloadRequest);

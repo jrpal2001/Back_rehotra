@@ -1372,6 +1372,72 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
   }
 });
 
+// Get tenant agreement file
+const tenantagreement = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType;
+
+    // Only tenants can access their own agreement
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only tenants can view their agreement"));
+    }
+
+    // Fetch tenant with conditions
+    const tenant = await Tenant.findById(user._id)
+      .select("fullName phone rehotraID flat building conditions")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    // Check if tenant is assigned to a flat
+    if (!tenant.flat) {
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+    }
+
+    // Check if agreement exists
+    const agreementUrl = tenant.conditions?.agreement || null;
+
+    if (!agreementUrl) {
+      return res.status(404).json(ApiResponse.error("No agreement file found for this tenant"));
+    }
+
+    const response = {
+      tenant: {
+        id: tenant._id,
+        name: tenant.fullName,
+        phone: tenant.phone,
+        rehotraID: tenant.rehotraID,
+      },
+      flat: tenant.flat,
+      building: tenant.building,
+      agreement: agreementUrl,
+      conditions: {
+        moveInDate: tenant.conditions?.moveInDate,
+        rentStartDate: tenant.conditions?.rentStartDate,
+        leaseType: tenant.conditions?.leaseType,
+        paymentMode: tenant.conditions?.paymentMode,
+      },
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Agreement fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching tenant agreement:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch agreement", error.message));
+  }
+});
+
 export const reportController = {
 getbuildings,
 getalltenants,
@@ -1383,5 +1449,6 @@ managerbuildingslist,
 managertenants,
 managerrentdashboard,
 managertenantsrentdetails,
-tenantsrentdetails
+tenantsrentdetails,
+tenantagreement
 };
