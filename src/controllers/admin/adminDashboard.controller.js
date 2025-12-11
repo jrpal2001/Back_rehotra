@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
-import{ApiResponse}from"../../utils/ApiResponse.js";
-import {ApiError} from"../../utils/ApiError.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
 import Services from "../../models/Services.js";
 import { User } from "../../models/users/User.model.js";
 import { LandSell } from "../../models/landsell.model.js";
@@ -14,7 +14,7 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import Rent from "../../models/rent.model.js";
 import Service from "../../models/Services.js";
-import Payment from "../../models/payment.model.js"; 
+import Payment from "../../models/payment.model.js";
 
 
 const formatPrice = (price) => {
@@ -126,9 +126,9 @@ const adminDashboard = asyncHandler(async (req, res) => {
     const totalBuildings = buildings.length;
     const totalFlats = flats.length;
 
-    // OCCUPANCY
-    const occupiedFlats = flats.filter(f => !f.isAvailable).length;
-    const vacantFlats = totalFlats - occupiedFlats;
+    // OCCUPANCY - check both isAvailable and tenant field
+    const occupiedFlats = flats.filter(f => !f.isAvailable || f.tenant !== null).length;
+    const vacantFlats = flats.filter(f => f.isAvailable && f.tenant === null).length;
 
     const occupiedPercent =
       totalFlats === 0 ? 0 : ((occupiedFlats / totalFlats) * 100).toFixed(1);
@@ -243,8 +243,8 @@ const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       furnished: flat.fullyFurnished
         ? "Fully Furnished"
         : flat.semiFurnished
-        ? "Semi Furnished"
-        : "Unfurnished",
+          ? "Semi Furnished"
+          : "Unfurnished",
       smartLock: flat.security?.smartlock ? "Enabled" : "Disabled",
       fans: Number(flat.appliances?.ceilingFan) || 0,
       lights: Number(flat.appliances?.light) || 0,
@@ -292,21 +292,21 @@ const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
 
     const ownerInfo = owner
       ? {
-          ownerId: owner._id,
-          fullName: safe(owner.fullName),
-          phone: safe(owner.phone),
-          email: safe(owner.email),
-          profilePhoto: safe(owner.profilePhoto),
-          rehotraID: safe(owner.rehotraID),
-        }
+        ownerId: owner._id,
+        fullName: safe(owner.fullName),
+        phone: safe(owner.phone),
+        email: safe(owner.email),
+        profilePhoto: safe(owner.profilePhoto),
+        rehotraID: safe(owner.rehotraID),
+      }
       : {
-          ownerId: "",
-          fullName: "",
-          phone: "",
-          email: "",
-          profilePhoto: "",
-          rehotraID: "",
-        };
+        ownerId: "",
+        fullName: "",
+        phone: "",
+        email: "",
+        profilePhoto: "",
+        rehotraID: "",
+      };
 
     const preferences = flat.preferences || {};
 
@@ -1033,15 +1033,15 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
       landFilters.length === 0
         ? {}
         : landFilters.length === 1
-        ? landFilters[0]
-        : { $and: landFilters };
+          ? landFilters[0]
+          : { $and: landFilters };
 
     const buildingMatch =
       buildingFilters.length === 0
         ? {}
         : buildingFilters.length === 1
-        ? buildingFilters[0]
-        : { $and: buildingFilters };
+          ? buildingFilters[0]
+          : { $and: buildingFilters };
 
     // ================================ LAND ================================
     const lands = await LandSell.aggregate([
@@ -1159,13 +1159,13 @@ const getOwnerBuildings = asyncHandler(async (req, res) => {
     // 🔍 SEARCH FILTER
     const searchFilter = search
       ? {
-          $or: [
-            { buildingName: { $regex: search, $options: "i" } },
-            { buildingAddress: { $regex: search, $options: "i" } },
-            { buildingCity: { $regex: search, $options: "i" } },
-            { buildingState: { $regex: search, $options: "i" } },
-          ],
-        }
+        $or: [
+          { buildingName: { $regex: search, $options: "i" } },
+          { buildingAddress: { $regex: search, $options: "i" } },
+          { buildingCity: { $regex: search, $options: "i" } },
+          { buildingState: { $regex: search, $options: "i" } },
+        ],
+      }
       : {};
 
     const skip = (page - 1) * limit;
@@ -1424,8 +1424,8 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
     // Extract amenities
     const amenities = building.amenities
       ? Object.entries(building.amenities)
-          .filter(([key, value]) => value === true)
-          .map(([key]) => key)
+        .filter(([key, value]) => value === true)
+        .map(([key]) => key)
       : [];
 
     return res.status(200).json(
@@ -1495,8 +1495,8 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
     const flats = await Flat.find({ manager: managerId });
 
     const totalFlats = flats.length;
-    const occupiedFlats = flats.filter(f => !f.isAvailable).length;
-    const emptyFlats = flats.filter(f => f.isAvailable).length;
+    const occupiedFlats = flats.filter(f => !f.isAvailable || f.tenant !== null).length;
+    const emptyFlats = flats.filter(f => f.isAvailable && f.tenant === null).length;
     const totalTenants = flats.filter(f => f.tenant !== null).length;
 
     // Convert null → ""
@@ -1523,17 +1523,17 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
 
           ownerInfo: manager.owner
             ? {
-                name: safe(manager.owner.fullName),
-                phone: safe(manager.owner.phone),
-                email: safe(manager.owner.email),
-                rehotraID: safe(manager.owner.rehotraID),
-              }
+              name: safe(manager.owner.fullName),
+              phone: safe(manager.owner.phone),
+              email: safe(manager.owner.email),
+              rehotraID: safe(manager.owner.rehotraID),
+            }
             : {
-                name: "",
-                phone: "",
-                email: "",
-                rehotraID: "",
-              },
+              name: "",
+              phone: "",
+              email: "",
+              rehotraID: "",
+            },
 
           analytics: {
             totalAssignedBuildings: assignedBuildings.length,
@@ -1622,13 +1622,13 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
 
     const matchStage = assignedFlatObjectIds.length > 0
       ? {
-          _id: { $in: assignedFlatObjectIds },
-          building: { $in: buildingObjectIds },
-        }
+        _id: { $in: assignedFlatObjectIds },
+        building: { $in: buildingObjectIds },
+      }
       : {
-          manager: new mongoose.Types.ObjectId(managerId),
-          building: { $in: buildingObjectIds },
-        };
+        manager: new mongoose.Types.ObjectId(managerId),
+        building: { $in: buildingObjectIds },
+      };
 
     if (buildingIds.length > 0) {
       const stats = await Flat.aggregate([
@@ -1641,12 +1641,20 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
             total: { $sum: 1 },
             occupied: {
               $sum: {
-                $cond: [{ $eq: ["$isAvailable", false] }, 1, 0],
+                $cond: [
+                  { $or: [{ $eq: ["$isAvailable", false] }, { $ne: ["$tenant", null] }] },
+                  1,
+                  0
+                ],
               },
             },
             empty: {
               $sum: {
-                $cond: [{ $eq: ["$isAvailable", true] }, 1, 0],
+                $cond: [
+                  { $and: [{ $eq: ["$isAvailable", true] }, { $eq: ["$tenant", null] }] },
+                  1,
+                  0
+                ],
               },
             },
           },
@@ -1804,19 +1812,19 @@ const getBuildingDetailsForManagerAdmin = asyncHandler(async (req, res) => {
 
           owner: building.owner
             ? {
-                ownerName: safeStr(building.owner.fullName),
-                ownerRehotraID: safeStr(building.owner.rehotraID),
-                ownerPhone: safeStr(building.owner.phone),
-                ownerEmail: safeStr(building.owner.email),
-                ownerProfilePhoto: safeStr(building.owner.profilePhoto),
-              }
+              ownerName: safeStr(building.owner.fullName),
+              ownerRehotraID: safeStr(building.owner.rehotraID),
+              ownerPhone: safeStr(building.owner.phone),
+              ownerEmail: safeStr(building.owner.email),
+              ownerProfilePhoto: safeStr(building.owner.profilePhoto),
+            }
             : {
-                ownerName: "",
-                ownerRehotraID: "",
-                ownerPhone: "",
-                ownerEmail: "",
-                ownerProfilePhoto: "",
-              },
+              ownerName: "",
+              ownerRehotraID: "",
+              ownerPhone: "",
+              ownerEmail: "",
+              ownerProfilePhoto: "",
+            },
 
           floors,
         },
@@ -1886,38 +1894,38 @@ const getTenantInfoById = asyncHandler(async (req, res) => {
       dateJoined: tenant.createdAt || "",
       addedBy: tenant.manager
         ? {
-            name: tenant.manager.fullName || "",
-            role: "Manager",
-            rehotraId: tenant.manager.rehotraID || "",
-          }
+          name: tenant.manager.fullName || "",
+          role: "Manager",
+          rehotraId: tenant.manager.rehotraID || "",
+        }
         : tenant.owner
-        ? {
+          ? {
             name: tenant.owner.fullName || "",
             role: "Owner",
             rehotraId: tenant.owner.rehotraID || "",
           }
-        : "",
+          : "",
     };
 
     const flatDetails = tenant.flat
       ? {
-          flatNumber: tenant.flat.flatNumber || "",
-          flatType: tenant.flat.flatType || "",
-          rent: tenant.flat.rent || 0,
-          securityDeposit: tenant.flat.securityDeposit || 0,
-          membersAllowed: tenant.flat.membersAllowed || 0,
-          floorLabel: tenant.flat.floorLabel || "",
-        }
+        flatNumber: tenant.flat.flatNumber || "",
+        flatType: tenant.flat.flatType || "",
+        rent: tenant.flat.rent || 0,
+        securityDeposit: tenant.flat.securityDeposit || 0,
+        membersAllowed: tenant.flat.membersAllowed || 0,
+        floorLabel: tenant.flat.floorLabel || "",
+      }
       : null;
 
     const buildingDetails = tenant.building
       ? {
-          buildingName: tenant.building.buildingName || "",
-          address: tenant.building.buildingAddress || "",
-          city: tenant.building.buildingCity || "",
-          state: tenant.building.buildingState || "",
-          pincode: tenant.building.buildingPinCode || "",
-        }
+        buildingName: tenant.building.buildingName || "",
+        address: tenant.building.buildingAddress || "",
+        city: tenant.building.buildingCity || "",
+        state: tenant.building.buildingState || "",
+        pincode: tenant.building.buildingPinCode || "",
+      }
       : null;
 
     const rentAndPayments =
@@ -2060,10 +2068,10 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       monthsCompleted:
         tenant.conditions?.rentStartDate
           ? Math.floor(
-              (Date.now() -
-                new Date(tenant.conditions?.rentStartDate).getTime()) /
-                (30 * 24 * 60 * 60 * 1000)
-            )
+            (Date.now() -
+              new Date(tenant.conditions?.rentStartDate).getTime()) /
+            (30 * 24 * 60 * 60 * 1000)
+          )
           : 0,
       rentIncreaseRate: tenant.conditions?.rentIncreaseValue || 0,
       rentIncreaseType: tenant.conditions?.rentIncreaseType,
@@ -2073,7 +2081,7 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     // FAMILY OR BACHELOR ROOMMATES
     // ------------------------------------------
     let familyOrRoommates = {};
-    
+
     if (tenant.maritalStatus === "Bachelor") {
       // Find other bachelor tenants in the same flat
       const otherTenants = await Tenant.find({

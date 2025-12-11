@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
-import{ApiResponse}from"../../utils/ApiResponse.js";
-import {ApiError} from"../../utils/ApiError.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
 import Building from "../../models/Building.model.js";
 import { uploadManagerDocsToS3 } from "../../Middlewares/s3UploadMiddleware.js";
 import BuildingModel from "../../models/Building.model.js";
@@ -215,7 +215,7 @@ const createBuilding = asyncHandler(async (req, res) => {
 //     // 📸 Handle S3 upload if exists
 //     console.log("🔍 S3 Uploads:", JSON.stringify(req.s3Uploads, null, 2));
 //     console.log("🔍 Files:", req.files);
-    
+
 //     let buildingImage = null;
 //     if (req.s3Uploads && req.s3Uploads.buildingImage) {
 //       buildingImage = Array.isArray(req.s3Uploads.buildingImage)
@@ -565,7 +565,12 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
               $filter: {
                 input: "$flats",
                 as: "f",
-                cond: { $eq: ["$$f.isAvailable", false] }
+                cond: {
+                  $or: [
+                    { $eq: ["$$f.isAvailable", false] },
+                    { $ne: ["$$f.tenant", null] }
+                  ]
+                }
               }
             }
           },
@@ -574,7 +579,12 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
               $filter: {
                 input: "$flats",
                 as: "f",
-                cond: { $eq: ["$$f.isAvailable", true] }
+                cond: {
+                  $and: [
+                    { $eq: ["$$f.isAvailable", true] },
+                    { $eq: ["$$f.tenant", null] }
+                  ]
+                }
               }
             }
           }
@@ -704,12 +714,12 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
     // ⭐ Search filter for buildings
     const searchFilter = search
       ? {
-          $or: [
-            { buildingName: { $regex: search, $options: "i" } },
-            { buildingCity: { $regex: search, $options: "i" } },
-            { buildingPinCode: { $regex: search, $options: "i" } }
-          ],
-        }
+        $or: [
+          { buildingName: { $regex: search, $options: "i" } },
+          { buildingCity: { $regex: search, $options: "i" } },
+          { buildingPinCode: { $regex: search, $options: "i" } }
+        ],
+      }
       : {};
 
     // ⭐ Count buildings
@@ -731,11 +741,11 @@ const getBuildingbymanager = asyncHandler(async (req, res) => {
     // ⭐ Search filter for flats
     const flatSearchFilter = search
       ? {
-          $or: [
-            { flatNumber: { $regex: search, $options: "i" } },
-            { floorLabel: { $regex: search, $options: "i" } },
-          ],
-        }
+        $or: [
+          { flatNumber: { $regex: search, $options: "i" } },
+          { floorLabel: { $regex: search, $options: "i" } },
+        ],
+      }
       : {};
 
     // ⭐ Attach assigned flats
