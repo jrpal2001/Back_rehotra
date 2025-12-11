@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { generateSMSOtp } from "../utils/sms/generateRandomCode.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -16,6 +17,7 @@ import BuildingModel from "../models/Building.model.js";
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import moment from "moment";
+import { notifyNewTenantAdded } from "../services/notification.service.js";
 
 
 
@@ -23,7 +25,7 @@ const sendOtp = asyncHandler(async (req, res) => {
   try {
     console.log('Raw request body:', req.body);
     console.log('Validated body:', req.validatedBody);
-    
+
     const { phone, role } = req.validatedBody;
     console.log("Using validated data:", { phone, role });
 
@@ -35,7 +37,7 @@ const sendOtp = asyncHandler(async (req, res) => {
     // Normalize role and validate
     const normalizedRole = role.toString().trim();
     const validRoles = ["Owner", "Manager", "Tenant"];
-    
+
     if (!validRoles.includes(normalizedRole)) {
       return res.status(400).json(ApiResponse.error(
         `Invalid role provided. Must be one of: ${validRoles.join(', ')}`
@@ -47,7 +49,7 @@ const sendOtp = asyncHandler(async (req, res) => {
 
     // Check if phone exists in the corresponding model based on role
     let userExists = false;
-    
+
     if (normalizedRole === "Owner") {
       const owner = await Owner.findOne({ phone: normalizedPhone });
       userExists = !!owner;
@@ -78,12 +80,12 @@ const sendOtp = asyncHandler(async (req, res) => {
 
     // Uncomment and implement actual SMS sending when ready
     // await sendSms(normalizedPhone, `Your OTP is ${otp}`);
-    
+
     return res.json(ApiResponse.success(
       { phone: normalizedPhone, role: normalizedRole },
       "OTP sent successfully"
     ));
-    
+
   } catch (error) {
     console.error('Error in sendOtp:', error);
     return res.status(500).json(ApiResponse.error("Failed to send OTP"));
@@ -220,7 +222,6 @@ const verifyOtp = asyncHandler(async (req, res) => {
 const createTenant = asyncHandler(async (req, res) => {
 });
 
-
 const createRehotraid = asyncHandler(async (req, res) => {
   try {
     const { aadharCard, role } = req.body;
@@ -302,6 +303,12 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
   try {
     const { rehotraID } = req.validatedBody || req.body;
 
+    // Accept both FcmToken and FcmTokens for Manager/Tenant login
+    const incomingFcmToken =
+      req.body.FcmTokens ||
+      req.body.FcmToken ||
+      "";
+
     if (!rehotraID) {
       return res.status(400).json(ApiResponse.error("Rehotra ID is required"));
     }
@@ -357,7 +364,27 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Your account is blocked. Please contact the admin."));
     }
 
-    // 🔄 Refresh quick stats for managers so counts are accurate
+    // ============================================
+    //        � SAVE FCM TOKEN IF NEW (Manager/Tenant)
+    // ============================================
+    if (incomingFcmToken && incomingFcmToken.trim() !== "") {
+      const tokenToAdd = incomingFcmToken.trim();
+
+      if (!user.FcmTokens) {
+        user.FcmTokens = [];
+      }
+
+      if (!user.FcmTokens.includes(tokenToAdd)) {
+        user.FcmTokens.push(tokenToAdd);
+        console.log(`✅ FCM Token added for ${normalizedRole}:`, tokenToAdd);
+      } else {
+        console.log(`⚠️ FCM Token already exists for ${normalizedRole}, skipping:`, tokenToAdd);
+      }
+    } else {
+      console.log(`⚠️ No FCM token received for ${normalizedRole}.`);
+    }
+
+    // �🔄 Refresh quick stats for managers so counts are accurate
     if (normalizedRole === "manager" && typeof user.updateManagerStats === "function") {
       try {
         await user.updateManagerStats();
@@ -370,7 +397,7 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     const accessToken = user.generateAccessToken();
     const refreshToken = user.generateRefreshToken();
 
-    // Save refresh token
+    // Save refresh token (and FCM token if added)
     user.refreshToken = refreshToken;
     await user.save();
 
@@ -383,6 +410,7 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     const responseData = {
       [normalizedRole]: cleanUser,
       accessToken,
+      refreshToken,
     };
 
     if (normalizedRole === "manager") {
@@ -401,13 +429,13 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
 
       const ownerInfo = user.owner
         ? {
-            ownerId: user.owner._id,
-            ownerName: safe(user.owner.fullName),
-          }
+          ownerId: user.owner._id,
+          ownerName: safe(user.owner.fullName),
+        }
         : {
-            ownerId: "",
-            ownerName: "",
-          };
+          ownerId: "",
+          ownerName: "",
+        };
 
       const uniqueBuildingIds = new Set();
       const uniqueFlatIds = new Set();
@@ -476,70 +504,90 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
   }
 });
 
+const refreshAccessToken = asyncHandler(async (req, res) => {
+  try {
+    // Get refresh token from body, cookies, or header
+    const incomingRefreshToken =
+      req.body.refreshToken ||
+      req.cookies?.refreshToken ||
+      req.header("x-refresh-token");
 
-// const verifyRehotraid = asyncHandler(async (req, res) => {
-//   try {
-//     // ✅ Get validated data from request
-//     const { rehotraID } = req.validatedBody || req.body;
+    if (!incomingRefreshToken) {
+      return res.status(401).json(
+        ApiResponse.error("Refresh token is required")
+      );
+    }
 
-//     // ✅ Basic validation
-//     if (!rehotraID) {
-//       return res.status(400).json(ApiResponse.error("Rehotra ID is required"));
-//     }
+    // Verify refresh token
+    let decoded;
+    try {
+      decoded = jwt.verify(incomingRefreshToken, process.env.REFRESH_TOKEN_SECRET);
+    } catch (err) {
+      console.error("❌ Refresh token verification failed:", err.message);
+      return res.status(401).json(
+        ApiResponse.error("Invalid or expired refresh token. Please login again.")
+      );
+    }
 
-//     // ✅ Find Rehotra ID record
-//     const rehotraRecord = await Rehotraid.findOne({ 
-//       rehotraidId: rehotraID.trim()
-//     });
+    const { _id } = decoded;
 
-//     if (!rehotraRecord) {
-//       return res.status(404).json(ApiResponse.error("Invalid Rehotra ID. Please check and try again."));
-//     }
+    if (!_id) {
+      return res.status(401).json(
+        ApiResponse.error("Invalid refresh token payload")
+      );
+    }
 
-//     const normalizedRole = rehotraRecord.role.toLowerCase();
+    // Find user by ID (check all user types)
+    let user = await Owner.findById(_id);
+    if (!user) user = await Manager.findById(_id);
+    if (!user) user = await Tenant.findById(_id);
 
-//     // ✅ Only allow manager and tenant roles
-//     if (!["manager", "tenant"].includes(normalizedRole)) {
-//       return res.status(403).json(ApiResponse.error("Rehotra ID verification is only for manager or tenant"));
-//     }
+    if (!user) {
+      return res.status(401).json(
+        ApiResponse.error("User not found. Please login again.")
+      );
+    }
 
-//     // ✅ Find the user by matching rehotraID with the role
-//     const UserModel = normalizedRole === "manager" ? Manager : Tenant;
-//     const user = await UserModel.findOne({ 
-//       rehotraID: rehotraID.trim()
-//     }).select("-refreshToken -__v");
+    // Verify the refresh token matches the stored one
+    if (user.refreshToken !== incomingRefreshToken) {
+      return res.status(401).json(
+        ApiResponse.error("Refresh token mismatch. Please login again.")
+      );
+    }
 
-//     if (!user) {
-//       return res.status(404).json(ApiResponse.error(`${normalizedRole} record not found for this Rehotra ID`));
-//     }
+    // Check if user is blocked
+    if (user.isBlocked === true) {
+      return res.status(403).json(
+        ApiResponse.error("Your account is blocked. Please contact the admin.")
+      );
+    }
 
-//     // ✅ Generate tokens
-//     const accessToken = user.generateAccessToken();
-//     const refreshToken = user.generateRefreshToken();
+    // Generate new tokens
+    const newAccessToken = user.generateAccessToken();
+    const newRefreshToken = user.generateRefreshToken();
 
-//     user.refreshToken = refreshToken;
-//     await user.save();
+    // Save new refresh token
+    user.refreshToken = newRefreshToken;
+    await user.save();
 
-//     // ✅ Prepare response data
-//     const cleanUser = user.toObject();
-//     delete cleanUser.refreshToken;
+    console.log(`✅ Access token refreshed for ${user.role}: ${user.phone}`);
 
-//     const responseData = {
-//       [normalizedRole]: cleanUser,
-//       accessToken,
-//     };
-
-//     return res.json(
-//       ApiResponse.success(
-//         responseData,
-//         `Rehotra ID verified successfully. Welcome, ${cleanUser.fullName}!`
-//       )
-//     );
-//   } catch (error) {
-//     console.error("❌ Error in verifyRehotraid:", error);
-//     return res.status(500).json(ApiResponse.error("Failed to verify Rehotra ID"));
-//   }
-// });
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          accessToken: newAccessToken,
+          refreshToken: newRefreshToken,
+        },
+        "Access token refreshed successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in refreshAccessToken:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to refresh access token", error.message)
+    );
+  }
+});
 
 const getFlatsByBuilding = asyncHandler(async (req, res) => {
   try {
@@ -593,7 +641,6 @@ const getFlatsByBuilding = asyncHandler(async (req, res) => {
   }
 });
 
-
 const getTenantById = asyncHandler(async (req, res) => {
   try {
     const { id: tenantId } = req.params;
@@ -644,7 +691,6 @@ const getTenantById = asyncHandler(async (req, res) => {
       .json(ApiResponse.error("Failed to fetch tenant details", error.message));
   }
 });
-
 
 const assignTenant = asyncHandler(async (req, res) => {
   try {
@@ -844,6 +890,19 @@ const assignTenant = asyncHandler(async (req, res) => {
     // ==============================
     // ✅ FIXED RESPONSE BLOCK
     // ==============================
+
+    // 📱 Send push notification for new tenant added
+    try {
+      await notifyNewTenantAdded(
+        flat.owner,
+        flat.manager || null,
+        tenant.fullName,
+        flat.flatNumber
+      );
+    } catch (notifyErr) {
+      console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
+    }
+
     return res.status(200).json(
       ApiResponse.success(
         {
@@ -1162,12 +1221,12 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     // 🧩 Prepare new tenant record
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) return res.status(404).json(ApiResponse.error("Tenant not found."));
-    
+
     // ✅ Check if tenant already has a flat assigned
     if (tenant.flat) {
       return res.status(400).json(ApiResponse.error("Tenant is already assigned to another flat."));
     }
-    
+
     // ✅ Ensure tenant is Bachelor
     if (!tenant.maritalStatus || tenant.maritalStatus !== "Bachelor") {
       return res.status(400).json(ApiResponse.error("Only Bachelor tenants can be added to a shared flat."));
@@ -1227,7 +1286,7 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     tenant.flat = flatId;
     tenant.owner = flat.owner;
     tenant.manager = flat.manager || null;
-    
+
     // ✅ Set status
     tenant.isActiveTenant = true;
     tenant.rentStatus = "Pending";
@@ -1245,9 +1304,9 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     // 📅 Get existing flat rent record (shared by all tenants)
     // ==============================
     // New tenant joins the same rent record as existing tenants
-    const existingRent = await Rent.findOne({ 
-      flat: flatId, 
-      paymentStatus: { $in: ["Pending", "Partially Paid"] } 
+    const existingRent = await Rent.findOne({
+      flat: flatId,
+      paymentStatus: { $in: ["Pending", "Partially Paid"] }
     }).sort({ createdAt: -1 });
 
     return res.status(200).json(ApiResponse.success("Bachelor tenant added to shared flat successfully", {
@@ -1286,7 +1345,7 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
 
 
 //  Add Flat Expense
- 
+
 const addFlatExpense = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // owner or manager
@@ -1408,8 +1467,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
 });
 
 
-
-  // Get Service Types
+// Get Service Types
 
 const getServiceTypes = asyncHandler(async (req, res) => {
   try {
@@ -1456,7 +1514,7 @@ const getServiceTypes = asyncHandler(async (req, res) => {
 });
 
 //  Get Flat Expenses
- 
+
 const getFlatExpenses = asyncHandler(async (req, res) => {
   try {
     const { flatId } = req.params;
@@ -1648,7 +1706,6 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
   }
 });
 
-
 //  Create Service Provider (Auth Required)
 
 const createServices = asyncHandler(async (req, res) => {
@@ -1718,8 +1775,8 @@ const createServices = asyncHandler(async (req, res) => {
     // ✅ Validate Working Hours Format
     // --------------------------------------------
     const validDays = [
-      "Monday","Tuesday","Wednesday","Thursday",
-      "Friday","Saturday","Sunday"
+      "Monday", "Tuesday", "Wednesday", "Thursday",
+      "Friday", "Saturday", "Sunday"
     ];
 
     const formattedWorkingHours = {};
@@ -1993,10 +2050,51 @@ const getServiceDays = asyncHandler(async (req, res) => {
     console.error("❌ Error fetching days:", error);
     throw new ApiError(500, "Failed to fetch working days");
   }
-  });
+});
 
+/**
+ * 🚪 Logout API for Mobile
+ * Clears refresh token and optionally removes FCM token for device logout
+ */
+const logout = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
 
+    if (!user) {
+      return res.status(401).json(
+        ApiResponse.error("Unauthorized - Please login first")
+      );
+    }
 
+    // Get FCM token to remove (optional - for device-specific logout)
+    const fcmTokenToRemove = req.body.FcmToken || req.body.FcmTokens || null;
+
+    // Clear refresh token
+    user.refreshToken = null;
+
+    // Remove specific FCM token if provided (device logout)
+    if (fcmTokenToRemove && user.FcmTokens && user.FcmTokens.length > 0) {
+      user.FcmTokens = user.FcmTokens.filter(token => token !== fcmTokenToRemove);
+      console.log(`🗑️ FCM Token removed for ${user.role}: ${fcmTokenToRemove}`);
+    }
+
+    await user.save();
+
+    console.log(`✅ User logged out: ${user.role} - ${user.phone}`);
+
+    return res.status(200).json(
+      ApiResponse.success(
+        null,
+        "Logged out successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in logout:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to logout", error.message)
+    );
+  }
+});
 
 
 export const commonController = {
@@ -2005,6 +2103,8 @@ export const commonController = {
   createTenant,
   createRehotraid,
   verifyRehotraid,
+  refreshAccessToken,
+  logout,
   createServices,
   getServices,
   updateServices,

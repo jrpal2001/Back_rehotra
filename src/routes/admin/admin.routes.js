@@ -1,8 +1,9 @@
 import express from 'express';
 import { adminAuthController } from '../../controllers/admin/adminAuth.controller.js';
 import { adminDashboardController } from '../../controllers/admin/adminDashboard.controller.js';
+import { adminMessageController } from '../../controllers/admin/adminMessage.controller.js';
 import { validateAdminLogin } from '../../validation/adminValidator.validation.js';
-import {verifyJWT} from '../../Middlewares/AdminauthMiddlewares.js';
+import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { download } from '../../controllers/download.controller.js';
 
 const router = express.Router();
@@ -42,4 +43,16 @@ router.get("/download/request/:id", download.getDownloadRequestById);
 router.patch("/service-provider/verify/:id", adminDashboardController.verifyServiceProvider);
 // block/unblock users
 router.patch("/block-unblock/:id", adminDashboardController.blockUnblockUser);
+
+// ==============================
+// 📢 Admin Broadcast Messages
+// ==============================
+router.post("/messages/send", adminMessageController.sendBroadcastMessage);
+router.get("/messages/sent", adminMessageController.getSentMessages);
+router.get("/messages/scheduled", adminMessageController.getScheduledMessages);
+router.patch("/messages/:id/cancel", adminMessageController.cancelScheduledMessage);
+router.put("/messages/:id", adminMessageController.updateScheduledMessage);
+router.get("/messages/audience-count", adminMessageController.getAudienceCount);
+
 export default router;
+

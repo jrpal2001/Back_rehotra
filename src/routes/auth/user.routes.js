@@ -19,12 +19,15 @@ import { download } from '../../controllers/download.controller.js';
 const router = express.Router();
 
 // ✅ Public Routes (No authentication required)
-router.post('/owner/register', validateOwnerRegister , ownerAuthController.ownerRegister);
+router.post('/owner/register', validateOwnerRegister, ownerAuthController.ownerRegister);
 // ✅ OTP Routes (Public - No authentication required)
 router.post('/send-otp', validateSendOtp, commonController.sendOtp);
 router.post('/verify-otp', validateVerifyOtp, commonController.verifyOtp);
 
 router.post("/verifyRehotraid", validateVerifyRehotraid, commonController.verifyRehotraid);
+
+// ✅ Refresh Access Token (Public - uses refresh token for auth)
+router.post("/refresh-token", commonController.refreshAccessToken);
 
 router.get('/religion/list', ownerAuthController.getReligion);
 router.get('/role/list', ownerAuthController.getRoles);
@@ -41,18 +44,23 @@ router.get('/payment/list', rentController.getPaymentMethods);
 
 
 
+
+
 // ✅ Protected Routes (Authentication required)
-router.use(verifyJWT); 
+router.use(verifyJWT);
+
+// 🚪 Logout (Protected)
+router.post('/logout', commonController.logout);
 
 // Owner Routes (Protected)
 router.post("/createRehotraid", commonController.createRehotraid);
 router.get('/owner/profile', ownerAuthController.ownerProfile);
 router.get('/owner/dashboard', ownerAuthController.getOwnerDashboard)
-router.post('/owner/createmanager',upload.any(),uploadManagerDocsToS3,validateCreateManager,ownerCreateController.createManager);
-router.post('/owner/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
+router.post('/owner/createmanager', upload.any(), uploadManagerDocsToS3, validateCreateManager, ownerCreateController.createManager);
+router.post('/owner/createtenant', upload.any(), uploadManagerDocsToS3, validateCreateTenant, ownerCreateController.createTenant);
 
 router.route("/owner/profile/:id").patch(upload.any(), uploadManagerDocsToS3, validateOwnerEditProfile,
-    ownerAuthController.ownerEditProfile ).delete(ownerAuthController.ownerDeleteProfile);
+    ownerAuthController.ownerEditProfile).delete(ownerAuthController.ownerDeleteProfile);
 router.get('/owner/flats', ownerAuthController.gettotalflats);
 router.get('/owner/flats/occupied', ownerAuthController.getOccupiedflats);
 router.get('/owner/flats/empty', buildingController.getOwnerEmptyflats);
@@ -60,7 +68,7 @@ router.get('/owner/flats/rents', ownerAuthController.getTotalflatrents);
 router.get('/owner/flats/rents/received', ownerAuthController.getOwnerReceivedflatrents);
 router.get('/owner/flats/rents/pending', ownerAuthController.getOwnernotpaidflatrents);
 router.post('/owner/assign-property', ownerAuthController.assignPropertyToManager);
-router.patch("/owner/properties/unassign",ownerAuthController.unassignProperty);
+router.patch("/owner/properties/unassign", ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.get('/owner/assigned-flats', ownerAuthController.getassignesdflats);
 router.post('/owner/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
@@ -86,8 +94,8 @@ router.get('/manager/flats/empty', managerAuthController.getManagerEmptyflats);
 router.get('/manager/flats/rents', managerAuthController.getManagerTotalflatrents);
 router.get('/manager/flats/rents/received', managerAuthController.getManagerReceivedflatrents);
 router.get('/manager/flats/rents/pending', managerAuthController.getManagernotpaidflatrents);
-router.route('/manager/profile/:id').patch(upload.any(),uploadManagerDocsToS3,managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
-router.post('/manager/createtenant',upload.any(),uploadManagerDocsToS3,validateCreateTenant,ownerCreateController.createTenant);
+router.route('/manager/profile/:id').patch(upload.any(), uploadManagerDocsToS3, managerAuthController.managerEditProfile).delete(managerAuthController.managerDeleteProfile);
+router.post('/manager/createtenant', upload.any(), uploadManagerDocsToS3, validateCreateTenant, ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
 router.patch('/manager/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
@@ -95,7 +103,7 @@ router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
 
 // Shared building flats lookup (keep after specific /owner /manager routes)
-router.get("/:buildingId/flats",verifyJWT,ownerAuthController.getallflatbybuilding);
+router.get("/:buildingId/flats", verifyJWT, ownerAuthController.getallflatbybuilding);
 
 // 💰 Manager Flat Expense Routes
 router.get('/manager/flat/service-types', commonController.getServiceTypes);
@@ -106,11 +114,11 @@ router.delete('/manager/flat/expense/:expenseId', commonController.deleteFlatExp
 
 // Tenant Routes (Protected)
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
-router.route('/tenant/profile/:id').patch(upload.any(),uploadManagerDocsToS3,tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
+router.route('/tenant/profile/:id').patch(upload.any(), uploadManagerDocsToS3, tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
 router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
 router.get("/tenant/:id", commonController.getTenantById);
 router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndManager);
-router.get("/tenant/flat/current",tenantAuthController.getTenantCurrentFlat);
+router.get("/tenant/flat/current", tenantAuthController.getTenantCurrentFlat);
 
 
 // rent routes
@@ -125,6 +133,9 @@ router.post("/generate-next/:tenantId", rentController.generateNextMonthRent);
 
 // 📅 Get Current Rent
 router.get("/current/:tenantId", rentController.getCurrentRent);
+
+// 🧪 Test: Trigger Pending Rent Reminder (for testing)
+router.get("/test/trigger-rent-reminder", rentController.triggerPendingRentReminder);
 
 // ==============================
 // 📍 LOCATION & NEARBY SERVICE PROVIDER ROUTES

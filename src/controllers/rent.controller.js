@@ -3,6 +3,8 @@ import Rent from "../models/rent.model.js";
 import Payment from "../models/payment.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 import ApiResponse from "../utils/ApiResponse.js";
+import FlatModel from "../models/Flat.model.js";
+import { notifyRentPaymentReceived } from "../services/notification.service.js";
 
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
@@ -156,6 +158,21 @@ const addPayment = async (req, res) => {
 
     const updatedRent = await Rent.findById(rent._id).populate("payments");
 
+    // 📱 Send push notification for rent payment received
+    try {
+      const flat = await FlatModel.findById(rent.flat).select("flatNumber owner manager").lean();
+      if (flat) {
+        await notifyRentPaymentReceived(
+          rent.owner,
+          rent.manager,
+          flat.flatNumber,
+          Number(amount)
+        );
+      }
+    } catch (notifyErr) {
+      console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
+    }
+
     return res.status(201).json(
       ApiResponse.success("Payment recorded successfully", {
         rent: updatedRent,
@@ -284,10 +301,80 @@ const getPaymentMethods = (req, res) => {
   }
 }
 
+/* ============================================================
+   🧪 Test: Trigger Pending Rent Reminder Manually
+============================================================ */
+const triggerPendingRentReminder = async (req, res) => {
+  try {
+    const moment = (await import("moment-timezone")).default;
+    const { notifyPendingRentReminder } = await import("../services/notification.service.js");
+
+    const now = moment().tz("Asia/Kolkata");
+    const { daysAhead = 2 } = req.query; // Default 2 days, can override with ?daysAhead=1
+
+    const targetDate = now.clone().add(Number(daysAhead), "days").startOf("day");
+    const targetDateEnd = targetDate.clone().endOf("day");
+
+    console.log(`🔍 Checking for rents due between ${targetDate.format("YYYY-MM-DD")} and ${targetDateEnd.format("YYYY-MM-DD")}`);
+
+    const rentsDueSoon = await Rent.find({
+      rentDueDate: {
+        $gte: targetDate.toDate(),
+        $lte: targetDateEnd.toDate(),
+      },
+      paymentStatus: { $in: ["Pending", "Partially Paid"] },
+    })
+      .populate("tenant", "fullName")
+      .lean();
+
+    if (rentsDueSoon.length === 0) {
+      return res.status(200).json(
+        ApiResponse.success(
+          { count: 0, reminders: [] },
+          `No pending rents due in ${daysAhead} day(s)`
+        )
+      );
+    }
+
+    const results = [];
+    for (const rent of rentsDueSoon) {
+      try {
+        const flat = await FlatModel.findById(rent.flat).select("flatNumber").lean();
+        const flatNumber = flat?.flatNumber || "Unknown";
+
+        await notifyPendingRentReminder(
+          rent.owner,
+          rent.manager,
+          rent.tenant?._id,
+          flatNumber,
+          Number(daysAhead)
+        );
+
+        results.push({ flatNumber, tenantName: rent.tenant?.fullName, status: "sent" });
+      } catch (err) {
+        results.push({ rentId: rent._id, status: "failed", error: err.message });
+      }
+    }
+
+    return res.status(200).json(
+      ApiResponse.success(
+        { count: rentsDueSoon.length, reminders: results },
+        `Sent ${results.filter(r => r.status === "sent").length} reminder(s)`
+      )
+    );
+  } catch (error) {
+    console.error("❌ triggerPendingRentReminder error:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to trigger reminders", error.message)
+    );
+  }
+};
+
 export const rentController = {
   ensureCurrentRentHttp,
   addPayment,
   generateNextMonthRent,
   getCurrentRent,
-  getPaymentMethods
+  getPaymentMethods,
+  triggerPendingRentReminder
 };

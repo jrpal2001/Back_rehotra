@@ -1,10 +1,11 @@
 import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
-import{ApiResponse}from"../../utils/ApiResponse.js";
-import {ApiError} from"../../utils/ApiError.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import MessageModel from "../../models/Message.model.js";
+import { notifyMaintenanceRequest } from "../../services/notification.service.js";
 
 
 // export const tenantLogin = asyncHandler(async (req, res) => {
@@ -386,6 +387,19 @@ const sendMessageToOwnerAndManager = asyncHandler(async (req, res) => {
       });
 
       sentMessages.push(managerMsg);
+    }
+
+    // 📱 Send push notification for maintenance request
+    try {
+      await notifyMaintenanceRequest(
+        flat.owner._id,
+        flat.manager?._id,
+        tenant.fullName,
+        flat.flatNumber,
+        subject
+      );
+    } catch (notifyErr) {
+      console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
     }
 
     return res.status(201).json(
