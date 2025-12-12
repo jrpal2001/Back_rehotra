@@ -152,7 +152,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
       // Stay Info
       stayInfo: {
-        totalMembers: tenant.totalMembers || 0,
+        // ✅ Calculate totalMembers dynamically: 1 (tenant) + family members
+        totalMembers: 1 + (tenant.familyDetails?.length || 0),
         petsAllowed: tenant.petsAllowed || false,
         foodPreference: tenant.foodPreference || "",
         parking: {
@@ -327,25 +328,19 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
 
     // ✅ Family validation (if maritalStatus = Family)
     if (req.body.maritalStatus === "Family") {
-      const finalFamilyDetails = req.body.familyDetails;
+      const familyDetailsForValidation = req.body.familyDetails;
 
-      if (!finalFamilyDetails || !Array.isArray(finalFamilyDetails) || finalFamilyDetails.length === 0) {
+      if (!familyDetailsForValidation || !Array.isArray(familyDetailsForValidation) || familyDetailsForValidation.length === 0) {
         return res
           .status(400)
           .json(ApiResponse.error("Family details are required when marital status is Family"));
       }
+    }
 
-      // Member count validation
-      if (req.body.totalMembers) {
-        const expectedTotal = 1 + finalFamilyDetails.length;
-        if (req.body.totalMembers !== expectedTotal) {
-          return res.status(400).json(
-            ApiResponse.error(
-              `Total members mismatch. Expected ${expectedTotal} (1 tenant + ${finalFamilyDetails.length} family members), but got ${req.body.totalMembers}`
-            )
-          );
-        }
-      }
+    // ✅ Auto-calculate totalMembers based on familyDetails
+    const finalFamilyDetails = req.body.familyDetails;
+    if (finalFamilyDetails && Array.isArray(finalFamilyDetails)) {
+      req.body.totalMembers = 1 + finalFamilyDetails.length; // 1 (tenant) + family members
     }
 
     // ✅ Update profile
