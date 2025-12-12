@@ -190,8 +190,9 @@ const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     const userType = req.userType?.toLowerCase();
     const { flatId } = req.params;
 
-    if (!user || userType !== "admin") {
-      return res.status(403).json(ApiResponse.error("Access denied. Only admins can view tolet flat details."));
+    // ✅ Allow access for both Admin and Tenant
+    if (!user || (userType !== "admin" && userType !== "tenant")) {
+      return res.status(403).json(ApiResponse.error("Access denied. Only admins and tenants can view tolet flat details."));
     }
 
     if (!mongoose.Types.ObjectId.isValid(flatId)) {
