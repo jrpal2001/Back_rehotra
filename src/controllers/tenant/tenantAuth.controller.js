@@ -233,11 +233,103 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
       }
     }
 
+    // ✅ Parse familyDetails if it comes as JSON string
+    let familyDetails = req.body.familyDetails;
+    if (typeof familyDetails === "string") {
+      try {
+        familyDetails = JSON.parse(familyDetails);
+        req.body.familyDetails = familyDetails;
+      } catch (e) {
+        return res.status(400).json(ApiResponse.error("Invalid familyDetails format. It must be valid JSON."));
+      }
+    }
+
+    // ✅ Parse totalMembers if it comes as string
+    if (typeof req.body.totalMembers === "string") {
+      const parsedTotal = Number(req.body.totalMembers);
+      req.body.totalMembers = Number.isNaN(parsedTotal) ? undefined : parsedTotal;
+    }
+
+    // ✅ Handle family photo uploads
+    const uploads = req.s3Uploads || {};
+
+    // Get existing family details from tenant (to merge with updates)
+    let existingFamilyDetails = tenant.familyDetails ? [...tenant.familyDetails] : [];
+
+    // Case 1: Update existing family member photos by _id
+    // Field name format: familyPhoto_<memberId>
+    for (const fieldName of Object.keys(uploads)) {
+      if (fieldName.startsWith("familyPhoto_")) {
+        const memberId = fieldName.replace("familyPhoto_", "");
+        const photoUpload = uploads[fieldName];
+        const photoUrl = Array.isArray(photoUpload) ? photoUpload[0]?.url : photoUpload?.url;
+
+        if (photoUrl && memberId) {
+          // Find and update the existing member in existingFamilyDetails
+          const memberIndex = existingFamilyDetails.findIndex(
+            (m) => m._id && m._id.toString() === memberId
+          );
+          if (memberIndex !== -1) {
+            existingFamilyDetails[memberIndex].familyPhoto = photoUrl;
+          }
+        }
+      }
+    }
+
+    // Case 2: Handle new family members from familyDetails array with indexed uploads
+    // Field name format: familyDetails[0][familyPhoto], familyDetails[1][familyPhoto]
+    if (familyDetails && Array.isArray(familyDetails)) {
+      const newMembers = [];
+      const updateMembers = [];
+
+      for (let i = 0; i < familyDetails.length; i++) {
+        const member = familyDetails[i];
+
+        if (member._id) {
+          // This is an update to existing member (text fields only, photos handled above)
+          const existingIndex = existingFamilyDetails.findIndex(
+            (m) => m._id && m._id.toString() === member._id.toString()
+          );
+          if (existingIndex !== -1) {
+            // Merge text updates with existing data (preserve familyPhoto if not in update)
+            existingFamilyDetails[existingIndex] = {
+              ...existingFamilyDetails[existingIndex].toObject ? existingFamilyDetails[existingIndex].toObject() : existingFamilyDetails[existingIndex],
+              ...member,
+              familyPhoto: existingFamilyDetails[existingIndex].familyPhoto, // Preserve existing photo
+            };
+          }
+          updateMembers.push(member._id.toString());
+        } else {
+          // This is a new member
+          const newMember = { ...member };
+
+          // Check for indexed photo upload
+          if (uploads.familyDetails && uploads.familyDetails[i]?.familyPhoto) {
+            const familyPhotoUpload = uploads.familyDetails[i].familyPhoto;
+            const photoUrl = Array.isArray(familyPhotoUpload)
+              ? familyPhotoUpload[0]?.url
+              : familyPhotoUpload?.url;
+            if (photoUrl) {
+              newMember.familyPhoto = photoUrl;
+            }
+          }
+
+          newMembers.push(newMember);
+        }
+      }
+
+      // Combine existing (updated) members with new members
+      req.body.familyDetails = [...existingFamilyDetails, ...newMembers];
+    } else if (Object.keys(uploads).some((k) => k.startsWith("familyPhoto_"))) {
+      // Only photo updates, no familyDetails in body - use the updated existing array
+      req.body.familyDetails = existingFamilyDetails;
+    }
+
     // ✅ Family validation (if maritalStatus = Family)
     if (req.body.maritalStatus === "Family") {
-      const familyDetails = req.body.familyDetails;
+      const finalFamilyDetails = req.body.familyDetails;
 
-      if (!familyDetails || !Array.isArray(familyDetails) || familyDetails.length === 0) {
+      if (!finalFamilyDetails || !Array.isArray(finalFamilyDetails) || finalFamilyDetails.length === 0) {
         return res
           .status(400)
           .json(ApiResponse.error("Family details are required when marital status is Family"));
@@ -245,11 +337,11 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
 
       // Member count validation
       if (req.body.totalMembers) {
-        const expectedTotal = 1 + familyDetails.length;
+        const expectedTotal = 1 + finalFamilyDetails.length;
         if (req.body.totalMembers !== expectedTotal) {
           return res.status(400).json(
             ApiResponse.error(
-              `Total members mismatch. Expected ${expectedTotal} (1 tenant + ${familyDetails.length} family members), but got ${req.body.totalMembers}`
+              `Total members mismatch. Expected ${expectedTotal} (1 tenant + ${finalFamilyDetails.length} family members), but got ${req.body.totalMembers}`
             )
           );
         }

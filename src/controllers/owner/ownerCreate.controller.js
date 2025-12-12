@@ -36,7 +36,7 @@ const createManager = asyncHandler(async (req, res) => {
   }
 
   // ✅ Extract validated fields
-  const {
+  let {
     fullName,
     phone,
     email,
@@ -50,11 +50,40 @@ const createManager = asyncHandler(async (req, res) => {
     dateOfBirth,
     religion,
     rehotraID,
+    bankDetails,
   } = req.validatedBody || req.body;
 
   // ✅ Mandatory fields
   if (!fullName || !phone) {
     throw new ApiError(400, "Full name and phone number are required");
+  }
+
+  // ✅ Parse bankDetails from form-data (handles bracket notation like bankDetails[bankName])
+  if (!bankDetails || typeof bankDetails !== "object") {
+    // Check if bracket notation fields exist in body
+    const body = req.validatedBody || req.body;
+    const bankDetailsFromBrackets = {};
+    const bankDetailKeys = ["bankName", "accountNumber", "ifscCode", "accountHolderName", "upiId"];
+
+    for (const key of bankDetailKeys) {
+      const bracketKey = `bankDetails[${key}]`;
+      if (body[bracketKey]) {
+        bankDetailsFromBrackets[key] = body[bracketKey];
+      }
+    }
+
+    if (Object.keys(bankDetailsFromBrackets).length > 0) {
+      bankDetails = bankDetailsFromBrackets;
+    }
+  }
+
+  // ✅ Parse bankDetails if it comes as JSON string
+  if (typeof bankDetails === "string") {
+    try {
+      bankDetails = JSON.parse(bankDetails);
+    } catch (e) {
+      throw new ApiError(400, "Invalid bankDetails format. It must be valid JSON.");
+    }
   }
 
   // ✅ Check duplicate manager phone
@@ -79,6 +108,7 @@ const createManager = asyncHandler(async (req, res) => {
     ...(dateOfBirth && { dateOfBirth }),
     ...(religion && { religion }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
+    ...(bankDetails && { bankDetails }),
   };
 
   // ==============================
@@ -96,12 +126,14 @@ const createManager = asyncHandler(async (req, res) => {
     managerData.panCard = uploads.panCard.url;
   }
   if (uploads.profilePhoto?.url) {
-    managerData.profilePhoto = uploads.profilePhoto.url;   // ✅ FIXED LINE
+    managerData.profilePhoto = uploads.profilePhoto.url;
   }
-  if (uploads.signature?.url) {
+
+  // Handle bankDetails[signature] file upload - merge with text fields
+  if (uploads.bankDetails?.signature?.url) {
     managerData.bankDetails = {
       ...(managerData.bankDetails || {}),
-      signature: uploads.signature.url,
+      signature: uploads.bankDetails.signature.url,
     };
   }
 
@@ -245,6 +277,7 @@ const createTenant = asyncHandler(async (req, res) => {
     totalMembers,
     owner,
     manager,
+    bankDetails,
   } = mergedBody;
 
   // If familyDetails comes as a JSON string from form-data, parse it
@@ -256,11 +289,38 @@ const createTenant = asyncHandler(async (req, res) => {
     }
   }
 
+  // ✅ Parse bankDetails from form-data (handles bracket notation like bankDetails[bankName])
+  if (!bankDetails || typeof bankDetails !== "object") {
+    const bankDetailsFromBrackets = {};
+    const bankDetailKeys = ["bankName", "accountNumber", "ifscCode", "accountHolderName", "upiId"];
+
+    for (const key of bankDetailKeys) {
+      const bracketKey = `bankDetails[${key}]`;
+      if (mergedBody[bracketKey]) {
+        bankDetailsFromBrackets[key] = mergedBody[bracketKey];
+      }
+    }
+
+    if (Object.keys(bankDetailsFromBrackets).length > 0) {
+      bankDetails = bankDetailsFromBrackets;
+    }
+  }
+
+  // If bankDetails comes as a JSON string from form-data, parse it
+  if (typeof bankDetails === "string") {
+    try {
+      bankDetails = JSON.parse(bankDetails);
+    } catch (e) {
+      throw new ApiError(400, "Invalid bankDetails format. It must be valid JSON.");
+    }
+  }
+
   // Ensure totalMembers is numeric if it comes as a string from form-data
   if (typeof totalMembers === "string") {
     const parsedTotal = Number(totalMembers);
     totalMembers = Number.isNaN(parsedTotal) ? undefined : parsedTotal;
   }
+
 
   if (!fullName || !phone) {
     throw new ApiError(400, "Full name and phone number are required");
@@ -335,6 +395,7 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(maritalStatus && { maritalStatus }),
     ...(familyDetails && { familyDetails }),
     ...(totalMembers && { totalMembers }),
+    ...(bankDetails && { bankDetails }),
   };
 
   // File uploads
@@ -344,11 +405,34 @@ const createTenant = asyncHandler(async (req, res) => {
   if (uploads.panCard?.url) tenantData.panCard = uploads.panCard.url;
   if (uploads.profilePhoto?.url) tenantData.profilePhoto = uploads.profilePhoto.url;
 
-  if (uploads.signature?.url) {
+  // Handle bankDetails[signature] file upload - merge with text fields
+  if (uploads.bankDetails?.signature?.url) {
     tenantData.bankDetails = {
       ...(tenantData.bankDetails || {}),
-      signature: uploads.signature.url,
+      signature: uploads.bankDetails.signature.url,
     };
+  }
+
+  // ✅ Handle family photo uploads for createTenant
+  // Field names like: familyDetails[0][familyPhoto], familyDetails[1][familyPhoto]
+  if (tenantData.familyDetails && Array.isArray(tenantData.familyDetails)) {
+    // Check for indexed family photo uploads in s3Uploads
+    if (uploads.familyDetails && typeof uploads.familyDetails === "object") {
+      for (const indexKey of Object.keys(uploads.familyDetails)) {
+        const index = parseInt(indexKey, 10);
+        if (!isNaN(index) && tenantData.familyDetails[index]) {
+          const familyPhotoUpload = uploads.familyDetails[indexKey]?.familyPhoto;
+          if (familyPhotoUpload) {
+            const photoUrl = Array.isArray(familyPhotoUpload)
+              ? familyPhotoUpload[0]?.url
+              : familyPhotoUpload?.url;
+            if (photoUrl) {
+              tenantData.familyDetails[index].familyPhoto = photoUrl;
+            }
+          }
+        }
+      }
+    }
   }
 
   // Create tenant

@@ -10,14 +10,23 @@ export const uploadManagerDocsToS3 = async (req, res, next) => {
   try {
     const uploads = {};
 
-    // Helper to safely set nested paths like bankDetails.signature
+    // Helper to safely set nested paths like bankDetails.signature or familyDetails[0][familyPhoto]
     const setNestedUpload = (obj, fieldPath, value) => {
-      const parts = fieldPath.split(".");
+      // Convert bracket notation to dot notation: familyDetails[0][familyPhoto] → familyDetails.0.familyPhoto
+      const normalizedPath = fieldPath
+        .replace(/\[(\d+)\]/g, ".$1")  // [0] → .0
+        .replace(/\[([^\]]+)\]/g, ".$1"); // [familyPhoto] → .familyPhoto
+
+      const parts = normalizedPath.split(".");
       let current = obj;
 
       for (let i = 0; i < parts.length - 1; i++) {
         const part = parts[i];
-        if (!current[part]) current[part] = {};
+        if (!current[part]) {
+          // Check if next part is a number (array index)
+          const nextPart = parts[i + 1];
+          current[part] = /^\d+$/.test(nextPart) ? {} : {};
+        }
         current = current[part];
       }
 
@@ -34,6 +43,7 @@ export const uploadManagerDocsToS3 = async (req, res, next) => {
         current[last] = value;
       }
     };
+
 
     // Helper to process one file
     const processFile = async (file, fieldName) => {

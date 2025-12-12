@@ -63,6 +63,23 @@ const createManagerSchema = Joi.object({
     .allow("", null)
     .label("Religion"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
+
+  // 🏦 Bank Details - nested object
+  bankDetails: Joi.object({
+    bankName: Joi.string().trim().optional().allow("", null).label("Bank Name"),
+    accountNumber: Joi.string().trim().optional().allow("", null).label("Account Number"),
+    ifscCode: Joi.string().trim().optional().allow("", null).label("IFSC Code"),
+    accountHolderName: Joi.string().trim().optional().allow("", null).label("Account Holder Name"),
+    upiId: Joi.string().trim().optional().allow("", null).label("UPI ID"),
+    signature: Joi.string().uri().optional().allow("", null).label("Signature"),
+  }).optional().label("Bank Details"),
+
+  // 🏦 Bank Details - bracket notation fields from form-data
+  "bankDetails[bankName]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[accountNumber]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[ifscCode]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[accountHolderName]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[upiId]": Joi.string().trim().optional().allow("", null),
 });
 export const validateCreateManager = validate(createManagerSchema);
 
@@ -102,7 +119,41 @@ const createTenantSchema = Joi.object({
     .allow("", null)
     .label("Marital Status"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
-});
+  workAddress: Joi.string().trim().optional().allow("", null).label("Work Address"),
+  totalMembers: Joi.alternatives().try(Joi.number(), Joi.string()).optional().allow(null).label("Total Members"),
+  owner: Joi.string().trim().optional().allow("", null).label("Owner ID"),
+  manager: Joi.string().trim().optional().allow("", null).label("Manager ID"),
+  building: Joi.string().trim().optional().allow("", null).label("Building ID"),
+  flat: Joi.string().trim().optional().allow("", null).label("Flat ID"),
+
+  // 👨‍👩‍👧‍👦 Family Details - JSON string or array
+  familyDetails: Joi.alternatives().try(
+    Joi.string(),
+    Joi.array().items(Joi.object({
+      name: Joi.string().trim().optional().allow("", null),
+      relation: Joi.string().trim().optional().allow("", null),
+      phone: Joi.string().trim().optional().allow("", null),
+      familyPhoto: Joi.string().uri().optional().allow("", null),
+    }))
+  ).optional().label("Family Details"),
+
+  // 🏦 Bank Details - nested object
+  bankDetails: Joi.object({
+    bankName: Joi.string().trim().optional().allow("", null).label("Bank Name"),
+    accountNumber: Joi.string().trim().optional().allow("", null).label("Account Number"),
+    ifscCode: Joi.string().trim().optional().allow("", null).label("IFSC Code"),
+    accountHolderName: Joi.string().trim().optional().allow("", null).label("Account Holder Name"),
+    upiId: Joi.string().trim().optional().allow("", null).label("UPI ID"),
+    signature: Joi.string().uri().optional().allow("", null).label("Signature"),
+  }).optional().label("Bank Details"),
+
+  // 🏦 Bank Details - bracket notation fields from form-data
+  "bankDetails[bankName]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[accountNumber]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[ifscCode]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[accountHolderName]": Joi.string().trim().optional().allow("", null),
+  "bankDetails[upiId]": Joi.string().trim().optional().allow("", null),
+}).unknown(true); // Allow unknown keys for familyDetails[0][familyPhoto] etc.
 export const validateCreateTenant = validate(createTenantSchema);
 
 /* -------------------------- VERIFY REHOTRA ID ------------------------ */
