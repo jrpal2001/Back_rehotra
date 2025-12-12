@@ -3,7 +3,11 @@ import moment from "moment";
 import Rent from "../models/rent.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 
-// same logic you used in controller
+/**
+ * 📆 Generate rent period with correct due date logic
+ * - Prepaid: Due on rentStartDate (pay before living)
+ * - Postpaid: Due on rentStartDate + 1 month (pay after living)
+ */
 function makePeriod(tenant, baseDate = new Date()) {
   const mode = tenant?.conditions?.paymentMode || "Postpaid";
   const m = moment(baseDate);
@@ -11,8 +15,13 @@ function makePeriod(tenant, baseDate = new Date()) {
     ? m.clone().add(1, "month").startOf("month")
     : m.clone().startOf("month");
   const end = start.clone().endOf("month");
-  const dueDay = tenant?.rentDueDay || 5;
-  const due = start.clone().date(dueDay).toDate();
+
+  // Due date logic:
+  // - Prepaid: Due on start date (pay in advance)
+  // - Postpaid: Due on start + 1 month (pay after living)
+  const due = mode === "Prepaid"
+    ? start.toDate()
+    : start.clone().add(1, "month").toDate();
 
   return {
     month: start.format("MMMM"),
@@ -109,16 +118,20 @@ export async function generateNextForAllActiveTenants() {
  * 🗓️ Generate rent period based on tenant's rentStartDate
  * Creates a period that starts on the same day each month
  * Example: If rentStartDate is 10th, period is 10th to 9th of next month
+ * 
+ * Due date logic:
+ * - Prepaid: Due on period start date
+ * - Postpaid: Due on period start + 1 month
  */
 function makePeriodFromRentStartDate(tenant, today = new Date()) {
   const rentStartDate = tenant?.conditions?.rentStartDate;
+  const paymentMode = tenant?.conditions?.paymentMode || "Postpaid";
+
   if (!rentStartDate) {
     throw new Error("Tenant rentStartDate not found in conditions");
   }
 
   const todayMoment = moment(today);
-  const rentStartMoment = moment(rentStartDate);
-  const rentDay = rentStartMoment.date(); // e.g., 10 for 10th of the month
 
   // Period starts today (which should be the rent start day)
   // e.g., if today is June 10, period starts June 10
@@ -128,18 +141,19 @@ function makePeriodFromRentStartDate(tenant, today = new Date()) {
   // e.g., June 10 -> July 9 (end of day)
   const periodEnd = periodStart.clone().add(1, "month").subtract(1, "day").endOf("day");
 
-  // Calculate due date based on rentDueDay
-  // rentDueDay represents number of days after rent start date
-  // e.g., if rentStartDate is 10th and rentDueDay is 5, due date is 15th
-  const dueDay = tenant?.rentDueDay || 5;
-  const dueDate = periodStart.clone().add(dueDay, "days");
+  // Due date logic:
+  // - Prepaid: Due on period start date
+  // - Postpaid: Due on period start + 1 month
+  const dueDate = paymentMode === "Prepaid"
+    ? periodStart.toDate()
+    : periodStart.clone().add(1, "month").toDate();
 
   return {
     month: periodStart.format("MMMM"),
     year: periodStart.year(),
     rentStartDate: periodStart.toDate(),
     rentEndDate: periodEnd.toDate(),
-    rentDueDate: dueDate.toDate(),
+    rentDueDate: dueDate,
   };
 }
 
@@ -233,13 +247,13 @@ export async function generateRentForTenantsDueToday(today = new Date()) {
   const todayDay = todayMoment.date(); // e.g., 10
 
   // Find all active tenants
-  const tenants = await Tenant.find({ 
+  const tenants = await Tenant.find({
     isActiveTenant: true,
     "conditions.rentStartDate": { $exists: true, $ne: null }
   }).select("_id conditions.rentStartDate").lean();
 
   const results = [];
-  
+
   for (const tenant of tenants) {
     try {
       const rentStartDate = tenant.conditions?.rentStartDate;
@@ -252,9 +266,9 @@ export async function generateRentForTenantsDueToday(today = new Date()) {
       if (rentDay === todayDay) {
         const doc = await generateRentForTenantByCycle(tenant._id, today);
         if (doc) {
-          results.push({ 
-            tenantId: tenant._id, 
-            month: doc.month, 
+          results.push({
+            tenantId: tenant._id,
+            month: doc.month,
             year: doc.year,
             status: "generated"
           });
@@ -264,8 +278,8 @@ export async function generateRentForTenantsDueToday(today = new Date()) {
         }
       }
     } catch (e) {
-      results.push({ 
-        tenantId: tenant._id, 
+      results.push({
+        tenantId: tenant._id,
         error: e.message,
         status: "failed"
       });

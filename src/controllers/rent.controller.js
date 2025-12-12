@@ -8,6 +8,10 @@ import { notifyRentPaymentReceived } from "../services/notification.service.js";
 
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
+   
+   Due date logic:
+   - Prepaid: Due on rentStartDate (pay before living)
+   - Postpaid: Due on rentStartDate + 1 month (pay after living)
 ============================================================ */
 function makePeriod(tenant, baseDate = new Date()) {
   const mode = tenant?.conditions?.paymentMode || "Postpaid";
@@ -20,14 +24,20 @@ function makePeriod(tenant, baseDate = new Date()) {
       : m.clone().startOf("month");
 
   const end = start.clone().endOf("month");
-  const dueDay = tenant?.rentDueDay || 5;
+
+  // Due date logic:
+  // - Prepaid: Due on start date (pay in advance)
+  // - Postpaid: Due on start + 1 month (pay after living)
+  const dueDate = mode === "Prepaid"
+    ? start.toDate()
+    : start.clone().add(1, "month").toDate();
 
   return {
     month: start.format("MMMM"),
     year: start.year(),
     rentStartDate: start.toDate(),
     rentEndDate: end.toDate(),
-    rentDueDate: start.toDate(), //Rent Due Date = Rent Start Date
+    rentDueDate: dueDate,
   };
 }
 

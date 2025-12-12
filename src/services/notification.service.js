@@ -1,10 +1,67 @@
 /**
  * 📱 Notification Service
  * Centralized service for sending push notifications via Firebase Cloud Messaging
+ * Integrates with NotificationSetting to respect owner's preferences
  */
 
 import admin from "../firebase/firebase.js";
 import { User } from "../models/users/User.model.js";
+import Notification from "../firebase/notification.model.js";
+import { NotificationSetting } from "../models/notification.model.js";
+
+/**
+ * 🔧 Map notification types to setting keys
+ */
+const NOTIFICATION_TYPE_TO_SETTING = {
+    "RENT_PAYMENT_RECEIVED": "rentBalance",
+    "PENDING_RENT_REMINDER": "rentPendingReminder",
+    "UPCOMING_MONTH_RENT": "upcomingMonthRent",
+    "YEARLY_RENT_INCREASE": "yearlyRentIncrease",
+    "AGREEMENT_RENEWAL": "agreementRenewal",
+    // These types don't have settings, always send
+    "MAINTENANCE_REQUEST": null,
+    "NEW_TENANT_ADDED": null,
+    "ADMIN_BROADCAST": null,
+};
+
+/**
+ * 🔍 Check if owner has enabled push notification for this type
+ * @param {string} ownerId - Owner's MongoDB ObjectId
+ * @param {string} notificationType - Type of notification (e.g., "RENT_PAYMENT_RECEIVED")
+ * @returns {Promise<boolean>} - True if push notification should be sent
+ */
+async function shouldSendPushToOwner(ownerId, notificationType) {
+    try {
+        const settingKey = NOTIFICATION_TYPE_TO_SETTING[notificationType];
+
+        console.log(`🔍 Checking settings for owner ${ownerId}, type: ${notificationType}, settingKey: ${settingKey}`);
+
+        // If no setting key mapped, always send (e.g., maintenance requests)
+        if (!settingKey) {
+            console.log(`✅ No setting key for ${notificationType}, always send`);
+            return true;
+        }
+
+        // Get owner's notification settings
+        const settings = await NotificationSetting.findOne({ owner: ownerId }).lean();
+
+        // If no settings found, default to true (send notifications)
+        if (!settings) {
+            console.log(`✅ No settings found for owner ${ownerId}, defaulting to send`);
+            return true;
+        }
+
+        const settingValue = settings[settingKey];
+        console.log(`🔍 Settings found: ${settingKey} = ${settingValue}`);
+
+        // Return the setting value (true = send, false = don't send)
+        return settingValue !== false;
+    } catch (error) {
+        console.error("⚠️ Error checking notification settings:", error.message);
+        // Default to sending on error
+        return true;
+    }
+}
 
 /**
  * 🔔 Send notification to a single user by their ID
@@ -16,7 +73,7 @@ import { User } from "../models/users/User.model.js";
  */
 export async function sendNotificationToUser(userId, title, body, data = {}) {
     try {
-        const user = await User.findById(userId).select("FcmTokens fullName").lean();
+        const user = await User.findById(userId).select("FcmTokens fullName role").lean();
 
         if (!user) {
             console.log(`⚠️ User ${userId} not found for notification`);
@@ -26,6 +83,15 @@ export async function sendNotificationToUser(userId, title, body, data = {}) {
         if (!user.FcmTokens || user.FcmTokens.length === 0) {
             console.log(`⚠️ User ${user.fullName} (${userId}) has no FCM tokens`);
             return { success: false, results: [], errors: [{ message: "No FCM tokens" }] };
+        }
+
+        // 🔍 Check if owner has enabled this notification type
+        if (user.role === "Owner" && data.type) {
+            const shouldSend = await shouldSendPushToOwner(userId, data.type);
+            if (!shouldSend) {
+                console.log(`🔕 Push notification disabled for ${user.fullName}: ${data.type}`);
+                return { success: true, results: [], errors: [], skipped: true };
+            }
         }
 
         const results = [];
@@ -65,19 +131,40 @@ export async function sendNotificationToUser(userId, title, body, data = {}) {
 }
 
 /**
- * 🔔 Send notification to multiple users
+ * 🔔 Send notification to multiple users and save to database
+ * Always saves to database, but only sends push based on user's settings
  * @param {Array<string>} userIds - Array of MongoDB ObjectIds
  * @param {string} title - Notification title
  * @param {string} body - Notification body
- * @param {object} data - Optional data payload
+ * @param {object} data - Optional data payload (includes type, groupName, etc.)
  * @returns {Promise<{success: boolean, results: Array, errors: Array}>}
  */
 export async function sendNotificationToUsers(userIds, title, body, data = {}) {
     const allResults = [];
     const allErrors = [];
 
-    for (const userId of userIds) {
-        if (!userId) continue;
+    // Filter valid user IDs
+    const validUserIds = userIds.filter(Boolean);
+
+    // 📱 ALWAYS save notification to database for mobile app retrieval
+    // This ensures all notifications appear in the in-app notification list
+    if (validUserIds.length > 0) {
+        try {
+            await Notification.create({
+                title,
+                body,
+                user: validUserIds,
+                groupName: data.type || "General",
+                NotificationTime: new Date(),
+            });
+            console.log(`📱 Notification saved to DB for ${validUserIds.length} user(s): ${title}`);
+        } catch (dbError) {
+            console.error("⚠️ Failed to save notification to DB:", dbError.message);
+        }
+    }
+
+    // Send FCM push notifications (respects user's notification settings)
+    for (const userId of validUserIds) {
         const { results, errors } = await sendNotificationToUser(userId, title, body, data);
         allResults.push(...results);
         allErrors.push(...errors);
@@ -92,10 +179,7 @@ export async function sendNotificationToUsers(userIds, title, body, data = {}) {
 
 /**
  * 💰 Notify owner/manager when rent payment is received
- * @param {string} ownerId - Owner's MongoDB ObjectId
- * @param {string} managerId - Manager's MongoDB ObjectId (optional)
- * @param {string} flatNumber - Flat number
- * @param {number} amount - Payment amount
+ * Setting key: rentBalance
  */
 export async function notifyRentPaymentReceived(ownerId, managerId, flatNumber, amount) {
     const title = `Rent Payment Received for Flat ${flatNumber}`;
@@ -108,11 +192,7 @@ export async function notifyRentPaymentReceived(ownerId, managerId, flatNumber, 
 
 /**
  * ⏰ Notify about pending rent reminder
- * @param {string} ownerId - Owner's MongoDB ObjectId
- * @param {string} managerId - Manager's MongoDB ObjectId (optional)
- * @param {string} tenantId - Tenant's MongoDB ObjectId
- * @param {string} flatNumber - Flat number
- * @param {number} daysUntilDue - Days until rent is due
+ * Setting key: rentPendingReminder
  */
 export async function notifyPendingRentReminder(ownerId, managerId, tenantId, flatNumber, daysUntilDue) {
     const title = `Pending Rent: Flat ${flatNumber} due in ${daysUntilDue} days`;
@@ -124,12 +204,47 @@ export async function notifyPendingRentReminder(ownerId, managerId, tenantId, fl
 }
 
 /**
+ * 📅 Notify about upcoming rent due in 5 days
+ * Setting key: upcomingMonthRent
+ */
+export async function notifyUpcomingMonthRent(ownerId, managerId, tenantId, flatNumber, dueMonth) {
+    const title = `Rent Due Soon: Flat ${flatNumber}`;
+    const body = `Rent for ${dueMonth} is due in 5 days`;
+    const data = { type: "UPCOMING_MONTH_RENT", flatNumber, dueMonth };
+
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 📈 Notify about yearly rent increase
+ * Setting key: yearlyRentIncrease
+ */
+export async function notifyYearlyRentIncrease(ownerId, managerId, tenantId, flatNumber, newRent) {
+    const title = `Yearly Rent Increase for Flat ${flatNumber}`;
+    const body = `New rent amount: ₹${newRent}`;
+    const data = { type: "YEARLY_RENT_INCREASE", flatNumber, newRent: String(newRent) };
+
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 📝 Notify about agreement renewal
+ * Setting key: agreementRenewal
+ */
+export async function notifyAgreementRenewal(ownerId, managerId, tenantId, flatNumber, renewalDate) {
+    const title = `Agreement Renewal for Flat ${flatNumber}`;
+    const body = `Agreement renewal is due on ${renewalDate}`;
+    const data = { type: "AGREEMENT_RENEWAL", flatNumber, renewalDate };
+
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
  * 🔧 Notify owner/manager about maintenance request from tenant
- * @param {string} ownerId - Owner's MongoDB ObjectId
- * @param {string} managerId - Manager's MongoDB ObjectId (optional)
- * @param {string} tenantName - Name of the tenant
- * @param {string} flatNumber - Flat number
- * @param {string} subject - Message subject/issue description
+ * No setting key - always sends
  */
 export async function notifyMaintenanceRequest(ownerId, managerId, tenantName, flatNumber, subject) {
     const title = `Maintenance Request: ${subject}`;
@@ -142,10 +257,7 @@ export async function notifyMaintenanceRequest(ownerId, managerId, tenantName, f
 
 /**
  * 🏠 Notify owner/manager when new tenant is added to a flat
- * @param {string} ownerId - Owner's MongoDB ObjectId
- * @param {string} managerId - Manager's MongoDB ObjectId (optional)
- * @param {string} tenantName - Name of the tenant
- * @param {string} flatNumber - Flat number
+ * No setting key - always sends
  */
 export async function notifyNewTenantAdded(ownerId, managerId, tenantName, flatNumber) {
     const title = `New Tenant Added to Flat ${flatNumber}`;
@@ -164,8 +276,12 @@ export const notificationService = {
     sendNotificationToUsers,
     notifyRentPaymentReceived,
     notifyPendingRentReminder,
+    notifyUpcomingMonthRent,
+    notifyYearlyRentIncrease,
+    notifyAgreementRenewal,
     notifyMaintenanceRequest,
     notifyNewTenantAdded,
 };
 
 export default notificationService;
+

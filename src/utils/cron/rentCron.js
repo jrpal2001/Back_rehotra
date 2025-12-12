@@ -1,9 +1,14 @@
 import cron from "node-cron";
 import moment from "moment-timezone";
 import { generateRentForTenantsDueToday } from "../../services/rent.service.js";
-import { notifyPendingRentReminder } from "../../services/notification.service.js";
+import {
+  notifyPendingRentReminder,
+  notifyUpcomingMonthRent,
+  notifyAgreementRenewal,
+} from "../../services/notification.service.js";
 import Rent from "../../models/rent.model.js";
 import FlatModel from "../../models/Flat.model.js";
+import { Tenant } from "../../models/users/Tenant.model.js";
 
 /**
  * 🗓️ Daily Cron Job for Rent Generation
@@ -106,6 +111,136 @@ export function startRentCron() {
   console.log("🕒 Pending rent reminder cron scheduled (runs at 9:00 AM IST every day)");
 
   // ============================================
+  // 📝 Agreement Renewal Reminder - 30 days before leaseEnd
+  // Runs daily at 10:00 AM IST
+  // ============================================
+  cron.schedule("0 10 * * *", async () => {
+    try {
+      const now = moment().tz("Asia/Kolkata");
+      console.log(`⏰ [Cron] Agreement renewal reminder check started at ${now.format("YYYY-MM-DD HH:mm:ss")}`);
+
+      // Find tenants whose lease ends in exactly 30 days
+      const thirtyDaysFromNow = now.clone().add(30, "days").startOf("day");
+      const thirtyDaysFromNowEnd = thirtyDaysFromNow.clone().endOf("day");
+
+      const tenantsWithExpiringLease = await Tenant.find({
+        isActiveTenant: true,
+        leaseEnd: {
+          $gte: thirtyDaysFromNow.toDate(),
+          $lte: thirtyDaysFromNowEnd.toDate(),
+        },
+      })
+        .populate("flat", "flatNumber")
+        .populate("owner", "_id")
+        .populate("manager", "_id")
+        .lean();
+
+      if (tenantsWithExpiringLease.length === 0) {
+        console.log("ℹ️  [Cron] No lease agreements expiring in 30 days");
+        return;
+      }
+
+      console.log(`📋 [Cron] Found ${tenantsWithExpiringLease.length} lease(s) expiring in 30 days`);
+
+      let successCount = 0;
+      let failCount = 0;
+
+      for (const tenant of tenantsWithExpiringLease) {
+        try {
+          const flatNumber = tenant.flat?.flatNumber || "Unknown";
+          const renewalDate = moment(tenant.leaseEnd).format("DD MMM YYYY");
+
+          await notifyAgreementRenewal(
+            tenant.owner?._id,
+            tenant.manager?._id,
+            tenant._id,
+            flatNumber,
+            renewalDate
+          );
+
+          successCount++;
+          console.log(`✅ [Cron] Agreement renewal reminder sent for Flat ${flatNumber}`);
+        } catch (notifyErr) {
+          failCount++;
+          console.error(`❌ [Cron] Failed to send renewal reminder for tenant ${tenant._id}:`, notifyErr.message);
+        }
+      }
+
+      console.log(`📊 [Cron] Agreement renewal summary: ${successCount} sent, ${failCount} failed`);
+    } catch (err) {
+      console.error("❌ [Cron] Agreement renewal reminder cron failed:", err);
+    }
+  }, { timezone: "Asia/Kolkata" });
+
+  console.log("🕒 Agreement renewal reminder cron scheduled (runs at 10:00 AM IST every day)");
+
+  // ============================================
+  // 📅 Upcoming Rent Reminder - 5 days before rent due
+  // Runs daily at 9:30 AM IST
+  // Checks Rent records where rentDueDate is 5 days from now
+  // ============================================
+  cron.schedule("30 9 * * *", async () => {
+    try {
+      const now = moment().tz("Asia/Kolkata");
+      console.log(`⏰ [Cron] Upcoming rent reminder check started at ${now.format("YYYY-MM-DD HH:mm:ss")}`);
+
+      // Find rent records due in exactly 5 days
+      const fiveDaysFromNow = now.clone().add(5, "days").startOf("day");
+      const fiveDaysFromNowEnd = fiveDaysFromNow.clone().endOf("day");
+
+      const rentsDueSoon = await Rent.find({
+        rentDueDate: {
+          $gte: fiveDaysFromNow.toDate(),
+          $lte: fiveDaysFromNowEnd.toDate(),
+        },
+        paymentStatus: { $in: ["Pending", "Partially Paid"] },
+      })
+        .populate("tenant", "fullName _id")
+        .populate("flat", "flatNumber")
+        .populate("owner", "_id")
+        .populate("manager", "_id")
+        .lean();
+
+      if (rentsDueSoon.length === 0) {
+        console.log("ℹ️  [Cron] No rents due in 5 days");
+        return;
+      }
+
+      console.log(`📋 [Cron] Found ${rentsDueSoon.length} rent(s) due in 5 days`);
+
+      let successCount = 0;
+      let failCount = 0;
+
+      for (const rent of rentsDueSoon) {
+        try {
+          const flatNumber = rent.flat?.flatNumber || "Unknown";
+          const dueMonth = moment(rent.rentDueDate).format("MMMM YYYY");
+
+          await notifyUpcomingMonthRent(
+            rent.owner?._id,
+            rent.manager?._id,
+            rent.tenant?._id,
+            flatNumber,
+            dueMonth
+          );
+
+          successCount++;
+          console.log(`✅ [Cron] Upcoming rent reminder sent for Flat ${flatNumber}`);
+        } catch (notifyErr) {
+          failCount++;
+          console.error(`❌ [Cron] Failed to send upcoming rent reminder for rent ${rent._id}:`, notifyErr.message);
+        }
+      }
+
+      console.log(`📊 [Cron] Upcoming rent reminder summary: ${successCount} sent, ${failCount} failed`);
+    } catch (err) {
+      console.error("❌ [Cron] Upcoming rent reminder cron failed:", err);
+    }
+  }, { timezone: "Asia/Kolkata" });
+
+  console.log("🕒 Upcoming rent reminder cron scheduled (runs at 9:30 AM IST daily, 5 days before due)");
+
+  // ============================================
   // 📢 Scheduled Admin Messages - Every 5 minutes
   // Checks for messages scheduled to be sent now
   // ============================================
@@ -120,3 +255,4 @@ export function startRentCron() {
 
   console.log("🕒 Scheduled messages cron scheduled (runs every 5 minutes)");
 }
+

@@ -203,35 +203,95 @@ const getNotifications = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 📱 Get notifications for the logged-in user (Mobile App)
+ * Fetches notifications targeted to the authenticated user based on their token
+ * Works for all roles: Owner, Manager, Tenant
+ * Supports pagination with page and limit query parameters
+ */
+const getMyNotifications = asyncHandler(async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const userRole = req.userType || req.user.role;
+    const {
+      page = 1,
+      limit = 10,
+    } = req.query;
+
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.max(1, Math.min(100, Number(limit))); // Cap limit at 100
+    const skip = (pageNum - 1) * limitNum;
+
+    // Query notifications where user array contains the logged-in user's ID
+    // Using $in explicitly to match any notification where user array contains this userId
+    const query = { user: { $in: [userId] } };
+
+    console.log(`📱 Fetching notifications for ${userRole} (${userId})`);
+
+    const [notifications, total] = await Promise.all([
+      Notification.find(query)
+        .sort({ createdAt: -1 }) // latest first
+        .skip(skip)
+        .limit(limitNum)
+        .select("title body link img NotificationTime groupName createdAt")
+        .lean(),
+
+      Notification.countDocuments(query),
+    ]);
+
+    console.log(`📱 Found ${total} notifications for user ${userId}`);
+
+    return res.status(200).json({
+      success: true,
+      message: "Notifications fetched successfully",
+      data: notifications,
+      meta: {
+        total,
+        page: pageNum,
+        limit: limitNum,
+        totalPages: Math.ceil(total / limitNum),
+        hasNextPage: pageNum * limitNum < total,
+        hasPrevPage: pageNum > 1,
+      },
+    });
+  } catch (error) {
+    console.error("❌ Error fetching user notifications:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to fetch notifications",
+    });
+  }
+});
+
 
 const saveAndSubscribeToken = asyncHandler(async (req, res) => {
-    const { token } = req.body;
-    console.log("🚀 Token received:", token);
+  const { token } = req.body;
+  console.log("🚀 Token received:", token);
 
-    if (!token || typeof token !== "string") {
-        return res.status(400).json({ message: "Valid device token is required." });
+  if (!token || typeof token !== "string") {
+    return res.status(400).json({ message: "Valid device token is required." });
+  }
+
+  try {
+    // ✅ Subscribe token to a topic "all"
+    const response = await admin.messaging().subscribeToTopic(token, "all");
+
+    if (response.failureCount > 0) {
+      return res.status(400).json({
+        message: "Failed to subscribe token",
+        error: response.errors[0].error,
+      });
     }
 
-    try {
-        // ✅ Subscribe token to a topic "all"
-        const response = await admin.messaging().subscribeToTopic(token, "all");
 
-        if (response.failureCount > 0) {
-            return res.status(400).json({
-                message: "Failed to subscribe token",
-                error: response.errors[0].error,
-            });
-        }
-
-
-        return res.status(200).json({
-            message: "Token subscribed to 'all' topic successfully",
-            firebaseResponse: response,
-        });
-    } catch (error) {
-        console.error("🔥 Subscription Error:", error);
-        return res.status(500).json({ message: "Internal Server Error", error: error.message });
-    }
+    return res.status(200).json({
+      message: "Token subscribed to 'all' topic successfully",
+      firebaseResponse: response,
+    });
+  } catch (error) {
+    console.error("🔥 Subscription Error:", error);
+    return res.status(500).json({ message: "Internal Server Error", error: error.message });
+  }
 });
 export const sendNotificationToUsers = asyncHandler(async (req, res) => {
   try {
@@ -306,56 +366,6 @@ export const sendNotificationToUsers = asyncHandler(async (req, res) => {
   }
 });
 
-// export const sendNotificationToAll = asyncHandler(async (req, res) => {
-//     const { title, body, link, img } = req.body;
-
-//     if (!title || !body) {
-//         return res.status(400).json({ message: "Title and body are required" });
-//     }
-
-//     try {
-//         // Build notification payload
-//         const message = {
-//             notification: { title, body, image: img || undefined },
-//             topic: "all",
-//             android: { priority: "high" },
-//             apns: { payload: { aps: { sound: "default" } } },
-//             webpush: {
-//                 notification: { title, body, icon: img || "icon.png" },
-//                 fcm_options: { link: link || "https://yourwebsite.com" },
-//             },
-//             data: link ? { link } : {},
-//         };
-
-//         // Send notification via Firebase
-//         const firebaseResponse = await admin.messaging().send(message);
-
-//         // Save notification to DB
-//         const newNotification = await Notification.create({
-//             title,
-//             body,
-//             link: link ?? "",
-//             img: img ?? "",
-//         });
-
-//         // Optionally link notification to all customers
-//         // await User.updateMany(
-//         //     {}, // all customers
-//         //     { $push: { notifications: newNotification._id } }
-//         // );
-
-//         return res.status(200).json({
-//             message: "Notification sent successfully to topic 'all' and linked to customers",
-//             firebaseResponse,
-//             sentAtIST: moment().tz(IST_TIMEZONE).format("YYYY-MM-DD HH:mm"),
-//         });
-
-//     } catch (error) {
-//         console.error("🔥 Error sending notifications:", error);
-//         return res.status(500).json({ message: "Failed to send notifications", error: error.message });
-//     }
-// });
-
 export const sendNotificationToAll = asyncHandler(async (req, res) => {
   try {
     const { title, body, link, img } = req.body;
@@ -429,5 +439,6 @@ export const notificationController = {
   sendNotificationToAll,
   sendNotificationToUsers,
   getNotifications,
+  getMyNotifications,
   saveAndSubscribeToken,
 };

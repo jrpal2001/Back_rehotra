@@ -93,7 +93,7 @@ rentSchema.pre("save", function (next) {
 rentSchema.pre("save", async function (next) {
   try {
     const Tenant = mongoose.model("Tenant");
-    const tenant = await Tenant.findById(this.tenant);
+    const tenant = await Tenant.findById(this.tenant).populate("flat", "flatNumber");
     if (!tenant || !tenant.conditions) return next();
 
     const {
@@ -135,6 +135,21 @@ rentSchema.pre("save", async function (next) {
         },
         $push: { rentIncreaseHistory: rentIncreaseRecord },
       });
+
+      // 📱 Send notification about rent increase
+      try {
+        const { notifyYearlyRentIncrease } = await import("../services/notification.service.js");
+        await notifyYearlyRentIncrease(
+          tenant.owner,
+          tenant.manager,
+          tenant._id,
+          tenant.flat?.flatNumber || "Unknown",
+          newRent
+        );
+        console.log(`📱 Rent increase notification sent for Flat ${tenant.flat?.flatNumber}: ₹${previousRent} → ₹${newRent}`);
+      } catch (notifyErr) {
+        console.error("⚠️ Rent increase notification failed:", notifyErr.message);
+      }
     }
 
     next();

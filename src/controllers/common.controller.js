@@ -861,11 +861,15 @@ const assignTenant = asyncHandler(async (req, res) => {
     const m = moment(rentStartDate);
 
     let rentPeriodStart = m.clone().toDate();
-    let rentPeriodEnd = m.clone().add(1, "month").toDate();
+    let rentPeriodEnd = m.clone().add(1, "month").subtract(1, "day").endOf("day").toDate();
+
+    // Rent Due Date Logic:
+    // - Prepaid: Due on rentStartDate (pay before living)
+    // - Postpaid: Due on rentStartDate + 1 month (pay after living)
     let rentDueDate =
       paymentMode === "Prepaid"
         ? rentPeriodStart
-        : m.clone().add(tenant.rentDueDay, "days").toDate();
+        : m.clone().add(1, "month").toDate();
 
     const firstRent = await Rent.create({
       tenant: tenant._id,

@@ -10,6 +10,7 @@ import { User } from "../../models/users/User.model.js";
 import Service from "../../models/Services.js";
 import admin from "../../firebase/firebase.js";
 import moment from "moment-timezone";
+import Notification from "../../firebase/notification.model.js";
 
 const IST_TIMEZONE = "Asia/Kolkata";
 
@@ -44,7 +45,7 @@ async function sendFCMToTokens(tokens, title, body) {
 }
 
 /**
- * 🎯 Get FCM tokens for target audience
+ * 🎯 Get FCM tokens and user IDs for target audience
  */
 async function getTokensForAudience(targetAudience) {
     let users = [];
@@ -52,38 +53,40 @@ async function getTokensForAudience(targetAudience) {
     switch (targetAudience) {
         case "All Users":
             users = await User.find({ FcmTokens: { $exists: true, $ne: [] } })
-                .select("FcmTokens")
+                .select("_id FcmTokens")
                 .lean();
             break;
         case "All Owners":
             users = await User.find({ role: "Owner", FcmTokens: { $exists: true, $ne: [] } })
-                .select("FcmTokens")
+                .select("_id FcmTokens")
                 .lean();
             break;
         case "All Managers":
             users = await User.find({ role: "Manager", FcmTokens: { $exists: true, $ne: [] } })
-                .select("FcmTokens")
+                .select("_id FcmTokens")
                 .lean();
             break;
         case "All Tenants":
             users = await User.find({ role: "Tenant", FcmTokens: { $exists: true, $ne: [] } })
-                .select("FcmTokens")
+                .select("_id FcmTokens")
                 .lean();
             break;
         case "All Service Providers":
             const services = await Service.find({ fcmToken: { $exists: true, $ne: "" } })
-                .select("fcmToken")
+                .select("_id fcmToken")
                 .lean();
             return {
                 tokens: services.map((s) => s.fcmToken).filter(Boolean),
+                userIds: services.map((s) => s._id),
                 count: services.length,
             };
         default:
-            return { tokens: [], count: 0 };
+            return { tokens: [], userIds: [], count: 0 };
     }
 
     const allTokens = users.flatMap((u) => u.FcmTokens || []);
-    return { tokens: allTokens, count: users.length };
+    const userIds = users.map((u) => u._id);
+    return { tokens: allTokens, userIds, count: users.length };
 }
 
 /**
@@ -91,7 +94,7 @@ async function getTokensForAudience(targetAudience) {
  */
 async function sendBroadcastNow(adminMessage) {
     try {
-        const { tokens, count } = await getTokensForAudience(adminMessage.targetAudience);
+        const { tokens, userIds, count } = await getTokensForAudience(adminMessage.targetAudience);
 
         if (tokens.length === 0) {
             adminMessage.status = "Failed";
@@ -101,6 +104,24 @@ async function sendBroadcastNow(adminMessage) {
         }
 
         const results = await sendFCMToTokens(tokens, adminMessage.subject, adminMessage.message);
+
+        // 📱 Save notification to Notification collection for mobile app retrieval
+        // This allows users to fetch their notifications via GET /notifications/my
+        if (userIds && userIds.length > 0) {
+            try {
+                await Notification.create({
+                    title: adminMessage.subject,
+                    body: adminMessage.message,
+                    user: userIds,
+                    groupName: adminMessage.targetAudience,
+                    NotificationTime: new Date(),
+                });
+                console.log(`📱 Notification saved for ${userIds.length} users`);
+            } catch (notifError) {
+                console.error("⚠️ Failed to save notification to DB:", notifError.message);
+                // Don't fail the whole operation if notification save fails
+            }
+        }
 
         adminMessage.status = "Sent";
         adminMessage.sentAt = new Date();
