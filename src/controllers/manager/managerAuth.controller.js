@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
-import{ApiResponse}from"../../utils/ApiResponse.js";
-import {ApiError} from"../../utils/ApiError.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import BuildingModel from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
@@ -107,36 +107,55 @@ const managerEditProfile = asyncHandler(async (req, res) => {
     if (req.s3Uploads) {
       // Handle direct file fields
       if (req.s3Uploads.profilePhoto) {
-        req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto) 
-          ? req.s3Uploads.profilePhoto[0].url 
+        req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto)
+          ? req.s3Uploads.profilePhoto[0].url
           : req.s3Uploads.profilePhoto.url;
       }
-      
+
       if (req.s3Uploads.panCard) {
-        req.body.panCard = Array.isArray(req.s3Uploads.panCard) 
-          ? req.s3Uploads.panCard[0].url 
+        req.body.panCard = Array.isArray(req.s3Uploads.panCard)
+          ? req.s3Uploads.panCard[0].url
           : req.s3Uploads.panCard.url;
       }
-      
+
       if (req.s3Uploads.idProof) {
-        req.body.idProof = Array.isArray(req.s3Uploads.idProof) 
-          ? req.s3Uploads.idProof[0].url 
+        req.body.idProof = Array.isArray(req.s3Uploads.idProof)
+          ? req.s3Uploads.idProof[0].url
           : req.s3Uploads.idProof.url;
       }
-      
+
       if (req.s3Uploads.addressProof) {
-        req.body.addressProof = Array.isArray(req.s3Uploads.addressProof) 
-          ? req.s3Uploads.addressProof[0].url 
+        req.body.addressProof = Array.isArray(req.s3Uploads.addressProof)
+          ? req.s3Uploads.addressProof[0].url
           : req.s3Uploads.addressProof.url;
       }
 
-      // Handle nested bankDetails.signature
+      // Handle nested bankDetails.signature file upload
       if (req.s3Uploads.bankDetails?.signature) {
         if (!req.body.bankDetails) req.body.bankDetails = {};
         req.body.bankDetails.signature = Array.isArray(req.s3Uploads.bankDetails.signature)
           ? req.s3Uploads.bankDetails.signature[0].url
           : req.s3Uploads.bankDetails.signature.url;
       }
+    }
+
+    // ✅ Parse bankDetails from form-data (handles bracket notation like bankDetails[bankName])
+    const bankDetailKeys = ["bankName", "accountNumber", "ifscCode", "accountHolderName", "upiId"];
+    const bankDetailsFromBrackets = {};
+
+    for (const key of bankDetailKeys) {
+      const bracketKey = `bankDetails[${key}]`;
+      if (req.body[bracketKey]) {
+        bankDetailsFromBrackets[key] = req.body[bracketKey];
+        delete req.body[bracketKey]; // Clean up flat keys
+      }
+    }
+
+    if (Object.keys(bankDetailsFromBrackets).length > 0) {
+      req.body.bankDetails = {
+        ...(req.body.bankDetails || {}),
+        ...bankDetailsFromBrackets,
+      };
     }
 
     // ✅ Update manager data
@@ -152,8 +171,8 @@ const managerEditProfile = asyncHandler(async (req, res) => {
     }
 
     return res
-    .status(200)
-    .json(ApiResponse.success(updatedManager, "Manager profile updated successfully"));
+      .status(200)
+      .json(ApiResponse.success(updatedManager, "Manager profile updated successfully"));
 
   } catch (error) {
     console.error("❌ Error updating manager profile:", error);
@@ -295,8 +314,8 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   const receivedPercent =
     currentMonthTotalRent > 0
       ? Math.round(
-          (currentMonthReceivedRent / currentMonthTotalRent) * 100
-        )
+        (currentMonthReceivedRent / currentMonthTotalRent) * 100
+      )
       : 0;
 
   // ================================
@@ -328,8 +347,8 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   const lastMonthPercent =
     lastMonthTotalRent > 0
       ? Math.round(
-          (lastMonthRemainingRent / lastMonthTotalRent) * 100
-        )
+        (lastMonthRemainingRent / lastMonthTotalRent) * 100
+      )
       : 0;
 
   // ================================
@@ -362,8 +381,8 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
         percent:
           currentMonthTotalRent > 0
             ? Math.round(
-                (currentMonthRemainingRent / currentMonthTotalRent) * 100
-              )
+              (currentMonthRemainingRent / currentMonthTotalRent) * 100
+            )
             : 0,
       },
       lastMonthRemainingRent: {
@@ -480,28 +499,28 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
 
       const tenantInfo = isOccupied
         ? {
-            tenantId: flat.tenant?._id || "",
-            tenantName: safe(flat.tenant?.fullName),
-            rentDueDate: safe(
-              rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate,
-              ""
-            ),
-          }
+          tenantId: flat.tenant?._id || "",
+          tenantName: safe(flat.tenant?.fullName),
+          rentDueDate: safe(
+            rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate,
+            ""
+          ),
+        }
         : {
-            tenantId: "",
-            tenantName: "",
-            rentDueDate: "",
-          };
+          tenantId: "",
+          tenantName: "",
+          rentDueDate: "",
+        };
 
       const buildingInfo = flat.building
         ? {
-            buildingId: flat.building._id,
-            buildingName: safe(flat.building.buildingName),
-          }
+          buildingId: flat.building._id,
+          buildingName: safe(flat.building.buildingName),
+        }
         : {
-            buildingId: "",
-            buildingName: "",
-          };
+          buildingId: "",
+          buildingName: "",
+        };
 
       return {
         flatId: flat._id,
@@ -533,7 +552,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
   }
 });
 
-const getOccupiedmanagerflats = asyncHandler(async(req,res)=>{
+const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { search = "", page = 1, limit = 10, month, year } = req.query;
@@ -709,12 +728,12 @@ const getManagerEmptyflats = asyncHandler(async (req, res) => {
 
     // Get all assigned flat IDs from both managedFlats and assignedProperties
     const assignedFlatIds = new Set();
-    
+
     // From managedFlats array
     if (managerRecord.managedFlats?.length) {
       managerRecord.managedFlats.forEach((id) => assignedFlatIds.add(id.toString()));
     }
-    
+
     // From assignedProperties array
     if (managerRecord.assignedProperties?.length) {
       managerRecord.assignedProperties.forEach((prop) => {
