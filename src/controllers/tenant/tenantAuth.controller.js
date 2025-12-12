@@ -22,16 +22,27 @@ const tenantProfile = asyncHandler(async (req, res) => {
     }
 
     const tenant = await Tenant.findById(user._id)
-      .populate("owner", "_id fullName phone email role")
-      .populate("manager", "_id fullName phone email role")
-      .populate("building", "_id buildingName buildingCity buildingAddress")
-      .populate("flat", "_id flatNumber floorLabel rent securityDeposit")
+      .populate("owner", "_id fullName phone email role profilePhoto")
+      .populate("manager", "_id fullName phone email role profilePhoto")
+      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities totalFlats occupiedFlats vacantFlats")
+      .populate("flat")
       .select("-refreshToken")
       .lean();
 
     if (!tenant) {
       return res.status(404).json(ApiResponse.error("Tenant not found."));
     }
+
+    // Helper function to calculate total lease months
+    const calculateLeaseMonths = (startDate, endDate) => {
+      if (!startDate || !endDate) return 0;
+      const start = new Date(startDate);
+      const end = new Date(endDate);
+      const months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+      return Math.max(0, months);
+    };
+
+    const totalLeaseMonths = calculateLeaseMonths(tenant.leaseStart, tenant.leaseEnd);
 
     // Structure the response
     const profileData = {
@@ -76,6 +87,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         phone: tenant.owner.phone || "",
         email: tenant.owner.email || "",
         role: tenant.owner.role || "",
+        profilePhoto: tenant.owner.profilePhoto || "",
       } : {},
 
       // Manager Info
@@ -85,32 +97,82 @@ const tenantProfile = asyncHandler(async (req, res) => {
         phone: tenant.manager.phone || "",
         email: tenant.manager.email || "",
         role: tenant.manager.role || "",
+        profilePhoto: tenant.manager.profilePhoto || "",
       } : {},
 
-      // Building Info
+      // Building Info - Enhanced
       building: tenant.building ? {
         buildingId: tenant.building._id || "",
         buildingName: tenant.building.buildingName || "",
         buildingAddress: tenant.building.buildingAddress || "",
         buildingCity: tenant.building.buildingCity || "",
+        buildingState: tenant.building.buildingState || "",
+        buildingPinCode: tenant.building.buildingPinCode || "",
+        buildingImage: tenant.building.buildingImage || "",
+        totalFlats: tenant.building.totalFlats || 0,
+        occupiedFlats: tenant.building.occupiedFlats || 0,
+        vacantFlats: tenant.building.vacantFlats || 0,
+        amenities: tenant.building.amenities || {},
       } : {},
 
-      // Flat Info
-      flat: tenant.flat ? {
-        flatId: tenant.flat._id || "",
-        flatNumber: tenant.flat.flatNumber || "",
-        floorLabel: tenant.flat.floorLabel || "",
-        rent: tenant.flat.rent || 0,
-        securityDeposit: tenant.flat.securityDeposit || 0,
-      } : {},
+      // Flat Info - Complete with all details (using sanitize helper)
+      flat: tenant.flat ? (() => {
+        // Helper to sanitize object with default values
+        const sanitize = (obj, defaults = {}) => {
+          if (!obj || typeof obj !== "object") return defaults;
+          const result = {};
+          for (const key of Object.keys(obj)) {
+            const val = obj[key];
+            if (val === null || val === undefined) {
+              result[key] = typeof defaults[key] !== "undefined" ? defaults[key] : "";
+            } else if (typeof val === "object" && !Array.isArray(val)) {
+              result[key] = sanitize(val, {});
+            } else {
+              result[key] = val;
+            }
+          }
+          return result;
+        };
 
-      // Rent Details
+        const f = tenant.flat;
+        return {
+          flatId: f._id || "",
+          flatNumber: f.flatNumber || "",
+          floorNumber: f.floorNumber ?? 0,
+          floorLabel: f.floorLabel || "",
+          flatType: f.flatType || "",
+          areaInSqFt: f.areaInSqFt || 0,
+          rent: f.rent || 0,
+          securityDeposit: f.securityDeposit || 0,
+          maintenanceCharges: f.maintenanceCharges || 0,
+          membersAllowed: f.membersAllowed || 0,
+          rentNegotiable: f.rentNegotiable || false,
+          flatImage: f.flatImage || "",
+          isAvailable: f.isAvailable ?? true,
+          tolet: f.tolet ?? true,
+          layoutDetails: sanitize(f.layoutDetails),
+          appliances: sanitize(f.appliances),
+          electronics: sanitize(f.electronnics), // Note: typo in model
+          kitchenAppliances: sanitize(f.kitchenAppliances),
+          entertainment: sanitize(f.entertainment),
+          furnitureItems: sanitize(f.furnitureItems),
+          decorations: sanitize(f.decorations),
+          security: sanitize(f.security),
+          other: sanitize(f.other),
+          preferences: sanitize(f.preferences),
+          electricity: sanitize(f.electricity),
+          water: sanitize(f.water),
+        };
+      })() : {},
+
+      // Rent Details - Enhanced with totalLeaseMonths
       rentDetails: {
         rentAmount: tenant.rentAmount || 0,
         rentDueDay: tenant.rentDueDay || 0,
         rentStatus: tenant.rentStatus || "",
         leaseStart: tenant.leaseStart || "",
         leaseEnd: tenant.leaseEnd || "",
+        totalLeaseMonths: totalLeaseMonths,
         securityDeposit: {
           totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
           paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
