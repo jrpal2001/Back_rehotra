@@ -714,7 +714,7 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
 const unassignProperty = asyncHandler(async (req, res) => {
   try {
     const owner = req.user;
-    const { managerId, buildingId, flatIds } = req.body;
+    const { managerId, buildingId, flatIds, responsibilities } = req.body;
 
     // ✅ 1. Validate input
     if (!managerId || !buildingId || !flatIds?.length) {
@@ -788,6 +788,11 @@ const unassignProperty = asyncHandler(async (req, res) => {
           (flatId) => !flatIds.includes(flatId.toString())
         );
       }
+    }
+
+    // ✅ Update responsibilities if provided
+    if (responsibilities) {
+      manager.responsibilities = responsibilities;
     }
 
     await manager.save();
@@ -2050,6 +2055,7 @@ const getFlatsForManagerAssignment = asyncHandler(async (req, res) => {
           buildingName: building.buildingName,
           managerId,
           managerName: manager.fullName,
+          responsibilities: manager.responsibilities || {},
           assignedFlats: assignedToManager,
           unassignedFlats: unassignedFlats,
           summary: {
