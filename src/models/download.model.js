@@ -23,6 +23,9 @@ const downloadSchema = new Schema(
       default: "Pending",
     },
 
+    // Track if user has used their download approval
+    hasDownloaded: { type: Boolean, default: false },
+
     // ADMIN REVIEW
     reviewedBy: { type: Schema.Types.ObjectId, ref: "Admin", default: null },
     adminNote: { type: String, default: null },

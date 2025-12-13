@@ -46,11 +46,18 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
-    // If isDownloaded is TRUE → User has approval, allow download and reset flag
-    if (building.isDownloaded === true) {
-      // Reset the flag to false
-      building.isDownloaded = false;
-      await building.save();
+    // PER-USER TRACKING: Check if THIS user has an approved request for THIS building
+    const existingApprovedRequest = await Download.findOne({
+      userId: userId,
+      buildingId: buildingId,
+      status: "Approved",
+      hasDownloaded: false, // Not yet used
+    });
+
+    if (existingApprovedRequest) {
+      // User has approval - mark as downloaded and allow
+      existingApprovedRequest.hasDownloaded = true;
+      await existingApprovedRequest.save();
 
       return res.status(200).json(
         ApiResponse.success(
@@ -58,13 +65,27 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
             canDownload: true,
             buildingId: building._id,
             buildingName: building.buildingName,
+            requestId: existingApprovedRequest._id,
           },
           "You have approval to download. Downloading now..."
         )
       );
     }
 
-    // If isDownloaded is FALSE → Create request for admin
+    // Check if user already has a pending request
+    const existingPendingRequest = await Download.findOne({
+      userId: userId,
+      buildingId: buildingId,
+      status: "Pending",
+    });
+
+    if (existingPendingRequest) {
+      return res.status(400).json(
+        ApiResponse.error("You already have a pending download request for this building.")
+      );
+    }
+
+    // No approval yet - Create new request for admin
     const request = await Download.create({
       userId,
       userName,
@@ -158,12 +179,7 @@ const updateDownloadRequestStatus = asyncHandler(async (req, res) => {
     request.status = "Approved";
     request.reviewedBy = admin._id;
 
-    // If building download request, set isDownloaded = true
-    if (request.buildingId) {
-      await BuildingModel.findByIdAndUpdate(request.buildingId, {
-        isDownloaded: true,
-      });
-    }
+    // User's Download record status = "Approved" enables their download
 
     notificationTitle = "Download Request Approved ✅";
     notificationBody = request.buildingName
