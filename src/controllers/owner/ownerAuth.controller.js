@@ -227,7 +227,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   );
 });
 
- const ownerRegister = asyncHandler(async (req, res) => {
+const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
   console.log("🚀 ~ body:", req.body)
 
@@ -676,19 +676,18 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
 
     await manager.save();
 
-    // ✅ 6. Update building.manager field
-    const currentBuildingManager = building.manager?.toString();
+    // ✅ 6. Update building.managers array (add manager if not already present)
     const newManagerId = managerId.toString();
-    
-    if (currentBuildingManager !== newManagerId) {
-      building.manager = managerId;
-      const savedBuilding = await building.save();
-    } else {
+    const isManagerInBuilding = building.managers?.some(m => m.toString() === newManagerId);
+
+    if (!isManagerInBuilding) {
+      if (!building.managers) building.managers = [];
+      building.managers.push(managerId);
       await building.save();
     }
 
     // Verify the update by fetching the building again
-    const verifyBuilding = await BuildingModel.findById(buildingId).select('manager buildingName').lean();
+    const verifyBuilding = await BuildingModel.findById(buildingId).select('managers buildingName').lean();
 
     // 🎯 Final Correct Response Format
     return res.status(200).json(
@@ -699,7 +698,7 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
           assignedFlats: flatIds,
           updatedFlatsCount: updatedFlats.matchedCount, // Use matchedCount instead of modifiedCount
           modifiedCount: updatedFlats.modifiedCount, // How many were actually updated
-          buildingManagerUpdated: verifyBuilding.manager?.toString() === newManagerId,
+          buildingManagerUpdated: verifyBuilding.managers?.some(m => m.toString() === newManagerId),
         },
         "Flats assigned successfully to manager"
       )
@@ -773,7 +772,7 @@ const unassignProperty = asyncHandler(async (req, res) => {
       manager.managedBuildings = manager.managedBuildings.filter(
         (b) => b.toString() !== buildingId.toString()
       );
-      
+
       // Remove from assignedProperties as well
       manager.assignedProperties = manager.assignedProperties.filter(
         (prop) => prop.building?.toString() !== buildingId.toString()
@@ -783,7 +782,7 @@ const unassignProperty = asyncHandler(async (req, res) => {
       const propertyIndex = manager.assignedProperties.findIndex(
         (prop) => prop.building?.toString() === buildingId.toString()
       );
-      
+
       if (propertyIndex >= 0) {
         manager.assignedProperties[propertyIndex].flats = manager.assignedProperties[propertyIndex].flats.filter(
           (flatId) => !flatIds.includes(flatId.toString())
@@ -793,9 +792,9 @@ const unassignProperty = asyncHandler(async (req, res) => {
 
     await manager.save();
 
-    // ✅ 7. If building.manager matches this manager and now no flats are managed, reset it
-    if (building.manager?.toString() === managerId.toString() && remainingFlatsInBuilding === 0) {
-      building.manager = null;
+    // ✅ 7. If manager has no more flats in this building, remove from managers array
+    if (remainingFlatsInBuilding === 0) {
+      building.managers = building.managers?.filter(m => m.toString() !== managerId.toString()) || [];
       await building.save();
     }
 
@@ -1260,28 +1259,28 @@ const gettotalflats = asyncHandler(async (req, res) => {
 
       const tenantInfo = isOccupied
         ? {
-            tenantId: flat.tenant?._id || "",
-            tenantName: safe(flat.tenant?.fullName),
-            rentDueDate: safe(
-              rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate,
-              ""
-            ),
-          }
+          tenantId: flat.tenant?._id || "",
+          tenantName: safe(flat.tenant?.fullName),
+          rentDueDate: safe(
+            rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate,
+            ""
+          ),
+        }
         : {
-            tenantId: "",
-            tenantName: "",
-            rentDueDate: "",
-          };
+          tenantId: "",
+          tenantName: "",
+          rentDueDate: "",
+        };
 
       const buildingInfo = flat.building
         ? {
-            buildingId: flat.building._id,
-            buildingName: safe(flat.building.buildingName),
-          }
+          buildingId: flat.building._id,
+          buildingName: safe(flat.building.buildingName),
+        }
         : {
-            buildingId: "",
-            buildingName: "",
-          };
+          buildingId: "",
+          buildingName: "",
+        };
 
       return {
         flatId: flat._id,
@@ -1313,7 +1312,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
   }
 });
 
-const getOccupiedflats = asyncHandler(async(req,res)=>{
+const getOccupiedflats = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { search = "", page = 1, limit = 10, month, year } = req.query;
@@ -1967,5 +1966,5 @@ export const ownerAuthController = {
   getOccupiedflats,
   getTotalflatrents,
   getOwnerReceivedflatrents,
-  getOwnernotpaidflatrents  
+  getOwnernotpaidflatrents
 };

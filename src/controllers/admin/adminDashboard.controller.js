@@ -1366,7 +1366,7 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
     // Fetch building
     const building = await Building.findById(buildingId)
       .populate("owner", "fullName phone email profileImage address")
-      .populate("manager", "fullName phone email profilePhoto address rehotraID")
+      .populate("managers", "fullName phone email profilePhoto address rehotraID")
       .lean();
 
     if (!building) {
@@ -1451,13 +1451,14 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
             address: building.owner?.address,
           },
 
-          managerInfo: building.manager ? {
-            name: building.manager.fullName,
-            phone: building.manager.phone,
-            email: building.manager.email,
-            profilePhoto: building.manager.profilePhoto,
-            address: building.manager.address,
-            rehotraID: building.manager.rehotraID,
+          // Return first manager for API backward compatibility
+          managerInfo: building.managers?.length > 0 ? {
+            name: building.managers[0].fullName,
+            phone: building.managers[0].phone,
+            email: building.managers[0].email,
+            profilePhoto: building.managers[0].profilePhoto,
+            address: building.managers[0].address,
+            rehotraID: building.managers[0].rehotraID,
           } : null,
 
           floors,
@@ -1489,7 +1490,7 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
     }
 
     // Assigned Buildings
-    const assignedBuildings = await Building.find({ manager: managerId })
+    const assignedBuildings = await Building.find({ managers: managerId })
       .select("buildingName address");
 
     // Assigned Flats
@@ -1581,7 +1582,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
 
     // Fetch assigned buildings
     const buildingsQuery = {
-      manager: managerId,
+      managers: managerId,
       ...searchFilter
     };
 

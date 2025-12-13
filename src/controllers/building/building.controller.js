@@ -287,7 +287,7 @@ const getBuilding = asyncHandler(async (req, res) => {
     if (user.role?.toLowerCase() === "owner") {
       filter.owner = user._id;
     } else if (user.role?.toLowerCase() === "manager") {
-      filter.manager = user._id;
+      filter.managers = user._id; // MongoDB matches if array contains this value
     } else {
       return res
         .status(403)
@@ -327,7 +327,7 @@ const updateBuilding = asyncHandler(async (req, res) => {
 
     const isManager =
       user.role?.toLowerCase() === "manager" &&
-      building.manager?.toString() === user._id.toString();
+      building.managers?.some(m => m.toString() === user._id.toString());
 
     if (!isOwner && !isManager) {
       return res

@@ -12,7 +12,7 @@ import { Rehotraid } from "../models/users/Rehotraid.model.js";
 import { User } from "../models/users/User.model.js";
 import Service from "../models/Services.js";
 import Flat from "../models/Flat.model.js";
-import Building from "../models/Building.model.js"; 
+import Building from "../models/Building.model.js";
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import Payment from "../models/payment.model.js";
@@ -107,7 +107,7 @@ const getalltenants = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
-    if (user.role === "Manager" && building.manager?.toString() !== user._id.toString()) {
+    if (user.role === "Manager" && !building.managers?.some(m => m.toString() === user._id.toString())) {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
@@ -168,7 +168,7 @@ const getsecurityDeposit = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
-    if (user.role === "Manager" && building.manager?.toString() !== user._id.toString()) {
+    if (user.role === "Manager" && !building.managers?.some(m => m.toString() === user._id.toString())) {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
@@ -254,7 +254,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
-    
+
     if (!validMonths.includes(requestedMonth)) {
       return res
         .status(400)
@@ -336,18 +336,18 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         const totalPaid = rentRecords.reduce((sum, rent) => sum + rent.totalPaid, 0);
 
         // Count tenants who have paid (fully or partially)
-        const paidTenantsCount = rentRecords.filter(rent => 
+        const paidTenantsCount = rentRecords.filter(rent =>
           rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid"
         ).length;
 
         // Count tenants who haven't paid
-        const notPaidTenantsCount = rentRecords.filter(rent => 
+        const notPaidTenantsCount = rentRecords.filter(rent =>
           rent.paymentStatus === "Pending" || rent.paymentStatus === "Overdue"
         ).length;
 
         // Calculate collection percentage
-        const collectionPercentage = totalRentThisMonth > 0 
-          ? Math.round((totalPaid / totalRentThisMonth) * 100) 
+        const collectionPercentage = totalRentThisMonth > 0
+          ? Math.round((totalPaid / totalRentThisMonth) * 100)
           : 0;
 
         return {
@@ -450,7 +450,7 @@ const rentdetails = asyncHandler(async (req, res) => {
 
     if (
       user.role === "Manager" &&
-      building.manager?.toString() !== user._id.toString()
+      !building.managers?.some(m => m.toString() === user._id.toString())
     ) {
       return res.status(403).json(ApiResponse.error("Access denied"));
     }
@@ -500,8 +500,9 @@ const rentdetails = asyncHandler(async (req, res) => {
     const ownerPromise = Owner.findById(building.owner)
       .select("fullName rehotraID")
       .lean();
-    const managerPromise = building.manager
-      ? Manager.findById(building.manager).select("fullName rehotraID").lean()
+    // Fetch first manager for backward compatibility (API response unchanged)
+    const managerPromise = building.managers?.length > 0
+      ? Manager.findOne({ _id: { $in: building.managers } }).select("fullName rehotraID").lean()
       : null;
 
     const [ownerInfo, managerInfo, rentRecords] = await Promise.all([
@@ -602,7 +603,7 @@ const managerbuildings = asyncHandler(async (req, res) => {
       assignedFlatMap.set(buildingKey, existing);
     });
 
-    const buildings = await Building.find({ manager: user._id })
+    const buildings = await Building.find({ managers: user._id })
       .select("_id buildingName buildingCity buildingAddress owner manager")
       .lean();
 
@@ -691,7 +692,7 @@ const managerbuildingslist = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. Only managers can view assigned buildings"));
     }
 
-    const buildings = await Building.find({ manager: user._id })
+    const buildings = await Building.find({ managers: user._id })
       .select("_id buildingName")
       .lean();
 
@@ -811,7 +812,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
-    
+
     if (!validMonths.includes(requestedMonth)) {
       return res
         .status(400)
@@ -838,7 +839,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
       assignedFlatMap.set(buildingKey, existing);
     });
 
-    const buildingFilter = { manager: user._id };
+    const buildingFilter = { managers: user._id };
     const totalBuildingsCount = await Building.countDocuments(buildingFilter);
 
     const buildings = await Building.find(buildingFilter)
@@ -899,7 +900,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
 
         // Get only flats assigned to this manager in this building
         const flats = await Flat.find(flatFilter).lean();
-        
+
         const totalFlats = flats.length;
         const occupiedFlats = flats.filter(f => !f.isAvailable).length;
         const emptyFlats = totalFlats - occupiedFlats;
@@ -925,18 +926,18 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         const totalPaid = rentRecords.reduce((sum, rent) => sum + rent.totalPaid, 0);
 
         // Count tenants who have paid (fully or partially)
-        const paidTenantsCount = rentRecords.filter(rent => 
+        const paidTenantsCount = rentRecords.filter(rent =>
           rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid"
         ).length;
 
         // Count tenants who haven't paid
-        const notPaidTenantsCount = rentRecords.filter(rent => 
+        const notPaidTenantsCount = rentRecords.filter(rent =>
           rent.paymentStatus === "Pending" || rent.paymentStatus === "Overdue"
         ).length;
 
         // Calculate collection percentage
-        const collectionPercentage = totalRentThisMonth > 0 
-          ? Math.round((totalPaid / totalRentThisMonth) * 100) 
+        const collectionPercentage = totalRentThisMonth > 0
+          ? Math.round((totalPaid / totalRentThisMonth) * 100)
           : 0;
 
         return {
@@ -1122,8 +1123,8 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
     const ownerPromise = Owner.findById(building.owner)
       .select("fullName rehotraID")
       .lean();
-    const managerPromise = building.manager
-      ? Manager.findById(building.manager).select("fullName rehotraID").lean()
+    const managerPromise = building.managers?.length > 0
+      ? Manager.findOne({ _id: { $in: building.managers } }).select("fullName rehotraID").lean()
       : null;
 
     const [ownerInfo, managerInfo, rentRecords] = await Promise.all([
@@ -1351,13 +1352,13 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       // If month selected, show flat list; if only year, show monthly breakdown
       ...(requestedMonth
         ? {
-            rentDetails: rentRecords,
-            paymentDetails: payments,
-            expenseDetails: expenses,
-          }
+          rentDetails: rentRecords,
+          paymentDetails: payments,
+          expenseDetails: expenses,
+        }
         : {
-            monthlyBreakdown,
-          }),
+          monthlyBreakdown,
+        }),
     };
 
     return res
@@ -1439,16 +1440,16 @@ const tenantagreement = asyncHandler(async (req, res) => {
 });
 
 export const reportController = {
-getbuildings,
-getalltenants,
-getsecurityDeposit,
-buildingrentdashboard,
-rentdetails,
-managerbuildings,
-managerbuildingslist,
-managertenants,
-managerrentdashboard,
-managertenantsrentdetails,
-tenantsrentdetails,
-tenantagreement
+  getbuildings,
+  getalltenants,
+  getsecurityDeposit,
+  buildingrentdashboard,
+  rentdetails,
+  managerbuildings,
+  managerbuildingslist,
+  managertenants,
+  managerrentdashboard,
+  managertenantsrentdetails,
+  tenantsrentdetails,
+  tenantagreement
 };

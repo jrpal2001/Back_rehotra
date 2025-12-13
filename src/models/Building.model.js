@@ -3,17 +3,17 @@ const { Schema } = mongoose;
 
 const buildingSchema = new Schema(
   {
-    // 👤 Linked Owner and Manager
+    // 👤 Linked Owner and Managers
     owner: {
       type: Schema.Types.ObjectId,
       ref: "Owner",
       required: true,
     },
-    manager: {
+    // 👥 Multiple managers can be assigned to a building
+    managers: [{
       type: Schema.Types.ObjectId,
       ref: "Manager",
-      default: null,
-    },
+    }],
 
     // 🏠 Basic Info
     buildingName: { type: String, required: true, trim: true },
@@ -25,7 +25,7 @@ const buildingSchema = new Schema(
     buildingCity: { type: String, required: true, trim: true },
     buildingState: { type: String, required: true, trim: true },
     buildingPinCode: { type: String, required: true, trim: true },
-    buildingLocation: { type: String,  trim: true }, // coordinates or map link
+    buildingLocation: { type: String, trim: true }, // coordinates or map link
     buildingLocationImage: { type: String, default: null },
     // 🧱 Structure
     numberOfFloors: { type: Number, required: true, min: 1 },
@@ -100,10 +100,10 @@ const getFloorLabel = (num) => {
     num % 10 === 1 && num !== 11
       ? "st"
       : num % 10 === 2 && num !== 12
-      ? "nd"
-      : num % 10 === 3 && num !== 13
-      ? "rd"
-      : "th";
+        ? "nd"
+        : num % 10 === 3 && num !== 13
+          ? "rd"
+          : "th";
   return `${num}${suffix} Floor`;
 };
 
