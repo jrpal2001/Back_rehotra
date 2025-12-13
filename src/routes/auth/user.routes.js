@@ -71,6 +71,8 @@ router.post('/owner/assign-property', ownerAuthController.assignPropertyToManage
 router.patch("/owner/properties/unassign", ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
 router.get('/owner/assigned-flats', ownerAuthController.getassignesdflats);
+router.get('/owner/buildings-with-managers', ownerAuthController.getOwnerBuildingsWithManagers);
+router.get('/owner/flats-for-manager-assignment', ownerAuthController.getFlatsForManagerAssignment);
 router.post('/owner/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
 router.patch('/owner/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
 router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);

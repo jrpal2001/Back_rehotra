@@ -1945,6 +1945,127 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🏢 Get Owner's Buildings with Managers
+ * Returns only building id/name and manager id/name
+ */
+const getOwnerBuildingsWithManagers = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Only owners can access this"));
+    }
+
+    const buildings = await BuildingModel.find({ owner: user._id })
+      .select("_id buildingName managers")
+      .populate("managers", "_id fullName")
+      .lean();
+
+    const result = buildings.map(building => ({
+      buildingId: building._id,
+      buildingName: building.buildingName,
+      managers: (building.managers || []).map(m => ({
+        managerId: m._id,
+        managerName: m.fullName,
+      })),
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(result, "Buildings with managers fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error fetching buildings with managers:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch buildings", error.message));
+  }
+});
+
+/**
+ * 🏠 Get Flats for Manager Assignment
+ * Shows: 1) Flats assigned to this manager  2) Flats not assigned to ANY manager
+ * Used for assign/unassign flow in Flutter mobile app
+ */
+const getFlatsForManagerAssignment = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Only owners can access this"));
+    }
+
+    const { buildingId, managerId } = req.query;
+
+    if (!buildingId || !managerId) {
+      return res.status(400).json(ApiResponse.error("buildingId and managerId are required"));
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(buildingId) || !mongoose.Types.ObjectId.isValid(managerId)) {
+      return res.status(400).json(ApiResponse.error("Invalid buildingId or managerId"));
+    }
+
+    // Verify building belongs to owner
+    const building = await BuildingModel.findOne({ _id: buildingId, owner: user._id });
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found or not owned by you"));
+    }
+
+    // Verify manager belongs to owner
+    const manager = await Manager.findOne({ _id: managerId, owner: user._id });
+    if (!manager) {
+      return res.status(404).json(ApiResponse.error("Manager not found or not linked to you"));
+    }
+
+    // Get all flats in this building
+    const allFlats = await FlatModel.find({ building: buildingId, owner: user._id })
+      .select("_id flatNumber floorNumber floorLabel isAvailable manager")
+      .lean();
+
+    // Separate: assigned to this manager vs unassigned (no manager)
+    const assignedToManager = [];
+    const unassignedFlats = [];
+
+    allFlats.forEach(flat => {
+      const flatInfo = {
+        flatId: flat._id,
+        flatNumber: flat.flatNumber,
+        floorNumber: flat.floorNumber,
+        floorLabel: flat.floorLabel || `Floor ${flat.floorNumber}`,
+        isOccupied: !flat.isAvailable,
+      };
+
+      if (flat.manager?.toString() === managerId) {
+        // Assigned to this manager
+        assignedToManager.push({ ...flatInfo, isAssigned: true });
+      } else if (!flat.manager) {
+        // Not assigned to any manager - available for assignment
+        unassignedFlats.push({ ...flatInfo, isAssigned: false });
+      }
+      // Flats assigned to OTHER managers are not shown
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          buildingId,
+          buildingName: building.buildingName,
+          managerId,
+          managerName: manager.fullName,
+          assignedFlats: assignedToManager,
+          unassignedFlats: unassignedFlats,
+          summary: {
+            assignedCount: assignedToManager.length,
+            unassignedCount: unassignedFlats.length,
+          }
+        },
+        "Flats for manager assignment fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching flats for assignment:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch flats", error.message));
+  }
+});
+
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,
@@ -1966,5 +2087,7 @@ export const ownerAuthController = {
   getOccupiedflats,
   getTotalflatrents,
   getOwnerReceivedflatrents,
-  getOwnernotpaidflatrents
+  getOwnernotpaidflatrents,
+  getOwnerBuildingsWithManagers,
+  getFlatsForManagerAssignment,
 };

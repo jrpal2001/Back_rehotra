@@ -2062,29 +2062,34 @@ const getServiceDays = asyncHandler(async (req, res) => {
  */
 const logout = asyncHandler(async (req, res) => {
   try {
-    const user = req.user;
+    const authUser = req.user;
 
-    if (!user) {
+    if (!authUser) {
       return res.status(401).json(
         ApiResponse.error("Unauthorized - Please login first")
       );
     }
 
     // Get FCM token to remove (optional - for device-specific logout)
-    const fcmTokenToRemove = req.body.FcmToken || req.body.FcmTokens || null;
+    const fcmTokenToRemove = req.body?.FcmToken || req.body?.FcmTokens || null;
 
-    // Clear refresh token
-    user.refreshToken = null;
+    // Use findByIdAndUpdate to directly update without needing full document
+    const updateData = { refreshToken: null };
 
-    // Remove specific FCM token if provided (device logout)
-    if (fcmTokenToRemove && user.FcmTokens && user.FcmTokens.length > 0) {
-      user.FcmTokens = user.FcmTokens.filter(token => token !== fcmTokenToRemove);
-      console.log(`🗑️ FCM Token removed for ${user.role}: ${fcmTokenToRemove}`);
+    // Build the update query
+    const updateQuery = { $set: updateData };
+
+    // If FCM token provided, remove it from array
+    if (fcmTokenToRemove) {
+      updateQuery.$pull = { FcmTokens: fcmTokenToRemove };
+      console.log(`🗑️ FCM Token to remove for ${authUser.role}: ${fcmTokenToRemove}`);
     }
 
-    await user.save();
+    // Update based on role
+    const { User } = await import("../models/users/User.model.js");
+    await User.findByIdAndUpdate(authUser._id, updateQuery);
 
-    console.log(`✅ User logged out: ${user.role} - ${user.phone}`);
+    console.log(`✅ User logged out: ${authUser.role} - ${authUser.phone}`);
 
     return res.status(200).json(
       ApiResponse.success(
