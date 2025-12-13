@@ -38,17 +38,57 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
     return res.status(404).json(ApiResponse.error("User not found"));
   }
 
+  // Check if buildingId is provided for building-specific download
+  if (buildingId) {
+    const building = await BuildingModel.findById(buildingId);
+
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    // If isDownloaded is TRUE → User has approval, allow download and reset flag
+    if (building.isDownloaded === true) {
+      // Reset the flag to false
+      building.isDownloaded = false;
+      await building.save();
+
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            canDownload: true,
+            buildingId: building._id,
+            buildingName: building.buildingName,
+          },
+          "You have approval to download. Downloading now..."
+        )
+      );
+    }
+
+    // If isDownloaded is FALSE → Create request for admin
+    const request = await Download.create({
+      userId,
+      userName,
+      userRole: user.role,
+      userProfilePhoto: userInfo.profilePhoto || null,
+      userRehotraID: userInfo.rehotraID || null,
+      buildingId,
+      buildingName,
+    });
+
+    return res
+      .status(201)
+      .json(ApiResponse.success(request, "Download request submitted to admin for approval"));
+  }
+
+  // No buildingId provided - general download request
   const request = await Download.create({
     userId,
     userName,
     userRole: user.role,
-
-    // ADD these two
     userProfilePhoto: userInfo.profilePhoto || null,
     userRehotraID: userInfo.rehotraID || null,
-
-    buildingId,
-    buildingName,
+    buildingId: null,
+    buildingName: null,
   });
 
   return res
@@ -111,18 +151,71 @@ const updateDownloadRequestStatus = asyncHandler(async (req, res) => {
     return res.status(404).json(ApiResponse.error("Request not found"));
   }
 
+  let notificationTitle = "";
+  let notificationBody = "";
+
   if (action === "approve") {
     request.status = "Approved";
     request.reviewedBy = admin._id;
+
+    // If building download request, set isDownloaded = true
+    if (request.buildingId) {
+      await BuildingModel.findByIdAndUpdate(request.buildingId, {
+        isDownloaded: true,
+      });
+    }
+
+    notificationTitle = "Download Request Approved ✅";
+    notificationBody = request.buildingName
+      ? `Your download request for "${request.buildingName}" has been approved. You can now download.`
+      : "Your download request has been approved. You can now download.";
+
   } else if (action === "deny") {
     request.status = "Denied";
     request.adminNote = adminNote || "Request denied by admin";
     request.reviewedBy = admin._id;
+
+    notificationTitle = "Download Request Denied ❌";
+    notificationBody = request.buildingName
+      ? `Your download request for "${request.buildingName}" has been denied. ${adminNote || ""}`
+      : `Your download request has been denied. ${adminNote || ""}`;
+
   } else {
     return res.status(400).json(ApiResponse.error("Invalid action"));
   }
 
   await request.save();
+
+  // Send notification to user
+  try {
+    const { sendNotificationToUser } = await import("../services/notification.service.js");
+    const Notification = (await import("../firebase/notification.model.js")).default;
+
+    // Save notification to DB using existing schema fields
+    await Notification.create({
+      title: notificationTitle,
+      body: notificationBody,
+      user: [request.userId], // Use user array with single userId
+      groupName: "download_request",
+    });
+
+    // Send push notification
+    await sendNotificationToUser(
+      request.userId,
+      notificationTitle,
+      notificationBody,
+      {
+        type: "download_request",
+        requestId: request._id.toString(),
+        status: request.status,
+      }
+    );
+
+    console.log(`✅ Notification sent to user ${request.userId} for download request ${action}`);
+  } catch (notifError) {
+    console.error("❌ Failed to send notification:", notifError.message);
+    // Don't fail the request, just log the error
+  }
 
   return res
     .status(200)
@@ -174,10 +267,10 @@ const getDownloadRequestById = asyncHandler(async (req, res) => {
 
 
 export const download = {
-    createDownloadRequest,
-    adminGetAllDownloadRequests,
-    updateDownloadRequestStatus,
-    getMyDownloadRequests,
-    getDownloadRequestById,
+  createDownloadRequest,
+  adminGetAllDownloadRequests,
+  updateDownloadRequestStatus,
+  getMyDownloadRequests,
+  getDownloadRequestById,
 
 };

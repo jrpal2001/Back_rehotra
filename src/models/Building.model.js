@@ -14,7 +14,7 @@ const buildingSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: "Manager",
     }],
-
+    isDownloaded: { type: Boolean, default: false },
     // 🏠 Basic Info
     buildingName: { type: String, required: true, trim: true },
     phoneNumber: { type: String, required: true, trim: true },
