@@ -866,10 +866,11 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied"));
     }
 
-    // 📌 Pagination Input
+    // 📌 Pagination & Search Input
     let page = parseInt(req.query.page) || 1;
     let limit = parseInt(req.query.limit) || 10;
     let skip = (page - 1) * limit;
+    const search = req.query.search?.trim() || "";
 
     let query = { isActiveTenant: false }; // only inactive tenants
 
@@ -877,6 +878,15 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     //  ADMIN → all inactive tenants
     // ---------------------------------------------------------
     if (role === "admin") {
+      // Add search filter - search by name, religion, gender, rehotraID
+      if (search) {
+        query.$or = [
+          { fullName: { $regex: search, $options: "i" } },
+          { religion: { $regex: search, $options: "i" } },
+          { gender: { $regex: search, $options: "i" } },
+          { rehotraID: { $regex: search, $options: "i" } },
+        ];
+      }
 
       const total = await Tenant.countDocuments(query);
 
@@ -907,6 +917,16 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     // ---------------------------------------------------------
     if (role === "owner") {
       query.owner = user._id;
+
+      // Add search filter - search by name, religion, gender, rehotraID
+      if (search) {
+        query.$or = [
+          { fullName: { $regex: search, $options: "i" } },
+          { religion: { $regex: search, $options: "i" } },
+          { gender: { $regex: search, $options: "i" } },
+          { rehotraID: { $regex: search, $options: "i" } },
+        ];
+      }
 
       const total = await Tenant.countDocuments(query);
 
@@ -945,6 +965,16 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       }
 
       query.owner = managerRecord.owner;
+
+      // Add search filter - search by name, religion, gender, rehotraID
+      if (search) {
+        query.$or = [
+          { fullName: { $regex: search, $options: "i" } },
+          { religion: { $regex: search, $options: "i" } },
+          { gender: { $regex: search, $options: "i" } },
+          { rehotraID: { $regex: search, $options: "i" } },
+        ];
+      }
 
       const total = await Tenant.countDocuments(query);
 
