@@ -5,6 +5,7 @@ import { tenantAuthController } from '../../controllers/tenant/tenantAuth.contro
 import { ownerCreateController } from '../../controllers/owner/ownerCreate.controller.js';
 import { buildingController } from '../../controllers/building/building.controller.js';
 import { locationController } from "../../controllers/location.controller.js";
+import { locationController as stateCityController } from "../../controllers/statecity.controller.js";
 import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant, validateVerifyRehotraid, validateOwnerEditProfile } from '../../validation/ownerValidatior.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
@@ -23,6 +24,10 @@ router.post('/owner/register', validateOwnerRegister, ownerAuthController.ownerR
 // ✅ OTP Routes (Public - No authentication required)
 router.post('/send-otp', validateSendOtp, commonController.sendOtp);
 router.post('/verify-otp', validateVerifyOtp, commonController.verifyOtp);
+
+// 🇮🇳 State & City Routes (Public - India only)
+router.get('/states', stateCityController.getIndianStates);
+router.get('/cities/:stateCode', stateCityController.getCitiesByState);
 
 router.post("/verifyRehotraid", validateVerifyRehotraid, commonController.verifyRehotraid);
 

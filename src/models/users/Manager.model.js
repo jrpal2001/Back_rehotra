@@ -16,7 +16,7 @@ const ManagerSchema = new mongoose.Schema(
     occupation: { type: String, trim: true },
     address: { type: String, trim: true },
     city: { type: String, trim: true },
-    state: { type: String, enum: indianStates },
+    state: { type: String, },
     pincode: { type: String, trim: true },
 
     // 🧩 Interlinks

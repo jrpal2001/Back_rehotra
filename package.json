@@ -16,6 +16,7 @@
     "@aws-sdk/s3-request-presigner": "^3.922.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
+    "country-state-city": "^3.2.1",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
     "firebase": "^12.6.0",
