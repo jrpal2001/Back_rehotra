@@ -17,7 +17,7 @@ const buildingSchema = new Schema(
     // 🏠 Basic Info
     buildingName: { type: String, required: true, trim: true },
     phoneNumber: { type: String, required: true, trim: true },
-    buildingImage: { type: String, default: null },
+    buildingImage: [{ type: String }], // Multiple building images
 
     // Address Info
     buildingAddress: { type: String, required: true, trim: true },

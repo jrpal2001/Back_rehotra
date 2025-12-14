@@ -76,17 +76,19 @@ const createBuilding = asyncHandler(async (req, res) => {
     // S3 Upload
     console.log("🔍 S3 Uploads:", JSON.stringify(req.s3Uploads, null, 2));
 
-    let buildingImage = null;
+    let buildingImage = [];
     let buildingLocationImage = null;
 
-    // Main building image
+    // Main building images - save ALL images as array
     if (req.s3Uploads?.buildingImage) {
-      buildingImage = Array.isArray(req.s3Uploads.buildingImage)
-        ? req.s3Uploads.buildingImage[0].url
-        : req.s3Uploads.buildingImage.url;
+      if (Array.isArray(req.s3Uploads.buildingImage)) {
+        buildingImage = req.s3Uploads.buildingImage.map(img => img.url);
+      } else {
+        buildingImage = [req.s3Uploads.buildingImage.url];
+      }
     }
 
-    // Location photo
+    // Location photo (single image)
     if (req.s3Uploads?.buildingLocationImage) {
       buildingLocationImage = Array.isArray(req.s3Uploads.buildingLocationImage)
         ? req.s3Uploads.buildingLocationImage[0].url
