@@ -151,7 +151,7 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       maxCost,
       search,
     } = req.body;
-
+console.log(req.body,"body");
     // Validate required fields
     if (!latitude || !longitude) {
       return res.status(400).json(
@@ -181,7 +181,7 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       },
       isAvailable: true
     };
-
+console.log(query,"query");
     // Add optional filters
     if (serviceType) {
       query.serviceProvided = serviceType;
