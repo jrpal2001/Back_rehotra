@@ -92,6 +92,21 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
       );
     }
 
+    // Check if user has a denied request (show the denial message)
+    const existingDeniedRequest = await Download.findOne({
+      userId: userId,
+      buildingId: buildingId,
+      status: "Denied",
+    }).sort({ updatedAt: -1 }); // Get most recent denial
+
+    if (existingDeniedRequest) {
+      return res.status(403).json(
+        ApiResponse.error(
+          `Download request was denied. ${existingDeniedRequest.adminNote || "Please contact admin for more details."}`
+        )
+      );
+    }
+
     // No approval yet - Create new request for admin
     const request = await Download.create({
       userId,
