@@ -138,7 +138,7 @@ const updateLand = asyncHandler(async (req, res) => {
     let updateData = req.body;
 
     // Convert number fields
-    ["propertyLength","propertyWidth","totalAreaSqft","pricePerSqft","totalPrice"]
+    ["propertyLength", "propertyWidth", "totalAreaSqft", "pricePerSqft", "totalPrice"]
       .forEach((field) => {
         if (updateData[field]) updateData[field] = Number(updateData[field]);
       });
@@ -253,6 +253,8 @@ const createBuildingSale = asyncHandler(async (req, res) => {
       listedBy: user._id,
       listedByRole: user.role,
       propertyImages,
+      ownerName: data.ownerName || null,
+      ownerPhone: data.ownerPhone || null,
     });
 
     return res.status(201).json(
@@ -562,23 +564,23 @@ const getPropertyById = asyncHandler(async (req, res) => {
 
 
 export const sell = {
-landsell,
-getAllLands,
-getSingleLand,
-updateLand,
-deleteLand,
-createBuildingSale,
-getAllBuildingSales,
-getSingleBuildingSale,
-updateBuildingSale,
-deleteBuildingSale,
-all,
-getPropertyTypes,
-getPropertyDirections,
-getNearbyLandmarkTypes,
-getNearbyDistanceUnits,
-getFurnishingTypes,
-getProperty,
-getPropertyById,
+  landsell,
+  getAllLands,
+  getSingleLand,
+  updateLand,
+  deleteLand,
+  createBuildingSale,
+  getAllBuildingSales,
+  getSingleBuildingSale,
+  updateBuildingSale,
+  deleteBuildingSale,
+  all,
+  getPropertyTypes,
+  getPropertyDirections,
+  getNearbyLandmarkTypes,
+  getNearbyDistanceUnits,
+  getFurnishingTypes,
+  getProperty,
+  getPropertyById,
 
 };

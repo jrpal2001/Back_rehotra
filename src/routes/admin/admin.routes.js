@@ -5,6 +5,9 @@ import { adminMessageController } from '../../controllers/admin/adminMessage.con
 import { validateAdminLogin } from '../../validation/adminValidator.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { download } from '../../controllers/download.controller.js';
+import { onboardingController } from '../../controllers/onboarding.controller.js';
+import { upload } from '../../Middlewares/multerMiddleware.js';
+import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 
 const router = express.Router();
 
@@ -54,5 +57,12 @@ router.patch("/messages/:id/cancel", adminMessageController.cancelScheduledMessa
 router.put("/messages/:id", adminMessageController.updateScheduledMessage);
 router.get("/messages/audience-count", adminMessageController.getAudienceCount);
 
-export default router;
+// ==============================
+// 📸 Onboarding Images
+// ==============================
+router.post("/onboarding", upload.any(), uploadManagerDocsToS3, onboardingController.createOnboardingImage);
+router.get("/onboarding", onboardingController.getAllOnboardingImages);
+router.patch("/onboarding/:id", upload.any(), uploadManagerDocsToS3, onboardingController.updateOnboardingImage);
+router.delete("/onboarding/:id", onboardingController.deleteOnboardingImage);
 
+export default router;

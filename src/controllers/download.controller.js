@@ -55,9 +55,16 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
     });
 
     if (existingApprovedRequest) {
-      // User has approval - mark as downloaded and allow
-      existingApprovedRequest.hasDownloaded = true;
-      await existingApprovedRequest.save();
+      // User has approval - mark ALL approved requests as downloaded (in case of duplicates)
+      await Download.updateMany(
+        {
+          userId: userId,
+          buildingId: buildingId,
+          status: "Approved",
+          hasDownloaded: false,
+        },
+        { $set: { hasDownloaded: true } }
+      );
 
       return res.status(200).json(
         ApiResponse.success(

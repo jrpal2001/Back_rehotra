@@ -144,7 +144,8 @@ const buildingSaleSchema = new Schema(
 
     // 📝 Additional Details
     additionalDetails: String,
-
+    ownerName: String,
+    ownerPhone: String,
     // 🏷️ Status
     propertyStatus: {
       type: String,
