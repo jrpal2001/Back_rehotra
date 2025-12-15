@@ -69,33 +69,33 @@ const getBHKCategory = (flat) => {
   // 1 RK (separate type)
   if (flat.flatType === "1RK") return "1 RK";
 
-  // BHK Type (using bedroomCount)
-  if (flat.flatType === "BHK") {
-    const count = flat?.layoutDetails?.bedroomCount || 0;
-
-    if (count === 1) return "1 BHK";
-    if (count === 2) return "2 BHK";
-    if (count === 3) return "3 BHK";
-    return "4 BHK"; // 4 or more
+  // BHK or Flat Type (using bedroomCount)
+  if (flat.flatType === "BHK" || flat.flatType === "Flat") {
+    const count = flat?.layoutDetails?.bedroomCount || 1; // Default to 1 BHK if no bedroomCount
+    return `${count} BHK`;
   }
 
-  // Not valid for BHK chart
+  // Not valid for BHK chart (Warehouse, Hospital, Office, etc.)
   return null;
 };
 
-// CALCULATE OCCUPANCY BY BHK
+// CALCULATE OCCUPANCY BY BHK (Dynamic categories)
 const calculateOccupancyByBHK = (flats) => {
-  const result = {
-    "1 RK": { total: 0, occupied: 0 },
-    "1 BHK": { total: 0, occupied: 0 },
-    "2 BHK": { total: 0, occupied: 0 },
-    "3 BHK": { total: 0, occupied: 0 },
-    "4 BHK": { total: 0, occupied: 0 },
-  };
+  const result = {};
+
+  // Initialize with common types
+  ["1 RK", "1 BHK", "2 BHK", "3 BHK", "4 BHK"].forEach(type => {
+    result[type] = { total: 0, occupied: 0 };
+  });
 
   flats.forEach(flat => {
     const type = getBHKCategory(flat);
     if (!type) return;
+
+    // Dynamically add new BHK types (5 BHK, 6 BHK, 7 BHK, etc.)
+    if (!result[type]) {
+      result[type] = { total: 0, occupied: 0 };
+    }
 
     result[type].total++;
 
@@ -104,11 +104,21 @@ const calculateOccupancyByBHK = (flats) => {
     }
   });
 
-  return Object.entries(result).map(([type, data]) => ({
-    type,
-    total: data.total,
-    occupied: data.occupied
-  }));
+  // Sort by BHK number and return
+  return Object.entries(result)
+    .sort((a, b) => {
+      // Extract number from "1 RK", "1 BHK", "2 BHK", etc.
+      const getNum = (str) => {
+        const match = str.match(/^(\d+)/);
+        return match ? parseInt(match[1]) : 0;
+      };
+      return getNum(a[0]) - getNum(b[0]);
+    })
+    .map(([type, data]) => ({
+      type,
+      total: data.total,
+      occupied: data.occupied
+    }));
 };
 
 const adminDashboard = asyncHandler(async (req, res) => {
@@ -119,12 +129,19 @@ const adminDashboard = asyncHandler(async (req, res) => {
         User.countDocuments({ role: "Owner" }),
         User.countDocuments({ role: "Manager" }),
         User.countDocuments({ role: "Tenant" }),
-        Building.find(),
-        Flat.find()
+        Building.find().lean(),
+        Flat.find().lean()  // Use lean() for plain JS objects
       ]);
 
     const totalBuildings = buildings.length;
     const totalFlats = flats.length;
+
+    // DEBUG: Log flat types distribution
+    const flatTypeDistribution = {};
+    flats.forEach(f => {
+      flatTypeDistribution[f.flatType] = (flatTypeDistribution[f.flatType] || 0) + 1;
+    });
+    console.log("📊 Flat Type Distribution:", flatTypeDistribution);
 
     // OCCUPANCY - check both isAvailable and tenant field
     const occupiedFlats = flats.filter(f => !f.isAvailable || f.tenant !== null).length;
@@ -1569,6 +1586,8 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Manager not found"));
     }
 
+    console.log(`📊 Manager assignedProperties:`, JSON.stringify(manager.assignedProperties));
+
     // Pagination
     let page = parseInt(req.query.page) || 1;
     let limit = parseInt(req.query.limit) || 10;
@@ -1580,13 +1599,25 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
       ? { buildingName: { $regex: search, $options: "i" } }
       : {};
 
-    // Fetch assigned buildings
+    // Get building IDs from manager's assignedProperties
+    const assignedBuildingIds = (manager.assignedProperties || [])
+      .map(prop => prop.building)
+      .filter(Boolean)
+      .map(id => id.toString());
+
+    console.log(`📊 Assigned building IDs from manager:`, assignedBuildingIds);
+
+    // ✅ FIX: Query buildings by IDs from manager's assignedProperties (not Building.managers)
     const buildingsQuery = {
-      managers: managerId,
+      _id: { $in: assignedBuildingIds },
       ...searchFilter
     };
 
+    console.log(`📊 getAssignedBuildingsForManager: managerId=${managerId}`);
+    console.log(`📊 Query by assignedProperties:`, JSON.stringify(buildingsQuery));
+
     const total = await Building.countDocuments(buildingsQuery);
+    console.log(`📊 Total buildings found: ${total}`);
 
     const buildings = await Building.find(buildingsQuery)
       .select("buildingName address buildingImage")
