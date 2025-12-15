@@ -1362,6 +1362,76 @@ const getOwnerEmptyflats = asyncHandler(async (req, res) => {
 });
 
 
+/**
+ * 🏢 Get Building Floors with Flats
+ * Returns all floors with their flats for a building
+ * Used for delete/update operations
+ */
+const getBuildingFloorsWithFlats = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { buildingId } = req.params;
+
+    if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
+      return res.status(400).json(ApiResponse.error("Valid building ID is required"));
+    }
+
+    // Find building
+    const building = await Building.findById(buildingId).select("buildingName floors owner");
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    // Authorization - only owner can access
+    if (building.owner.toString() !== user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied"));
+    }
+
+    // Get all flats for this building
+    const flats = await FlatModel.find({ building: buildingId })
+      .select("_id flatNumber flatType floorNumber tenant manager")
+      .populate("tenant", "_id fullName")
+      .populate("manager", "_id fullName")
+      .lean();
+
+    // Group flats by floor
+    const floorsWithFlats = building.floors.map(floor => {
+      const floorFlats = flats.filter(flat => flat.floorNumber === floor.floorNumber);
+
+      return {
+        _id: floor._id,
+        floorNumber: floor.floorNumber,
+        floorLabel: floor.floorLabel,
+        flatsCount: floorFlats.length,
+        flats: floorFlats.map(flat => ({
+          _id: flat._id,
+          flatNumber: flat.flatNumber,
+          flatType: flat.flatType,
+          hasTenant: !!flat.tenant,
+          tenantName: flat.tenant?.fullName || null,
+          hasManager: !!flat.manager,
+          managerName: flat.manager?.fullName || null
+        }))
+      };
+    });
+
+    // Sort by floor number
+    floorsWithFlats.sort((a, b) => a.floorNumber - b.floorNumber);
+
+    return res.status(200).json(ApiResponse.success({
+      buildingId: building._id,
+      buildingName: building.buildingName,
+      totalFloors: floorsWithFlats.length,
+      totalFlats: flats.length,
+      floors: floorsWithFlats
+    }, "Building floors with flats fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching building floors with flats:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch data", error.message));
+  }
+});
+
 
 
 
@@ -1377,5 +1447,6 @@ export const buildingController = {
   getBuildingFloors,
   getAvailableFlatsTolet,
   getOwnerBuildingsList,
-  getOwnerEmptyflats
+  getOwnerEmptyflats,
+  getBuildingFloorsWithFlats
 };
