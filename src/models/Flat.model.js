@@ -11,10 +11,10 @@ const getFloorLabel = (num) => {
     num % 10 === 1 && num !== 11
       ? "st"
       : num % 10 === 2 && num !== 12
-      ? "nd"
-      : num % 10 === 3 && num !== 13
-      ? "rd"
-      : "th";
+        ? "nd"
+        : num % 10 === 3 && num !== 13
+          ? "rd"
+          : "th";
   return `${num}${suffix} Floor`;
 };
 
@@ -109,6 +109,9 @@ const flatSchema = new Schema(
     areaInSqFt: { type: Number, required: true },
     isAvailable: { type: Boolean, default: true },
 
+    // 🛏️ Bachelor vacancy - tracks if more bachelors can join (separate from isAvailable)
+    hasVacancy: { type: Boolean, default: false },
+
     // 🛠️ Optional Service Providers
     serviceProviders: [{ type: Schema.Types.ObjectId, ref: "ServiceProvider" }],
 
@@ -201,7 +204,7 @@ const flatSchema = new Schema(
     },
     furnitureItems: {
       singleBed: { type: String, default: null },
-      almari:{ type: String, default: null },
+      almari: { type: String, default: null },
       doubleBed: { type: String, default: null },
       bunkbed: { type: String, default: null },
       sofa: { type: String, default: null },

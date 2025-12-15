@@ -840,10 +840,15 @@ const assignTenant = asyncHandler(async (req, res) => {
 
     await tenant.save();
 
-    if (tenant.maritalStatus === "Family") {
-      flat.isAvailable = false;
+    // Mark flat as occupied
+    // isAvailable = false when ANY tenant is assigned (for other APIs)
+    // hasVacancy = true if Bachelor tenant AND more members can be added
+    flat.isAvailable = false;
+
+    if (tenant.maritalStatus === "Bachelor" && flat.membersAllowed > 1) {
+      flat.hasVacancy = newTotalMembers < flat.membersAllowed;
     } else {
-      flat.isAvailable = newTotalMembers < flat.membersAllowed;
+      flat.hasVacancy = false;
     }
 
     flat.tenant = tenant._id;
@@ -1298,7 +1303,15 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     await tenant.save();
 
     // ✅ Update flat availability based on new capacity
-    flat.isAvailable = newTotalMembers < flat.membersAllowed;
+    // isAvailable stays false (flat is occupied)
+    // hasVacancy = true if more bachelors can be added
+    flat.isAvailable = false;
+
+    if (tenant.maritalStatus === "Bachelor" && flat.membersAllowed > 1) {
+      flat.hasVacancy = newTotalMembers < flat.membersAllowed;
+    } else {
+      flat.hasVacancy = false;
+    }
     await flat.save();
 
     // ✅ Update building stats
