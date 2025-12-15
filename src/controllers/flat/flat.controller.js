@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
-import{ApiResponse}from"../../utils/ApiResponse.js";
-import {ApiError} from"../../utils/ApiError.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
 import Flat from "../../models/Flat.model.js";
 import Building from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
@@ -417,11 +417,11 @@ const updateFlat = asyncHandler(async (req, res) => {
     // ✅ Parse JSON fields if they come from form-data
     const parsedBody = { ...req.body };
     const jsonFields = [
-      'layoutDetails', 'preferences', 'electricity', 'water', 
-      'appliances', 'kitchenAppliances', 'furnitureItems', 
-      'entertainment', 'decorations', 'securityItems', 'otherItems'
+      'layoutDetails', 'preferences', 'electricity', 'water',
+      'appliances', 'electronnics', 'kitchenAppliances', 'furnitureItems',
+      'entertainment', 'decorations', 'security', 'other'
     ];
-    
+
     jsonFields.forEach(field => {
       if (parsedBody[field]) {
         parsedBody[field] = parseMaybeJSON(parsedBody[field]);
@@ -440,10 +440,44 @@ const updateFlat = asyncHandler(async (req, res) => {
       parsedBody.rentNegotiable = parsedBody.rentNegotiable === 'true' || parsedBody.rentNegotiable === true;
     }
 
+    // ✅ Restrict fields based on tenant assignment
+    // Fields that can ALWAYS be updated (even with tenant)
+    const allowedFieldsWithTenant = [
+      'electricity', 'water', 'appliances', 'electronnics', 'kitchenAppliances',
+      'entertainment', 'furnitureItems', 'decorations', 'security', 'other'
+    ];
+
+    // Fields that can NEVER be updated
+    const neverAllowedFields = [
+      'building', 'owner', 'tenant', 'previousTenants', 'isAvailable', 'hasVacancy',
+      '_id', 'createdAt', 'updatedAt'
+    ];
+
+    // Always remove these fields
+    neverAllowedFields.forEach(field => delete parsedBody[field]);
+
+    // If tenant is assigned, only allow specific inventory/appliance fields
+    if (flat.tenant) {
+      const restrictedFields = Object.keys(parsedBody).filter(
+        key => !allowedFieldsWithTenant.includes(key)
+      );
+
+      if (restrictedFields.length > 0) {
+        return res.status(400).json(ApiResponse.error(
+          "Cannot update these fields when tenant is assigned",
+          {
+            restrictedFields,
+            message: "Unassign tenant first to update: " + restrictedFields.join(", "),
+            allowedFields: allowedFieldsWithTenant
+          }
+        ));
+      }
+    }
+
     // ✅ Update data
     const updatedData = {
       ...parsedBody,
-      flatImage,
+      flatImage: flat.tenant ? flat.flatImage : flatImage, // Don't change image if tenant assigned
     };
 
     const updatedFlat = await Flat.findByIdAndUpdate(id, updatedData, {
@@ -466,7 +500,9 @@ const deleteFlat = asyncHandler(async (req, res) => {
     const user = req.user;
     const { id } = req.params;
 
-    const flat = await Flat.findById(id);
+    const flat = await Flat.findById(id)
+      .populate("tenant", "_id fullName phone rehotraID");
+
     if (!flat) {
       return res.status(404).json(ApiResponse.error("Flat not found"));
     }
@@ -478,17 +514,51 @@ const deleteFlat = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. You cannot delete this flat."));
     }
 
+    // ✅ Check if tenant is assigned
+    if (flat.tenant) {
+      const blockers = {
+        message: "Cannot delete flat. Please unassign the tenant first:",
+        assignedTenant: {
+          id: flat.tenant._id,
+          name: flat.tenant.fullName,
+          phone: flat.tenant.phone,
+          rehotraID: flat.tenant.rehotraID,
+          flatNumber: flat.flatNumber
+        }
+      };
+
+      return res.status(400).json(ApiResponse.error(
+        "Cannot delete flat with assigned tenant",
+        blockers
+      ));
+    }
+
+    // ✅ Delete all rent records for this flat
+    await Rent.deleteMany({ flat: flat._id });
+
     // ✅ Remove reference from building
     await Building.findByIdAndUpdate(flat.building, {
       $pull: { flats: flat._id },
     });
 
+    const buildingId = flat.building;
+    const flatNumber = flat.flatNumber;
+
     // ✅ Delete the flat
     await flat.deleteOne();
 
+    // ✅ Update building stats
+    const building = await Building.findById(buildingId);
+    if (building) {
+      await building.updateFlatStats();
+    }
+
     return res
       .status(200)
-      .json(ApiResponse.success("Flat deleted successfully"));
+      .json(ApiResponse.success({
+        deletedFlat: flatNumber,
+        buildingId: buildingId
+      }, "Flat and associated records deleted successfully"));
   } catch (error) {
     console.error("❌ Error deleting flat:", error);
     return res
@@ -559,8 +629,8 @@ const getdashboardtolet = asyncHandler(async (req, res) => {
       owner: user._id,
       tolet: true
     })
-    .populate("building")   // fetch full building details
-    .sort({ updatedAt: -1 });
+      .populate("building")   // fetch full building details
+      .sort({ updatedAt: -1 });
 
     return res
       .status(200)
@@ -664,8 +734,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         idProofs: flat.tenant.idProof || "",
         otherBachelorMembers: isBachelor
           ? (flat.tenant.totalMembers > 1
-              ? flat.tenant.totalMembers - 1
-              : 0)
+            ? flat.tenant.totalMembers - 1
+            : 0)
           : "",
         moveInDate:
           flat.tenant.conditions?.moveInDate ||
@@ -1034,9 +1104,9 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error(error.message));
   }
 });
- 
-const getownertotalflat =asyncHandler(async (req, res) => {
-    
+
+const getownertotalflat = asyncHandler(async (req, res) => {
+
 });
 
 export const flatController = {

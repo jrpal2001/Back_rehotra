@@ -209,6 +209,118 @@ const updateBuilding = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("You are not authorized to update this building."));
     }
 
+    // 🏢 2.5️⃣ Handle Floor Removal (if requested) - by floor _id
+    const { removeFloorId, addFloor } = req.body;
+
+    // ➕ Add New Floor (no restrictions)
+    if (addFloor) {
+      const newFloor = typeof addFloor === 'string' ? JSON.parse(addFloor) : addFloor;
+
+      // Check if floor number already exists
+      const existsFloor = building.floors.find(f => f.floorNumber === newFloor.floorNumber);
+      if (existsFloor) {
+        return res.status(400).json(ApiResponse.error("Floor number already exists"));
+      }
+
+      await Building.findByIdAndUpdate(id, {
+        $push: { floors: newFloor },
+        $inc: { numberOfFloors: 1 }
+      });
+
+      const updatedBuilding = await Building.findById(id);
+      return res.status(200).json(ApiResponse.success(updatedBuilding, "Floor added successfully"));
+    }
+
+    // ➖ Remove Floor (by floor _id)
+    if (removeFloorId) {
+      // Find the floor in building
+      const floorToRemove = building.floors.find(f => f._id.toString() === removeFloorId);
+      if (!floorToRemove) {
+        return res.status(404).json(ApiResponse.error("Floor not found"));
+      }
+
+      const floorNum = floorToRemove.floorNumber;
+
+      // Find all flats on this floor
+      const flatsOnFloor = await FlatModel.find({
+        building: id,
+        floorNumber: floorNum
+      }).populate("tenant", "_id fullName phone rehotraID")
+        .populate("manager", "_id fullName phone");
+
+      // Check if any flat has an assigned tenant
+      const flatsWithTenants = flatsOnFloor.filter(flat => flat.tenant);
+
+      // Check if any flat has an assigned manager
+      const flatsWithManagers = flatsOnFloor.filter(flat => flat.manager);
+
+      if (flatsWithTenants.length > 0 || flatsWithManagers.length > 0) {
+        // Block deletion - return details
+        const blockers = {
+          message: "Cannot remove floor. Please unassign first:",
+          floorId: removeFloorId,
+          floorNumber: floorNum,
+          assignedTenants: flatsWithTenants.map(flat => ({
+            flatId: flat._id,
+            flatNumber: flat.flatNumber,
+            tenant: {
+              id: flat.tenant._id,
+              name: flat.tenant.fullName,
+              phone: flat.tenant.phone,
+              rehotraID: flat.tenant.rehotraID
+            }
+          })),
+          assignedManagers: flatsWithManagers.map(flat => ({
+            flatId: flat._id,
+            flatNumber: flat.flatNumber,
+            manager: {
+              id: flat.manager._id,
+              name: flat.manager.fullName,
+              phone: flat.manager.phone
+            }
+          }))
+        };
+
+        return res.status(400).json(ApiResponse.error(
+          "Cannot remove floor with assigned tenants or managers",
+          blockers
+        ));
+      }
+
+      // No tenants/managers - proceed to delete
+      const flatIds = flatsOnFloor.map(f => f._id);
+
+      if (flatIds.length > 0) {
+        // Delete rent records for these flats
+        const Rent = mongoose.model("Rent");
+        await Rent.deleteMany({ flat: { $in: flatIds } });
+
+        // Delete all flats on this floor
+        await FlatModel.deleteMany({ _id: { $in: flatIds } });
+
+        // Remove flat references from building
+        await Building.findByIdAndUpdate(id, {
+          $pull: { flats: { $in: flatIds } }
+        });
+      }
+
+      // Remove floor from floors array by _id
+      await Building.findByIdAndUpdate(id, {
+        $pull: { floors: { _id: removeFloorId } },
+        $inc: { numberOfFloors: -1 }
+      });
+
+      // Update building stats
+      const updatedBuilding = await Building.findById(id);
+      await updatedBuilding.updateFlatStats();
+
+      return res.status(200).json(ApiResponse.success({
+        removedFloorId: removeFloorId,
+        removedFloorNumber: floorNum,
+        deletedFlatsCount: flatIds.length
+      }, "Floor and associated flats removed successfully"));
+    }
+
     // 🪣 3️⃣ Handle new S3 image upload if provided
     if (req.s3Uploads && req.s3Uploads.buildingImage) {
       req.body.buildingImage = Array.isArray(req.s3Uploads.buildingImage)
@@ -256,6 +368,8 @@ const updateBuilding = asyncHandler(async (req, res) => {
       "occupiedFlats",
       "vacantFlats",
       "floors",
+      "removeFloorId",
+      "addFloor",
       "_id",
       "createdAt",
       "updatedAt",
@@ -329,11 +443,22 @@ const deleteBuilding = asyncHandler(async (req, res) => {
     const user = req.user;
     const { id } = req.params;
 
-    const building = await Building.findById(id);
+    const building = await Building.findById(id)
+      .populate("managers", "_id fullName phone")
+      .populate({
+        path: "flats",
+        select: "_id flatNumber tenant",
+        populate: {
+          path: "tenant",
+          select: "_id fullName phone rehotraID"
+        }
+      });
+
     if (!building) {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
+    // Authorization check
     if (
       user.role?.toLowerCase() !== "owner" ||
       building.owner.toString() !== user._id.toString()
@@ -343,11 +468,59 @@ const deleteBuilding = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("You are not authorized to delete this building."));
     }
 
+    // Check for assigned managers
+    const assignedManagers = building.managers || [];
+
+    // Check for assigned tenants in flats
+    const flatsWithTenants = (building.flats || []).filter(flat => flat.tenant);
+
+    // If there are assigned managers or tenants, prevent deletion
+    if (assignedManagers.length > 0 || flatsWithTenants.length > 0) {
+      const blockers = {
+        message: "Cannot delete building. Please unassign the following first:",
+        assignedManagers: assignedManagers.map(m => ({
+          id: m._id,
+          name: m.fullName,
+          phone: m.phone
+        })),
+        assignedTenants: flatsWithTenants.map(flat => ({
+          flatId: flat._id,
+          flatNumber: flat.flatNumber,
+          tenant: {
+            id: flat.tenant._id,
+            name: flat.tenant.fullName,
+            phone: flat.tenant.phone,
+            rehotraID: flat.tenant.rehotraID
+          }
+        }))
+      };
+
+      return res.status(400).json(ApiResponse.error(
+        "Cannot delete building with assigned managers or tenants",
+        blockers
+      ));
+    }
+
+    // Delete all flats associated with this building
+    const flatIds = (building.flats || []).map(f => f._id);
+    if (flatIds.length > 0) {
+      // Delete all rent records for these flats
+      const Rent = mongoose.model("Rent");
+      await Rent.deleteMany({ flat: { $in: flatIds } });
+
+      // Delete all flats
+      await FlatModel.deleteMany({ _id: { $in: flatIds } });
+    }
+
+    // Delete the building
     await building.deleteOne();
 
     return res
       .status(200)
-      .json(ApiResponse.success("Building deleted successfully"));
+      .json(ApiResponse.success({
+        deletedBuilding: building.buildingName,
+        deletedFlatsCount: flatIds.length
+      }, "Building and all associated flats deleted successfully"));
   } catch (error) {
     console.error("❌ Error deleting building:", error);
     return res

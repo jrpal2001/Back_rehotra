@@ -265,11 +265,18 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
     const page = req.query.page ? Math.max(1, parseInt(req.query.page, 10)) : 1;
     const limit = req.query.limit ? Math.max(1, parseInt(req.query.limit, 10)) : 10;
     const skip = (page - 1) * limit;
+    const search = req.query.search ? req.query.search.trim() : "";
 
     const buildingFilter = { owner: user._id };
     if (buildingId) {
       buildingFilter._id = buildingId;
     }
+
+    // Add search by building name
+    if (search) {
+      buildingFilter.buildingName = { $regex: search, $options: "i" };
+    }
+
     const totalBuildingsCount = await Building.countDocuments(buildingFilter);
 
     const buildings = await Building.find(buildingFilter)
