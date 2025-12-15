@@ -92,7 +92,7 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
       );
     }
 
-    // Check if user has a denied request (show the denial message)
+    // Check if user has a denied request - show message once, then delete
     const existingDeniedRequest = await Download.findOne({
       userId: userId,
       buildingId: buildingId,
@@ -100,9 +100,15 @@ const createDownloadRequest = asyncHandler(async (req, res) => {
     }).sort({ updatedAt: -1 }); // Get most recent denial
 
     if (existingDeniedRequest) {
+      const denialMessage = existingDeniedRequest.adminNote || "Please contact admin for more details.";
+
+      // Delete the denied request so user can submit new one on NEXT hit
+      await Download.deleteOne({ _id: existingDeniedRequest._id });
+
+      // Show denial message (user will need to hit again to create new request)
       return res.status(403).json(
         ApiResponse.error(
-          `Download request was denied. ${existingDeniedRequest.adminNote || "Please contact admin for more details."}`
+          `Download request was denied. ${denialMessage}. You can now submit a new request.`
         )
       );
     }
