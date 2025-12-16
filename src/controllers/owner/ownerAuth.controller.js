@@ -265,7 +265,7 @@ const ownerProfile = asyncHandler(async (req, res) => {
       .select(
         "fullName phone email address role religion gender dateOfBirth bankDetails rehotraID " +
         "isActive buildings managers tenants totalFlats addressProof idProof panCard profilePhoto " +
-        "createdAt updatedAt refreshToken"
+        "occupation education createdAt updatedAt refreshToken"
       )
       .lean();
 
