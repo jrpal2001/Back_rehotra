@@ -7,17 +7,19 @@ import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 const router = express.Router();
 
 // Building Routes
-router.route("/").post(verifyJWT,upload.any(),uploadManagerDocsToS3,buildingController.createBuilding)
-  .get(verifyJWT,buildingController.getBuilding);
+router.route("/").post(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.createBuilding)
+  .get(verifyJWT, buildingController.getBuilding);
 
 router.get("/owner", verifyJWT, buildingController.getBuildingbyowner);
- router.get("/owner/list", verifyJWT, buildingController.getOwnerBuildingsList);
-router.get("/selectbuilding", verifyJWT, buildingController.selectbuilding); 
-router.get("/ownersearch", verifyJWT, buildingController.searchBuildings); 
+router.get("/owner/list", verifyJWT, buildingController.getOwnerBuildingsList);
+router.get("/selectbuilding", verifyJWT, buildingController.selectbuilding);
+router.get("/ownersearch", verifyJWT, buildingController.searchBuildings);
 router.get("/floors/:buildingId", verifyJWT, buildingController.getBuildingFloors);
 // router.get("/:buildingId/flats",verifyJWT,buildingController.getallflatbybuilding);
 router.get("/flats/availabletolet", verifyJWT, buildingController.getAvailableFlatsTolet);
 
+// Get complete building info with floor-wise flats
+router.get("/detail/:buildingId", verifyJWT, buildingController.getBuildingDetailById);
 
 router.route("/:id").patch(verifyJWT, upload.any(), uploadManagerDocsToS3, buildingController.updateBuilding)
   .delete(verifyJWT, buildingController.deleteBuilding);

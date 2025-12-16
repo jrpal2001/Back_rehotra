@@ -1433,6 +1433,235 @@ const getBuildingFloorsWithFlats = asyncHandler(async (req, res) => {
 });
 
 
+/**
+ * 🏢 Get Complete Building Details By ID
+ * Returns all building info with floor-wise flat organization
+ * Includes: building details, amenities, managers, floor-wise flats with tenant info
+ */
+const getBuildingDetailById = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { buildingId } = req.params;
+
+    // Validate building ID
+    if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
+      return res.status(400).json(ApiResponse.error("Valid building ID is required"));
+    }
+
+    // Find building with populated fields
+    const building = await Building.findById(buildingId)
+      .populate("owner", "_id fullName phone email rehotraID occupation education")
+      .populate("managers", "_id fullName phone email rehotraID")
+      .lean();
+
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    // Authorization check - Owner, Manager, or Tenant linked to this building can access
+    let hasAccess = false;
+
+    if (user.role === "Owner" && building.owner._id.toString() === user._id.toString()) {
+      hasAccess = true;
+    } else if (user.role === "Manager") {
+      // Check if manager is assigned to this building
+      const isAssignedManager = building.managers?.some(
+        (m) => m._id.toString() === user._id.toString()
+      );
+      if (isAssignedManager) hasAccess = true;
+    } else if (user.role === "Tenant") {
+      // Check if tenant belongs to any flat in this building
+      const tenantFlat = await FlatModel.findOne({
+        building: buildingId,
+        tenant: user._id
+      });
+      if (tenantFlat) hasAccess = true;
+    }
+
+    if (!hasAccess) {
+      return res.status(403).json(ApiResponse.error("Access denied. You are not authorized to view this building."));
+    }
+
+    // Get all flats for this building with full details
+    const flats = await FlatModel.find({ building: buildingId })
+      .populate("tenant", "_id fullName phone email rehotraID profileImage")
+      .populate("manager", "_id fullName phone email rehotraID")
+      .lean();
+
+    // Helper to get BHK label
+    const getBhkLabel = (flat) => {
+      if (flat.flatType === "1RK") return "1 RK";
+      if (flat.flatType === "BHK") {
+        const count = flat?.layoutDetails?.bedroomCount || 1;
+        return `${count} BHK`;
+      }
+      return flat.flatType || "";
+    };
+
+    // Group flats by floor
+    const floorWiseFlats = building.floors.map((floor) => {
+      const floorFlats = flats.filter((flat) => flat.floorNumber === floor.floorNumber);
+
+      const formattedFlats = floorFlats.map((flat) => ({
+        _id: flat._id,
+        flatNumber: flat.flatNumber,
+        flatType: flat.flatType,
+        roomType: getBhkLabel(flat),
+        floorNumber: flat.floorNumber,
+        floorLabel: flat.floorLabel,
+        areaInSqFt: flat.areaInSqFt,
+        isAvailable: flat.isAvailable,
+        hasVacancy: flat.hasVacancy,
+        tolet: flat.tolet,
+        rent: flat.rent,
+        securityDeposit: flat.securityDeposit,
+        rentNegotiable: flat.rentNegotiable,
+        maintenanceCharges: flat.maintenanceCharges,
+        membersAllowed: flat.membersAllowed,
+        flatImage: flat.flatImage,
+        layoutDetails: flat.layoutDetails,
+        preferences: flat.preferences,
+        electricity: flat.electricity,
+        water: flat.water,
+        appliances: flat.appliances,
+        electronnics: flat.electronnics,
+        kitchenAppliances: flat.kitchenAppliances,
+        entertainment: flat.entertainment,
+        furnitureItems: flat.furnitureItems,
+        decorations: flat.decorations,
+        security: flat.security,
+        other: flat.other,
+        tenant: flat.tenant ? {
+          _id: flat.tenant._id,
+          fullName: flat.tenant.fullName,
+          phone: flat.tenant.phone,
+          email: flat.tenant.email,
+          rehotraID: flat.tenant.rehotraID,
+          profileImage: flat.tenant.profileImage
+        } : null,
+        manager: flat.manager ? {
+          _id: flat.manager._id,
+          fullName: flat.manager.fullName,
+          phone: flat.manager.phone,
+          email: flat.manager.email,
+          rehotraID: flat.manager.rehotraID
+        } : null,
+        previousTenantsCount: flat.previousTenants?.length || 0,
+        serviceProvidersCount: flat.serviceProviders?.length || 0,
+        createdAt: flat.createdAt,
+        updatedAt: flat.updatedAt
+      }));
+
+      // Calculate floor stats
+      const occupiedCount = formattedFlats.filter((f) => !f.isAvailable).length;
+      const vacantCount = formattedFlats.filter((f) => f.isAvailable).length;
+      const toletCount = formattedFlats.filter((f) => f.tolet).length;
+
+      return {
+        _id: floor._id,
+        floorNumber: floor.floorNumber,
+        floorLabel: floor.floorLabel,
+        flatsCount: formattedFlats.length,
+        occupiedFlats: occupiedCount,
+        vacantFlats: vacantCount,
+        toletFlats: toletCount,
+        flats: formattedFlats.sort((a, b) => {
+          // Sort flats by flatNumber (numeric then alpha)
+          const aNum = parseInt(a.flatNumber) || 0;
+          const bNum = parseInt(b.flatNumber) || 0;
+          return aNum - bNum || a.flatNumber.localeCompare(b.flatNumber);
+        })
+      };
+    });
+
+    // Sort floors by floor number (basement first, then ground, then upper floors)
+    floorWiseFlats.sort((a, b) => a.floorNumber - b.floorNumber);
+
+    // Calculate building-wide stats
+    const totalFlatsCount = flats.length;
+    const occupiedFlatsCount = flats.filter((f) => !f.isAvailable).length;
+    const vacantFlatsCount = flats.filter((f) => f.isAvailable).length;
+    const toletFlatsCount = flats.filter((f) => f.tolet).length;
+
+    // Build complete response
+    const response = {
+      _id: building._id,
+      buildingName: building.buildingName,
+      phoneNumber: building.phoneNumber,
+      buildingImage: building.buildingImage,
+      buildingLocationImage: building.buildingLocationImage,
+
+      // Address Info
+      address: {
+        buildingAddress: building.buildingAddress,
+        buildingCity: building.buildingCity,
+        buildingState: building.buildingState,
+        buildingPinCode: building.buildingPinCode,
+        buildingLocation: building.buildingLocation
+      },
+
+      // Structure Info
+      structure: {
+        numberOfFloors: building.numberOfFloors,
+        flatsPerFloor: building.flatsPerFloor,
+        totalFloorsWithBasement: building.floors?.length || 0
+      },
+
+      // Amenities
+      amenities: building.amenities,
+
+      // Utilities
+      electricity: building.electricity,
+      water: building.water,
+
+      // Owner Info
+      owner: building.owner ? {
+        _id: building.owner._id,
+        fullName: building.owner.fullName,
+        phone: building.owner.phone,
+        email: building.owner.email,
+        rehotraID: building.owner.rehotraID,
+        occupation: building.owner.occupation || null,
+        education: building.owner.education || null
+      } : null,
+
+      // Managers Info (all assigned managers)
+      managers: building.managers?.map((m) => ({
+        _id: m._id,
+        fullName: m.fullName,
+        phone: m.phone,
+        email: m.email,
+        rehotraID: m.rehotraID
+      })) || [],
+
+      // Stats
+      stats: {
+        totalFlats: totalFlatsCount,
+        occupiedFlats: occupiedFlatsCount,
+        vacantFlats: vacantFlatsCount,
+        toletFlats: toletFlatsCount,
+        occupancyRate: totalFlatsCount > 0
+          ? Math.round((occupiedFlatsCount / totalFlatsCount) * 100)
+          : 0
+      },
+
+      // Floor-wise flats
+      floors: floorWiseFlats,
+
+      // Timestamps
+      createdAt: building.createdAt,
+      updatedAt: building.updatedAt
+    };
+
+    return res.status(200).json(
+      ApiResponse.success(response, "Building details fetched successfully")
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching building details by ID:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch building details", error.message));
+  }
+});
 
 
 export const buildingController = {
@@ -1448,5 +1677,6 @@ export const buildingController = {
   getAvailableFlatsTolet,
   getOwnerBuildingsList,
   getOwnerEmptyflats,
-  getBuildingFloorsWithFlats
+  getBuildingFloorsWithFlats,
+  getBuildingDetailById
 };
