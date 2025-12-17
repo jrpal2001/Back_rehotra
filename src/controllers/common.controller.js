@@ -1805,6 +1805,7 @@ const createServices = asyncHandler(async (req, res) => {
       serviceRangeKm,
       location,
       licenseNumber,
+      experience,
     } = req.body;
 
     // Required fields
@@ -1886,6 +1887,7 @@ const createServices = asyncHandler(async (req, res) => {
       licenseNumber,
       licenseNumberImage,
       panCard,
+      experience: experience || null,
       serviceProvided,
       serviceType,
       serviceCharges,
@@ -1978,6 +1980,7 @@ const updateServices = asyncHandler(async (req, res) => {
     req.body.serviceCharges = parseMaybeJSON(req.body.serviceCharges);
     req.body.workingHours = parseMaybeJSON(req.body.workingHours);
     req.body.location = parseMaybeJSON(req.body.location);
+    req.body.experience = parseMaybeJSON(req.body.experience);
 
     // ------------------------------
     // Format working hours (same as create)
@@ -2015,6 +2018,7 @@ const updateServices = asyncHandler(async (req, res) => {
     const updatedData = {
       ...req.body,
       workingHours: formattedWorkingHours,
+      experience: req.body.experience || existingService.experience,
       profileImage: uploads.profileImage?.[0]?.url || existingService.profileImage,
       idProof: uploads.idProof?.[0]?.url || existingService.idProof,
       addressProof: uploads.addressProof?.[0]?.url || existingService.addressProof,

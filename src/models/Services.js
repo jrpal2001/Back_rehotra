@@ -46,6 +46,9 @@ const serviceSchema = new Schema(
     licenseNumber: { type: String, default: null },
     licenseNumberImage: { type: String, default: null },
 
+    // 📊 Experience
+    experience: { type: String, default: null },
+
     // 🧰 Service Details
     serviceProvided: {
       type: String,
@@ -136,8 +139,8 @@ const serviceSchema = new Schema(
 
     // ⏰ Working Hours
     workingHours: {
-    type: Object,  // allow flexible structure
-    required: true,
+      type: Object,  // allow flexible structure
+      required: true,
     },
 
     // 📍 Location & Range
