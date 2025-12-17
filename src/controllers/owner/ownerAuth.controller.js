@@ -294,6 +294,44 @@ const ownerProfile = asyncHandler(async (req, res) => {
   }
 });
 
+// const ownerProfile = asyncHandler(async (req, res) => {
+//   try {
+//     const ownerId = req.user?._id;
+
+//     if (!ownerId) {
+//       return res.status(401).json(ApiResponse.error("Unauthorized access"));
+//     }
+
+//     // Fetch all owner data from MongoDB (exclude only sensitive fields)
+//     const owner = await Owner.findById(ownerId)
+//       .select("-token -__v")
+//       .lean();
+
+//     if (!owner) {
+//       return res.status(404).json(ApiResponse.error("Owner not found"));
+//     }
+
+//     // Ensure bankDetails object always exists
+//     owner.bankDetails = owner.bankDetails || {
+//       bankName: null,
+//       accountNumber: null,
+//       ifscCode: null,
+//       accountHolderName: null,
+//       upiId: null,
+//       signature: null,
+//     };
+
+//     return res.json(
+//       ApiResponse.success(owner, "Owner profile fetched successfully")
+//     );
+//   } catch (error) {
+//     console.error("❌ Error in ownerProfile:", error);
+//     return res
+//       .status(500)
+//       .json(ApiResponse.error("Failed to fetch owner profile"));
+//   }
+// });
+
 const getRoles = asyncHandler(async (req, res) => {
   try {
     // 🔥 Get enum list directly from User model

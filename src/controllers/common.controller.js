@@ -170,13 +170,22 @@ const verifyOtp = asyncHandler(async (req, res) => {
       const accessToken = user.generateAccessToken();
       const refreshToken = user.generateRefreshToken();
 
-      user.refreshToken = refreshToken;
+      // Get device info from request (can be sent from mobile app)
+      const deviceInfo = req.body?.deviceInfo || req.header("x-device-info") || "Unknown Device";
+
+      // Push new token to array (multi-device support)
+      if (!user.refreshTokens) user.refreshTokens = [];
+      user.refreshTokens.push({
+        token: refreshToken,
+        deviceInfo: deviceInfo,
+        createdAt: new Date()
+      });
 
       // Save updated user
       await user.save();
 
       const cleanUser = user.toObject();
-      delete cleanUser.refreshToken;
+      delete cleanUser.refreshTokens;
 
       cleanUser.rehotraID = user.rehotraID ?? null;
 
@@ -185,6 +194,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
           {
             owner: cleanUser,
             accessToken,
+            refreshToken,
             rehotraID: cleanUser.rehotraID,
           },
           isDemoOtp
@@ -397,12 +407,21 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     const accessToken = user.generateAccessToken();
     const refreshToken = user.generateRefreshToken();
 
-    // Save refresh token (and FCM token if added)
-    user.refreshToken = refreshToken;
+    // Get device info from request (can be sent from mobile app)
+    const deviceInfo = req.body?.deviceInfo || req.header("x-device-info") || "Unknown Device";
+
+    // Push new token to array (multi-device support)
+    if (!user.refreshTokens) user.refreshTokens = [];
+    user.refreshTokens.push({
+      token: refreshToken,
+      deviceInfo: deviceInfo,
+      createdAt: new Date()
+    });
+
     await user.save();
 
     const cleanUser = user.toObject({ virtuals: true });
-    delete cleanUser.refreshToken;
+    delete cleanUser.refreshTokens;
 
     cleanUser.profilePhoto = cleanUser.profilePhoto || "";
     cleanUser.lastLogin = cleanUser.lastLogin || "";
@@ -508,7 +527,7 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
   try {
     // Get refresh token from body, cookies, or header
     const incomingRefreshToken =
-      req.body.refreshToken ||
+      req.body?.refreshToken ||
       req.cookies?.refreshToken ||
       req.header("x-refresh-token");
 
@@ -548,10 +567,15 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
       );
     }
 
-    // Verify the refresh token matches the stored one
-    if (user.refreshToken !== incomingRefreshToken) {
+    // Find the refresh token in the array
+    if (!user.refreshTokens) user.refreshTokens = [];
+    const tokenIndex = user.refreshTokens.findIndex(
+      (t) => t.token === incomingRefreshToken
+    );
+
+    if (tokenIndex === -1) {
       return res.status(401).json(
-        ApiResponse.error("Refresh token mismatch. Please login again.")
+        ApiResponse.error("Refresh token not found. Please login again.")
       );
     }
 
@@ -566,8 +590,20 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     const newAccessToken = user.generateAccessToken();
     const newRefreshToken = user.generateRefreshToken();
 
-    // Save new refresh token
-    user.refreshToken = newRefreshToken;
+    // Get device info (keep from old token or get new)
+    const deviceInfo = user.refreshTokens[tokenIndex].deviceInfo ||
+      req.body?.deviceInfo ||
+      req.header("x-device-info") ||
+      "Unknown Device";
+
+    // Remove old token and add new one (token rotation)
+    user.refreshTokens.splice(tokenIndex, 1);
+    user.refreshTokens.push({
+      token: newRefreshToken,
+      deviceInfo: deviceInfo,
+      createdAt: new Date()
+    });
+
     await user.save();
 
     console.log(`✅ Access token refreshed for ${user.role}: ${user.phone}`);
@@ -2071,7 +2107,8 @@ const getServiceDays = asyncHandler(async (req, res) => {
 
 /**
  * 🚪 Logout API for Mobile
- * Clears refresh token and optionally removes FCM token for device logout
+ * Removes specific refresh token from array (device-specific logout)
+ * Or clears all tokens if logoutAll: true
  */
 const logout = asyncHandler(async (req, res) => {
   try {
@@ -2083,19 +2120,33 @@ const logout = asyncHandler(async (req, res) => {
       );
     }
 
-    // Get FCM token to remove (optional - for device-specific logout)
+    // Get options from request
     const fcmTokenToRemove = req.body?.FcmToken || req.body?.FcmTokens || null;
-
-    // Use findByIdAndUpdate to directly update without needing full document
-    const updateData = { refreshToken: null };
+    const refreshTokenToRemove = req.body?.refreshToken || req.header("x-refresh-token") || null;
+    const logoutAll = req.body?.logoutAll === true;
 
     // Build the update query
-    const updateQuery = { $set: updateData };
+    const updateQuery = {};
 
     // If FCM token provided, remove it from array
     if (fcmTokenToRemove) {
-      updateQuery.$pull = { FcmTokens: fcmTokenToRemove };
+      if (!updateQuery.$pull) updateQuery.$pull = {};
+      updateQuery.$pull.FcmTokens = fcmTokenToRemove;
       console.log(`🗑️ FCM Token to remove for ${authUser.role}: ${fcmTokenToRemove}`);
+    }
+
+    if (logoutAll) {
+      // Clear ALL refresh tokens (logout from all devices)
+      updateQuery.$set = { refreshTokens: [] };
+      console.log(`🚪 Logging out ${authUser.role} from ALL devices`);
+    } else if (refreshTokenToRemove) {
+      // Remove specific refresh token (device-specific logout)
+      if (!updateQuery.$pull) updateQuery.$pull = {};
+      updateQuery.$pull.refreshTokens = { token: refreshTokenToRemove };
+      console.log(`🚪 Logging out ${authUser.role} from specific device`);
+    } else {
+      // No token specified - just remove FCM token if provided
+      console.log(`⚠️ No refresh token provided for logout - only FCM token removed`);
     }
 
     // Update based on role
@@ -2107,7 +2158,7 @@ const logout = asyncHandler(async (req, res) => {
     return res.status(200).json(
       ApiResponse.success(
         null,
-        "Logged out successfully"
+        logoutAll ? "Logged out from all devices successfully" : "Logged out successfully"
       )
     );
   } catch (error) {

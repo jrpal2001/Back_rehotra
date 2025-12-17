@@ -393,8 +393,12 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(leaseEnd && { leaseEnd }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
     ...(maritalStatus && { maritalStatus }),
-    ...(familyDetails && { familyDetails }),
-    ...(totalMembers && { totalMembers }),
+    // Only save familyDetails if maritalStatus is "Family"
+    ...(maritalStatus === "Family" && familyDetails && { familyDetails }),
+    // For bachelors, totalMembers should be 1; for Family, use provided value
+    ...(maritalStatus === "Bachelor"
+      ? { totalMembers: 1 }
+      : (totalMembers && { totalMembers })),
     ...(bankDetails && { bankDetails }),
   };
 

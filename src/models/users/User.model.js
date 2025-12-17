@@ -29,7 +29,7 @@ const UserSchema = new Schema(
 
     religion: {
       type: String,
-      enum: ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto",  "Other"],
+      enum: ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other"],
       default: null,
     },
     gender: { type: String, enum: ["Male", "Female", "Other"], default: null },
@@ -53,8 +53,12 @@ const UserSchema = new Schema(
       signature: String,
     },
 
-    // ✅ Add refresh token storage
-    refreshToken: { type: String, default: null },
+    // ✅ Refresh tokens array for multi-device support
+    refreshTokens: [{
+      token: { type: String, required: true },
+      deviceInfo: { type: String, default: "Unknown Device" },
+      createdAt: { type: Date, default: Date.now }
+    }],
 
     // ✅ Rehotra ID
     rehotraID: { type: String, trim: true, default: null },
