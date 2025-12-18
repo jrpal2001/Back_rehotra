@@ -547,8 +547,14 @@ const getallflatbybuilding = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
-    // Fetch all flats for this building
-    const flats = await FlatModel.find({ building: buildingId }).sort({ floorNumber: 1 });
+    // Fetch only flats that are NOT assigned to a manager
+    const flats = await FlatModel.find({
+      building: buildingId,
+      $or: [
+        { manager: null },
+        { manager: { $exists: false } }
+      ]
+    }).sort({ floorNumber: 1 });
 
     // Group by floor
     const grouped = building.floors.map((floor) => {
@@ -579,6 +585,59 @@ const getallflatbybuilding = asyncHandler(async (req, res) => {
     return res.status(500).json(ApiResponse.error("Failed to fetch flats", error.message));
   }
 });
+// const getallflatbybuilding = asyncHandler(async (req, res) => {
+//   try {
+//     const user = req.user;
+
+//     // Allow owner, manager, admin
+//     if (!user || !["owner", "manager", "admin"].includes(user.role?.toLowerCase())) {
+//       return res.status(403).json(ApiResponse.error("Access denied"));
+//     }
+
+//     const { buildingId } = req.params;
+
+//     if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+//       return res.status(400).json(ApiResponse.error("Invalid Building ID"));
+//     }
+
+//     // Fetch building floors
+//     const building = await BuildingModel.findById(buildingId);
+//     if (!building) {
+//       return res.status(404).json(ApiResponse.error("Building not found"));
+//     }
+
+//     // Fetch all flats for this building
+//     const flats = await FlatModel.find({ building: buildingId }).sort({ floorNumber: 1 });
+
+//     // Group by floor
+//     const grouped = building.floors.map((floor) => {
+//       return {
+//         floorNumber: floor.floorNumber,
+//         floorLabel: floor.floorLabel,
+//         flats: flats
+//           .filter((f) => f.floorNumber === floor.floorNumber)
+//           .map((f) => ({
+//             flatId: f._id,
+//             flatNumber: f.flatNumber,
+//             isAvailable: f.isAvailable,
+//           })),
+//       };
+//     });
+
+//     return res
+//       .status(200)
+//       .json(
+//         ApiResponse.success(
+//           { floors: grouped },
+//           "Flats fetched floor-wise successfully"
+//         )
+//       );
+
+//   } catch (error) {
+//     console.error("❌ Error:", error);
+//     return res.status(500).json(ApiResponse.error("Failed to fetch flats", error.message));
+//   }
+// });
 
 
 const assignPropertyToManager = asyncHandler(async (req, res) => {
@@ -2140,6 +2199,157 @@ const getFlatsForManagerAssignment = asyncHandler(async (req, res) => {
   }
 });
 
+// Get late/overdue payments for owner's or manager's flats
+const getLatePayments = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // Allow Owner and Manager
+    if (!user || !["Owner", "Manager"].includes(user.role)) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners and managers can view late payments"));
+    }
+
+    // Query parameters
+    const { buildingId, month, year, status } = req.query;
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit) || 10);
+    const skip = (page - 1) * limit;
+
+    // Build filter based on role
+    const rentFilter = {
+      paymentStatus: { $in: ["Pending", "Partially Paid", "Overdue"] },
+    };
+
+    // Role-based filtering
+    if (user.role === "Owner") {
+      rentFilter.owner = user._id;
+    } else if (user.role === "Manager") {
+      rentFilter.manager = user._id;
+    }
+
+    // Optional filters
+    if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
+      rentFilter.building = buildingId;
+    }
+
+    if (month) {
+      rentFilter.month = month;
+    }
+
+    if (year) {
+      rentFilter.year = parseInt(year);
+    }
+
+    // Filter by specific status
+    if (status && ["Pending", "Partially Paid", "Overdue"].includes(status)) {
+      rentFilter.paymentStatus = status;
+    }
+
+    // Count total matching records
+    const totalRecords = await Rent.countDocuments(rentFilter);
+
+    // Fetch late payments with all details
+    const latePayments = await Rent.find(rentFilter)
+      .populate("tenant", "fullName phone rehotraID profilePhoto")
+      .populate("flat", "flatNumber floorLabel rent")
+      .populate("building", "buildingName buildingCity buildingAddress")
+      .populate("manager", "fullName phone rehotraID")
+      .populate("owner", "fullName phone rehotraID")
+      .sort({ rentDueDate: 1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Calculate summary statistics
+    const allLatePayments = await Rent.find(rentFilter).lean();
+    const totalOutstanding = allLatePayments.reduce((sum, r) => sum + r.remainingBalance, 0);
+    const totalBaseRent = allLatePayments.reduce((sum, r) => sum + r.totalPayable, 0);
+    const totalPaid = allLatePayments.reduce((sum, r) => sum + r.totalPaid, 0);
+
+    // Count by status
+    const pendingCount = allLatePayments.filter(r => r.paymentStatus === "Pending").length;
+    const partiallyPaidCount = allLatePayments.filter(r => r.paymentStatus === "Partially Paid").length;
+    const overdueCount = allLatePayments.filter(r => r.paymentStatus === "Overdue").length;
+
+    // Format response
+    const payments = latePayments.map((rent) => ({
+      rentId: rent._id,
+      month: rent.month,
+      year: rent.year,
+      tenant: {
+        id: rent.tenant?._id,
+        name: rent.tenant?.fullName || "Unknown",
+        phone: rent.tenant?.phone || null,
+        rehotraID: rent.tenant?.rehotraID || null,
+        profilePhoto: rent.tenant?.profilePhoto || null,
+      },
+      flat: {
+        id: rent.flat?._id,
+        flatNumber: rent.flat?.flatNumber || "Unknown",
+        floorLabel: rent.flat?.floorLabel || null,
+      },
+      building: {
+        id: rent.building?._id,
+        name: rent.building?.buildingName || "Unknown",
+        city: rent.building?.buildingCity || null,
+        address: rent.building?.buildingAddress || null,
+      },
+      owner: rent.owner ? {
+        id: rent.owner._id,
+        name: rent.owner.fullName,
+        phone: rent.owner.phone,
+      } : null,
+      manager: rent.manager ? {
+        id: rent.manager._id,
+        name: rent.manager.fullName,
+        phone: rent.manager.phone,
+      } : null,
+      baseRent: rent.baseRent,
+      expenses: rent.expenses || 0,
+      totalPayable: rent.totalPayable,
+      totalPaid: rent.totalPaid,
+      remainingBalance: rent.remainingBalance,
+      paymentStatus: rent.paymentStatus,
+      dueDate: rent.rentDueDate,
+      isOverdue: new Date() > new Date(rent.rentDueDate),
+      daysOverdue: Math.max(0, Math.floor((new Date() - new Date(rent.rentDueDate)) / (1000 * 60 * 60 * 24))),
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          summary: {
+            totalRecords,
+            totalOutstanding,
+            totalBaseRent,
+            totalPaid,
+            pendingCount,
+            partiallyPaidCount,
+            overdueCount,
+          },
+          payments,
+        },
+        "Late payments fetched successfully",
+        {
+          pagination: {
+            page,
+            limit,
+            totalPages: Math.ceil(totalRecords / limit),
+            totalItems: totalRecords,
+          },
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching late payments:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch late payments", error.message));
+  }
+});
+
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,
@@ -2164,4 +2374,5 @@ export const ownerAuthController = {
   getOwnernotpaidflatrents,
   getOwnerBuildingsWithManagers,
   getFlatsForManagerAssignment,
+  getLatePayments,
 };
