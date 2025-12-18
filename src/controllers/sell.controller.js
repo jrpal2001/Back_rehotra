@@ -397,6 +397,161 @@ const all = asyncHandler(async (req, res) => {
   );
 });
 
+// GET all properties with distance calculation and pagination
+const allWithDistance = asyncHandler(async (req, res) => {
+  const user = req.user;
+
+  // Allow Owner, Tenant, Admin
+  const allowedRoles = ["Owner", "Tenant", "Admin"];
+
+  if (!user || !allowedRoles.includes(user.role)) {
+    return res
+      .status(403)
+      .json(ApiResponse.error("Access denied. Only Owner, Tenant or Admin allowed."));
+  }
+
+  // Parse query parameters
+  const page = parseInt(req.query.page) || 1;
+  const limit = parseInt(req.query.limit) || 10;
+  const skip = (page - 1) * limit;
+  const search = req.query.search?.trim() || "";
+
+  // Location from query params (optional)
+  const latitude = parseFloat(req.query.latitude) || null;
+  const longitude = parseFloat(req.query.longitude) || null;
+
+  // Haversine formula to calculate distance in km
+  const calculateDistance = (lat1, lon1, lat2, lon2) => {
+    if (!lat1 || !lon1 || !lat2 || !lon2) return null;
+
+    const toRad = (value) => (value * Math.PI) / 180;
+    const R = 6371; // Earth's radius in km
+
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c * 100) / 100; // Round to 2 decimal places
+  };
+
+  // Parse location string "lat,lon" to coordinates
+  const parseLocation = (locationStr) => {
+    if (!locationStr || typeof locationStr !== "string") return null;
+    const parts = locationStr.split(",").map((s) => parseFloat(s.trim()));
+    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+      return { latitude: parts[0], longitude: parts[1] };
+    }
+    return null;
+  };
+
+  // Build search filter for buildings
+  const buildingSearchFilter = search
+    ? {
+      $or: [
+        { buildingName: { $regex: search, $options: "i" } },
+        { city: { $regex: search, $options: "i" } },
+        { state: { $regex: search, $options: "i" } },
+        { address: { $regex: search, $options: "i" } },
+        { pinCode: { $regex: search, $options: "i" } },
+      ],
+    }
+    : {};
+
+  // Build search filter for lands
+  const landSearchFilter = search
+    ? {
+      $or: [
+        { propertyName: { $regex: search, $options: "i" } },
+        { city: { $regex: search, $options: "i" } },
+        { state: { $regex: search, $options: "i" } },
+        { address: { $regex: search, $options: "i" } },
+        { pinCode: { $regex: search, $options: "i" } },
+      ],
+    }
+    : {};
+
+  // Count total documents (with search filter)
+  const totalBuildings = await BuildingSale.countDocuments(buildingSearchFilter);
+  const totalLands = await LandSell.countDocuments(landSearchFilter);
+
+  // Fetch paginated building sales
+  const buildingSalesRaw = await BuildingSale.find(buildingSearchFilter)
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
+
+  // Fetch paginated land sales
+  const landSalesRaw = await LandSell.find(landSearchFilter)
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limit)
+    .lean();
+
+  // Add distance to building sales
+  const buildingSales = buildingSalesRaw.map((property) => {
+    const coords = parseLocation(property.location);
+    let distanceKm = null;
+
+    if (latitude && longitude && coords) {
+      distanceKm = calculateDistance(
+        latitude,
+        longitude,
+        coords.latitude,
+        coords.longitude
+      );
+    }
+
+    return {
+      ...property,
+      distanceKm,
+    };
+  });
+
+  // Add distance to land sales
+  const landSales = landSalesRaw.map((property) => {
+    const coords = parseLocation(property.location);
+    let distanceKm = null;
+
+    if (latitude && longitude && coords) {
+      distanceKm = calculateDistance(
+        latitude,
+        longitude,
+        coords.latitude,
+        coords.longitude
+      );
+    }
+
+    return {
+      ...property,
+      distanceKm,
+    };
+  });
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        buildingSales,
+        landSales,
+      },
+      "All building & land sale listings fetched successfully",
+      {
+        page,
+        limit,
+        totalBuildings,
+        totalLands,
+        totalBuildingPages: Math.ceil(totalBuildings / limit),
+        totalLandPages: Math.ceil(totalLands / limit),
+      }
+    )
+  );
+});
+
 const getPropertyTypes = asyncHandler(async (req, res) => {
   const propertyTypes =
     BuildingSale.schema.path("floorWiseFlats").schema.path("flatType").enumValues;
@@ -477,15 +632,62 @@ const getPropertyById = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Invalid property ID"));
     }
 
+    // Get user location from query params (optional)
+    const latitude = parseFloat(req.query.latitude) || null;
+    const longitude = parseFloat(req.query.longitude) || null;
+
+    // Haversine formula to calculate distance in km
+    const calculateDistance = (lat1, lon1, lat2, lon2) => {
+      if (!lat1 || !lon1 || !lat2 || !lon2) return null;
+
+      const toRad = (value) => (value * Math.PI) / 180;
+      const R = 6371; // Earth's radius in km
+
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return Math.round(R * c * 100) / 100; // Round to 2 decimal places
+    };
+
+    // Parse location string "lat,lon" to coordinates
+    const parseLocation = (locationStr) => {
+      if (!locationStr || typeof locationStr !== "string") return null;
+      const parts = locationStr.split(",").map((s) => parseFloat(s.trim()));
+      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+        return { latitude: parts[0], longitude: parts[1] };
+      }
+      return null;
+    };
+
     // 🔍 Try to find as LandSell
     let property = await LandSell.findById(id);
 
     if (property) {
+      const propertyObj = property.toObject();
+      const coords = parseLocation(propertyObj.location);
+      let distanceKm = null;
+
+      if (latitude && longitude && coords) {
+        distanceKm = calculateDistance(
+          latitude,
+          longitude,
+          coords.latitude,
+          coords.longitude
+        );
+      }
+
       return res.status(200).json(
         ApiResponse.success(
           {
-            ...property.toObject(),
-            type: "land",      // Ensure type passed clearly
+            ...propertyObj,
+            type: "land",
+            distanceKm,
           },
           "Land details fetched successfully"
         )
@@ -496,11 +698,25 @@ const getPropertyById = asyncHandler(async (req, res) => {
     property = await BuildingSale.findById(id);
 
     if (property) {
+      const propertyObj = property.toObject();
+      const coords = parseLocation(propertyObj.location);
+      let distanceKm = null;
+
+      if (latitude && longitude && coords) {
+        distanceKm = calculateDistance(
+          latitude,
+          longitude,
+          coords.latitude,
+          coords.longitude
+        );
+      }
+
       return res.status(200).json(
         ApiResponse.success(
           {
-            ...property.toObject(),
-            type: "building",  // Ensure type passed clearly
+            ...propertyObj,
+            type: "building",
+            distanceKm,
           },
           "Building sale details fetched successfully"
         )
@@ -575,6 +791,7 @@ export const sell = {
   updateBuildingSale,
   deleteBuildingSale,
   all,
+  allWithDistance,
   getPropertyTypes,
   getPropertyDirections,
   getNearbyLandmarkTypes,

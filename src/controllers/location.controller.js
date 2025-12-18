@@ -151,7 +151,7 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       maxCost,
       search,
     } = req.body;
-console.log(req.body,"body");
+    console.log(req.body, "body");
     // Validate required fields
     if (!latitude || !longitude) {
       return res.status(400).json(
@@ -181,7 +181,7 @@ console.log(req.body,"body");
       },
       isAvailable: true
     };
-console.log(query,"query");
+    console.log(query, "query");
     // Add optional filters
     if (serviceType) {
       query.serviceProvided = serviceType;
@@ -248,6 +248,7 @@ console.log(query,"query");
         profileImage: provider.profileImage,
         isVerified: provider.isVerified,
         isAvailable: provider.isAvailable,
+        experience: provider.experience,
         location: {
           latitude: providerLat,
           longitude: providerLon
@@ -390,6 +391,7 @@ export const getNearbyServiceProvidersFromProfile = asyncHandler(async (req, res
         serviceRangeKm: provider.serviceRangeKm,
         profileImage: provider.profileImage,
         isVerified: provider.isVerified,
+        experience: provider.experience,
         distance: {
           km: distance,
           meters: Math.round(distance * 1000)
