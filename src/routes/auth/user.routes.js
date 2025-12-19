@@ -176,6 +176,10 @@ router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
 router.get("/report/tenant/agreement", reportController.tenantagreement);
 router.get("/owner/late-payments", ownerAuthController.getLatePayments);
 router.get("/manager/late-payments", ownerAuthController.getLatePayments);
+router.get("/owner/on-time-payments", ownerAuthController.getOnTimePayments);
+router.get("/manager/on-time-payments", ownerAuthController.getOnTimePayments);
+router.get("/owner/last-month-balance", ownerAuthController.getLastMonthBalance);
+router.get("/manager/last-month-balance", ownerAuthController.getLastMonthBalance);
 
 // download requests
 router.post("/download/request", download.createDownloadRequest);

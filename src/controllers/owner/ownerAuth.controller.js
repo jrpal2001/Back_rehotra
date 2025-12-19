@@ -2357,6 +2357,277 @@ const getLatePayments = asyncHandler(async (req, res) => {
   }
 });
 
+// Get On-Time Payments for owner/manager
+const getOnTimePayments = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // Allow Owner and Manager
+    if (!user || !["Owner", "Manager"].includes(user.role)) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners and managers can view on-time payments"));
+    }
+
+    // Query parameters
+    const { buildingId } = req.query;
+    let { month, year } = req.query;
+    const now = new Date();
+
+    const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+
+    let monthName;
+    if (!month) {
+      monthName = MONTH_NAMES[now.getMonth()];
+    } else {
+      const monthNum = parseInt(month, 10);
+      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        monthName = MONTH_NAMES[monthNum - 1];
+      } else {
+        const m = month.toString().toLowerCase();
+        monthName = MONTH_NAMES.find((n) => n.toLowerCase() === m) || MONTH_NAMES[now.getMonth()];
+      }
+    }
+
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit) || 10);
+    const skip = (page - 1) * limit;
+
+    // Build filter
+    const rentFilter = {
+      month: monthName,
+      year: yearInt,
+      totalPaid: { $gt: 0 },
+      lastPaymentDate: { $exists: true, $ne: null },
+    };
+
+    // Role-based filtering
+    if (user.role === "Owner") {
+      rentFilter.owner = user._id;
+    } else if (user.role === "Manager") {
+      rentFilter.manager = user._id;
+    }
+
+    if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
+      rentFilter.building = buildingId;
+    }
+
+    // Find rents where payment was on time (lastPaymentDate <= rentDueDate)
+    const allRents = await Rent.find(rentFilter)
+      .populate("tenant", "fullName phone rehotraID profilePhoto")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    // Filter only on-time payments
+    const onTimeRents = allRents.filter(r =>
+      r.lastPaymentDate && r.rentDueDate && new Date(r.lastPaymentDate) <= new Date(r.rentDueDate)
+    );
+
+    const totalRecords = onTimeRents.length;
+    const paginatedRents = onTimeRents.slice(skip, skip + limit);
+
+    // Summary
+    const totalOnTimeAmount = onTimeRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
+
+    // Format response
+    const payments = paginatedRents.map((rent) => ({
+      rentId: rent._id,
+      month: rent.month,
+      year: rent.year,
+      tenant: {
+        id: rent.tenant?._id,
+        name: rent.tenant?.fullName || "Unknown",
+        phone: rent.tenant?.phone || null,
+        rehotraID: rent.tenant?.rehotraID || null,
+        profilePhoto: rent.tenant?.profilePhoto || null,
+      },
+      flat: {
+        id: rent.flat?._id,
+        flatNumber: rent.flat?.flatNumber || "Unknown",
+        floorLabel: rent.flat?.floorLabel || null,
+      },
+      building: {
+        id: rent.building?._id,
+        name: rent.building?.buildingName || "Unknown",
+      },
+      totalPayable: rent.totalPayable,
+      totalPaid: rent.totalPaid,
+      paidDate: rent.lastPaymentDate,
+      dueDate: rent.rentDueDate,
+      paymentStatus: rent.paymentStatus,
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          period: { month: monthName, year: yearInt },
+          summary: {
+            totalOnTimePayments: totalRecords,
+            totalOnTimeAmount,
+          },
+          payments,
+        },
+        "On-time payments fetched successfully",
+        {
+          pagination: {
+            page,
+            limit,
+            totalPages: Math.ceil(totalRecords / limit),
+            totalItems: totalRecords,
+          },
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching on-time payments:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch on-time payments", error.message));
+  }
+});
+
+// Get Last Month Balance for owner/manager
+const getLastMonthBalance = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // Allow Owner and Manager
+    if (!user || !["Owner", "Manager"].includes(user.role)) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners and managers can view last month balance"));
+    }
+
+    // Query parameters
+    const { buildingId } = req.query;
+    let { month, year } = req.query;
+    const now = new Date();
+
+    const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+
+    let monthName;
+    if (!month) {
+      monthName = MONTH_NAMES[now.getMonth()];
+    } else {
+      const monthNum = parseInt(month, 10);
+      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        monthName = MONTH_NAMES[monthNum - 1];
+      } else {
+        const m = month.toString().toLowerCase();
+        monthName = MONTH_NAMES.find((n) => n.toLowerCase() === m) || MONTH_NAMES[now.getMonth()];
+      }
+    }
+
+    // Calculate last month
+    const monthIndex = MONTH_NAMES.indexOf(monthName);
+    let lastMonthDate = new Date(yearInt, monthIndex, 1);
+    lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
+
+    const lastMonthName = MONTH_NAMES[lastMonthDate.getMonth()];
+    const lastMonthYear = lastMonthDate.getFullYear();
+
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit) || 10);
+    const skip = (page - 1) * limit;
+
+    // Build filter for last month - tenants who have PAID
+    const rentFilter = {
+      month: lastMonthName,
+      year: lastMonthYear,
+      totalPaid: { $gt: 0 },
+    };
+
+    // Role-based filtering
+    if (user.role === "Owner") {
+      rentFilter.owner = user._id;
+    } else if (user.role === "Manager") {
+      rentFilter.manager = user._id;
+    }
+
+    if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
+      rentFilter.building = buildingId;
+    }
+
+    // Count total
+    const totalRecords = await Rent.countDocuments(rentFilter);
+
+    // Fetch rents where tenants have paid
+    const rents = await Rent.find(rentFilter)
+      .populate("tenant", "fullName phone rehotraID profilePhoto")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .sort({ totalPaid: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Summary
+    const allRents = await Rent.find(rentFilter).lean();
+    const totalLastMonthPaid = allRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
+    const totalLastMonthRent = allRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
+
+    // Format response
+    const payments = rents.map((rent) => ({
+      rentId: rent._id,
+      month: rent.month,
+      year: rent.year,
+      tenant: {
+        id: rent.tenant?._id,
+        name: rent.tenant?.fullName || "Unknown",
+        phone: rent.tenant?.phone || null,
+        rehotraID: rent.tenant?.rehotraID || null,
+        profilePhoto: rent.tenant?.profilePhoto || null,
+      },
+      flat: {
+        id: rent.flat?._id,
+        flatNumber: rent.flat?.flatNumber || "Unknown",
+        floorLabel: rent.flat?.floorLabel || null,
+      },
+      building: {
+        id: rent.building?._id,
+        name: rent.building?.buildingName || "Unknown",
+      },
+      totalPayable: rent.totalPayable,
+      totalPaid: rent.totalPaid,
+      remainingBalance: rent.remainingBalance,
+      paymentStatus: rent.paymentStatus,
+      paidDate: rent.lastPaymentDate,
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          period: { month: lastMonthName, year: lastMonthYear },
+          summary: {
+            totalTenantsPaid: totalRecords,
+            totalLastMonthPaid,
+            totalLastMonthRent,
+            paidPercent: totalLastMonthRent > 0
+              ? Math.round((totalLastMonthPaid / totalLastMonthRent) * 100)
+              : 0,
+          },
+          payments,
+        },
+        "Last month payments fetched successfully",
+        {
+          pagination: {
+            page,
+            limit,
+            totalPages: Math.ceil(totalRecords / limit),
+            totalItems: totalRecords,
+          },
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching last month balance:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch last month balance", error.message));
+  }
+});
+
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,
@@ -2382,4 +2653,6 @@ export const ownerAuthController = {
   getOwnerBuildingsWithManagers,
   getFlatsForManagerAssignment,
   getLatePayments,
+  getOnTimePayments,
+  getLastMonthBalance,
 };

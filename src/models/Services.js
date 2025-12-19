@@ -25,16 +25,7 @@ const serviceSchema = new Schema(
     },
     religion: {
       type: String,
-      enum: [
-        "Hindu",
-        "Muslim",
-        "Christian",
-        "Sikh",
-        "Taoism/Shinto",
-        "Judaism",
-        "Buddhism",
-        "Other",
-      ],
+      enum: ["Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other"],
       default: null,
     },
 
@@ -123,19 +114,21 @@ const serviceSchema = new Schema(
       required: true,
     },
 
-    // 💰 Charges
-    serviceCharges: {
-      chargeType: {
-        type: String,
-        enum: ["per month", "per day", "per service", "per hour"],
-        required: true,
+    // 💰 Charges (supports multiple charge types)
+    serviceCharges: [
+      {
+        chargeType: {
+          type: String,
+          enum: ["per month", "per day", "per service", "per hour"],
+          required: true,
+        },
+        price: {
+          type: Number,
+          required: true,
+          min: 0,
+        },
       },
-      price: {
-        type: Number,
-        required: true,
-        min: 0,
-      },
-    },
+    ],
 
     // ⏰ Working Hours
     workingHours: {
