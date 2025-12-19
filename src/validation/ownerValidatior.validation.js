@@ -190,26 +190,12 @@ const ownerEditProfileSchema = Joi.object({
   profilePhoto: Joi.string().uri().optional().allow("", null).label("Profile Photo"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 
-  // 🏦 Bank Details (no QR code)
+  // 🏦 Bank Details (no QR code) - removed pattern validation
   bankDetails: Joi.object({
     bankName: Joi.string().trim().optional().allow("", null).label("Bank Name"),
-    accountNumber: Joi.string()
-      .trim()
-      .pattern(/^[0-9]{6,18}$/)
-      .optional()
-      .allow("", null)
-      .label("Account Number"),
-    ifscCode: Joi.string()
-      .trim()
-      .pattern(/^[A-Z]{4}0[A-Z0-9]{6}$/)
-      .optional()
-      .allow("", null)
-      .label("IFSC Code"),
-    accountHolderName: Joi.string()
-      .trim()
-      .optional()
-      .allow("", null)
-      .label("Account Holder Name"),
+    accountNumber: Joi.string().trim().optional().allow("", null).label("Account Number"),
+    ifscCode: Joi.string().trim().optional().allow("", null).label("IFSC Code"),
+    accountHolderName: Joi.string().trim().optional().allow("", null).label("Account Holder Name"),
     upiId: Joi.string().trim().optional().allow("", null).label("UPI ID"),
     signature: Joi.string().uri().optional().allow("", null).label("Signature"),
   })
