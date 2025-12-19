@@ -1,0 +1,40 @@
+name: Deploy Rehotra Backend
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy to EC2 via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_KEY }}
+          script: |
+            set -e
+
+            echo "📂 Moving to project directory"
+            cd /home/ubuntu/Rehotra-Backend
+
+            echo "⬇️ Pulling latest code"
+            git pull origin main
+
+            echo "📦 Installing dependencies"
+            npm install --production
+
+            echo "♻️ Restarting backend with PM2"
+            pm2 restart rehotra-backend || pm2 start server.js --name rehotra-backend
+
+            echo "💾 Saving PM2 process"
+            pm2 save
+
+            echo "✅ Deployment completed successfully"
