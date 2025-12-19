@@ -22,11 +22,15 @@ jobs:
           script: |
             set -e
 
-            echo "📂 Moving to project directory"
             cd /home/ubuntu/Rehotra-Backend
 
             echo "⬇️ Pulling latest code"
             git pull origin main
+
+            echo "🔐 Creating .env file from GitHub Secrets"
+            cat << 'EOF' > .env
+            ${{ secrets.ENV_FILE }}
+            EOF
 
             echo "📦 Installing dependencies"
             npm install --production
@@ -34,7 +38,6 @@ jobs:
             echo "♻️ Restarting backend with PM2"
             pm2 restart rehotra-backend || pm2 start server.js --name rehotra-backend
 
-            echo "💾 Saving PM2 process"
             pm2 save
 
             echo "✅ Deployment completed successfully"
