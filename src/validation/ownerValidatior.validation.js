@@ -162,7 +162,7 @@ const verifyRehotraidSchema = Joi.object({
 });
 export const validateVerifyRehotraid = validate(verifyRehotraidSchema);
 
-/* --------------------------- OWNER EDIT PROFILE ---------------------- */
+/* ------------------------- OWNER EDIT PROFILE ---------------------- */
 const ownerEditProfileSchema = Joi.object({
   fullName: Joi.string().trim().min(3).max(50).optional().label("Full Name"),
   phone: Joi.string().trim().pattern(/^[0-9]{10}$/).optional().label("Phone Number"),
