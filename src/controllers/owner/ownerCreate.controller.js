@@ -92,6 +92,14 @@ const createManager = asyncHandler(async (req, res) => {
     throw new ApiError(409, "Manager already exists with this phone number");
   }
 
+  // ✅ Check duplicate rehotraID
+  if (rehotraID) {
+    const existingRehotraID = await Manager.findOne({ rehotraID: rehotraID.trim() });
+    if (existingRehotraID) {
+      throw new ApiError(409, "Rehotra ID already exists for another manager");
+    }
+  }
+
   // ✅ Prepare manager body
   const managerData = {
     fullName: fullName.trim(),
@@ -345,6 +353,14 @@ const createTenant = asyncHandler(async (req, res) => {
   const existingTenant = await Tenant.findOne({ phone });
   if (existingTenant) {
     throw new ApiError(409, "Tenant already exists with this phone number");
+  }
+
+  // ✅ Check duplicate rehotraID
+  if (rehotraID) {
+    const existingRehotraID = await Tenant.findOne({ rehotraID: rehotraID.trim() });
+    if (existingRehotraID) {
+      throw new ApiError(409, "Rehotra ID already exists for another tenant");
+    }
   }
 
   // Determine owner/manager
