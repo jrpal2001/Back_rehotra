@@ -199,7 +199,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     rent: {
       currentMonthTotalRent: {
         amount: currentMonthTotalRent,
-        percent: 100,
+        percent: currentMonthTotalRent > 0 ? 100 : 0,
       },
       currentMonthReceivedRent: {
         amount: currentMonthReceivedRent,
