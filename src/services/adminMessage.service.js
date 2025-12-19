@@ -150,4 +150,99 @@ export async function processScheduledMessages() {
     }
 }
 
-export default { processScheduledMessages };
+// ============================================
+// 🕐 DYNAMIC SCHEDULING (setTimeout-based)
+// ============================================
+
+// Store active scheduled timers (messageId -> timerId)
+const scheduledTimers = new Map();
+
+/**
+ * 📤 Send a single admin message (called by setTimeout)
+ */
+async function sendSingleMessage(messageId) {
+    try {
+        const adminMessage = await AdminMessage.findById(messageId);
+
+        if (!adminMessage || adminMessage.status !== "Scheduled") {
+            scheduledTimers.delete(messageId.toString());
+            return;
+        }
+
+        console.log(`📤 [Scheduler] Sending message "${adminMessage.subject}"...`);
+
+        const { tokens, userIds, count } = await getTokensForAudience(adminMessage.targetAudience);
+
+        if (tokens.length === 0) {
+            adminMessage.status = "Failed";
+            adminMessage.recipientCount = 0;
+            await adminMessage.save();
+            scheduledTimers.delete(messageId.toString());
+            return;
+        }
+
+        const results = await sendFCMToTokens(tokens, adminMessage.subject, adminMessage.message);
+
+        if (userIds && userIds.length > 0) {
+            try {
+                await Notification.create({
+                    title: adminMessage.subject,
+                    body: adminMessage.message,
+                    user: userIds,
+                    groupName: adminMessage.targetAudience,
+                    NotificationTime: new Date(),
+                });
+            } catch (e) { }
+        }
+
+        adminMessage.status = "Sent";
+        adminMessage.sentAt = new Date();
+        adminMessage.recipientCount = count;
+        adminMessage.deliveryStats = results;
+        await adminMessage.save();
+
+        console.log(`✅ [Scheduler] Sent "${adminMessage.subject}" to ${count} recipient(s)`);
+        scheduledTimers.delete(messageId.toString());
+    } catch (error) {
+        console.error(`❌ [Scheduler] Failed to send message ${messageId}:`, error.message);
+        await AdminMessage.findByIdAndUpdate(messageId, { status: "Failed" });
+        scheduledTimers.delete(messageId.toString());
+    }
+}
+
+/**
+ * ⏰ Schedule a message dynamically using setTimeout
+ */
+export function scheduleMessage(messageId, scheduledAt) {
+    const now = moment().tz("Asia/Kolkata");
+    const sendTime = moment(scheduledAt).tz("Asia/Kolkata");
+    const delay = sendTime.diff(now);
+
+    // If time passed, send immediately
+    if (delay <= 0) {
+        sendSingleMessage(messageId);
+        return;
+    }
+
+    // Cancel existing timer if any
+    cancelScheduledMessage(messageId);
+
+    // Schedule
+    const timerId = setTimeout(() => sendSingleMessage(messageId), delay);
+    scheduledTimers.set(messageId.toString(), timerId);
+
+    console.log(`⏰ [Scheduler] Message scheduled for ${sendTime.format("YYYY-MM-DD HH:mm:ss")} (in ${Math.round(delay / 1000 / 60)} min)`);
+}
+
+/**
+ * ❌ Cancel a scheduled message timer
+ */
+export function cancelScheduledMessage(messageId) {
+    const id = messageId.toString();
+    if (scheduledTimers.has(id)) {
+        clearTimeout(scheduledTimers.get(id));
+        scheduledTimers.delete(id);
+    }
+}
+
+export default { processScheduledMessages, scheduleMessage, cancelScheduledMessage };

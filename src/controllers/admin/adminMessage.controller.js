@@ -198,6 +198,10 @@ const sendBroadcastMessage = asyncHandler(async (req, res) => {
             );
         }
 
+        // Schedule message dynamically using setTimeout
+        const { scheduleMessage } = await import("../../services/adminMessage.service.js");
+        scheduleMessage(adminMessage._id.toString(), adminMessage.scheduledAt);
+
         // Scheduled message created
         return res.status(201).json(
             ApiResponse.success(
@@ -328,6 +332,10 @@ const cancelScheduledMessage = asyncHandler(async (req, res) => {
                 ApiResponse.error("Only scheduled messages can be cancelled")
             );
         }
+
+        // Cancel the timer
+        const { cancelScheduledMessage: cancelTimer } = await import("../../services/adminMessage.service.js");
+        cancelTimer(message._id.toString());
 
         message.status = "Cancelled";
         await message.save();

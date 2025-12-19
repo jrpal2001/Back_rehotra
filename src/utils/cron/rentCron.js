@@ -239,20 +239,5 @@ export function startRentCron() {
   }, { timezone: "Asia/Kolkata" });
 
   console.log("🕒 Upcoming rent reminder cron scheduled (runs at 9:30 AM IST daily, 5 days before due)");
-
-  // ============================================
-  // 📢 Scheduled Admin Messages - Every 5 minutes
-  // Checks for messages scheduled to be sent now
-  // ============================================
-  cron.schedule("*/5 * * * *", async () => {
-    try {
-      const { processScheduledMessages } = await import("../../services/adminMessage.service.js");
-      await processScheduledMessages();
-    } catch (err) {
-      console.error("❌ [Cron] Scheduled messages cron failed:", err);
-    }
-  }, { timezone: "Asia/Kolkata" });
-
-  console.log("🕒 Scheduled messages cron scheduled (runs every 5 minutes)");
 }
 
