@@ -23,16 +23,13 @@ jobs:
           script: |
             set -e
 
-            # Navigate to your project
             cd /home/ubuntu/Rehotra-Backend
 
             echo "⬇️ Pulling latest code"
             git pull origin main
 
             echo "🔐 Creating .env file from GitHub Secrets"
-            cat << 'EOF' > .env
-${{ secrets.ENV_FILE }}
-EOF
+            printf "%s\n" "${{ secrets.ENV_FILE }}" > .env
 
             echo "📦 Installing dependencies"
             npm install --production
