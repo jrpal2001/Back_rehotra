@@ -4,6 +4,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import rentModel from "../../models/rent.model.js";
+import { Rehotraid } from "../../models/users/Rehotraid.model.js";
 
 const getIndianStates = asyncHandler(async (req, res) => {
   try {
@@ -49,13 +50,60 @@ const createManager = asyncHandler(async (req, res) => {
     gender,
     dateOfBirth,
     religion,
-    rehotraID,
+    // rehotraID, - now generated from aadharCard + role
     bankDetails,
+    aadharCard,
+    role,
   } = req.validatedBody || req.body;
+
+  const user = req.user;
 
   // ✅ Mandatory fields
   if (!fullName || !phone) {
     throw new ApiError(400, "Full name and phone number are required");
+  }
+
+  // ✅ Validate aadharCard and role are provided
+  if (!aadharCard || !role) {
+    throw new ApiError(400, "Aadhar card and role are required");
+  }
+
+  // ✅ Normalize role
+  const roleMap = { owner: "Owner", manager: "Manager", tenant: "Tenant" };
+  const mappedRole = roleMap[role.toLowerCase()];
+  if (!mappedRole) {
+    throw new ApiError(400, "Invalid role. Must be Owner, Manager, or Tenant");
+  }
+
+  // ✅ Check if Aadhaar + Role already exists
+  let rehotraID;
+  const existingRehotra = await Rehotraid.findOne({
+    aaddharCard: aadharCard,
+    role: mappedRole,
+  });
+
+  if (existingRehotra) {
+    // Use existing rehotraID
+    rehotraID = existingRehotra.rehotraidId;
+  } else {
+    // Generate new Rehotra ID
+    const totalUsers = await Rehotraid.countDocuments();
+    const last4 = aadharCard.slice(-4);
+    rehotraID = `${last4}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
+
+    // Save new record
+    await Rehotraid.create({
+      rehotraidId: rehotraID,
+      role: mappedRole,
+      aaddharCard: aadharCard,
+      createdBy: user._id,
+    });
+  }
+
+  // ✅ Check if this rehotraID is already used by another manager
+  const existingManagerWithRehotraID = await Manager.findOne({ rehotraID });
+  if (existingManagerWithRehotraID) {
+    throw new ApiError(409, "Rehotra ID already exists for another manager");
   }
 
   // ✅ Parse bankDetails from form-data (handles bracket notation like bankDetails[bankName])
@@ -90,14 +138,6 @@ const createManager = asyncHandler(async (req, res) => {
   const existingManager = await Manager.findOne({ phone });
   if (existingManager) {
     throw new ApiError(409, "Manager already exists with this phone number");
-  }
-
-  // ✅ Check duplicate rehotraID
-  if (rehotraID) {
-    const existingRehotraID = await Manager.findOne({ rehotraID: rehotraID.trim() });
-    if (existingRehotraID) {
-      throw new ApiError(409, "Rehotra ID already exists for another manager");
-    }
   }
 
   // ✅ Prepare manager body
@@ -276,7 +316,7 @@ const createTenant = asyncHandler(async (req, res) => {
     rentAmount,
     leaseStart,
     leaseEnd,
-    rehotraID,
+    // rehotraID,
     building,
     flat,
     workAddress,
@@ -286,7 +326,55 @@ const createTenant = asyncHandler(async (req, res) => {
     owner,
     manager,
     bankDetails,
+    aadharCard,
+    role
   } = mergedBody;
+
+  const user = req.user;
+
+  // ✅ Validate aadharCard and role are provided
+  if (!aadharCard || !role) {
+    throw new ApiError(400, "Aadhar card and role are required");
+  }
+
+  // ✅ Normalize role
+  const roleMap = { owner: "Owner", manager: "Manager", tenant: "Tenant" };
+  const mappedRole = roleMap[role.toLowerCase()];
+  if (!mappedRole) {
+    throw new ApiError(400, "Invalid role. Must be Owner, Manager, or Tenant");
+  }
+
+  // ✅ Check if Aadhaar + Role already exists
+  let rehotraID;
+  const existingRehotra = await Rehotraid.findOne({
+    aaddharCard: aadharCard,
+    role: mappedRole,
+  });
+
+  if (existingRehotra) {
+    // Use existing rehotraID
+    rehotraID = existingRehotra.rehotraidId;
+  } else {
+    // Generate new Rehotra ID
+    const totalUsers = await Rehotraid.countDocuments();
+    const last4 = aadharCard.slice(-4);
+    rehotraID = `${last4}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
+
+    // Save new record
+    await Rehotraid.create({
+      rehotraidId: rehotraID,
+      role: mappedRole,
+      aaddharCard: aadharCard,
+      createdBy: user._id,
+    });
+  }
+
+  // ✅ Check if this rehotraID is already used by another tenant
+  const existingTenantWithRehotraID = await Tenant.findOne({ rehotraID });
+  if (existingTenantWithRehotraID) {
+    throw new ApiError(409, "Rehotra ID already exists for another tenant");
+  }
+
 
   // If familyDetails comes as a JSON string from form-data, parse it
   if (typeof familyDetails === "string") {

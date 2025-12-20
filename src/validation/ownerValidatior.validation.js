@@ -64,6 +64,10 @@ const createManagerSchema = Joi.object({
     .label("Religion"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 
+  // 🆔 Aadhaar and Role for Rehotra ID generation
+  aadharCard: Joi.string().trim().length(12).required().label("Aadhar Card"),
+  role: Joi.string().valid("Owner", "Manager", "Tenant", "owner", "manager", "tenant").required().label("Role"),
+
   // 🏦 Bank Details - nested object
   bankDetails: Joi.object({
     bankName: Joi.string().trim().optional().allow("", null).label("Bank Name"),
@@ -125,6 +129,10 @@ const createTenantSchema = Joi.object({
   manager: Joi.string().trim().optional().allow("", null).label("Manager ID"),
   building: Joi.string().trim().optional().allow("", null).label("Building ID"),
   flat: Joi.string().trim().optional().allow("", null).label("Flat ID"),
+
+  // 🆔 Aadhaar and Role for Rehotra ID generation
+  aadharCard: Joi.string().trim().length(12).required().label("Aadhar Card"),
+  role: Joi.string().valid("Owner", "Manager", "Tenant", "owner", "manager", "tenant").required().label("Role"),
 
   // 👨‍👩‍👧‍👦 Family Details - JSON string or array
   familyDetails: Joi.alternatives().try(
