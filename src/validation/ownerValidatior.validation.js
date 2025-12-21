@@ -49,16 +49,7 @@ const createManagerSchema = Joi.object({
   gender: Joi.string().valid("Male", "Female", "Other").optional().allow("", null).label("Gender"),
   dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
   religion: Joi.string()
-    .valid(
-      "Hindu",
-      "Muslim",
-      "Christian",
-      "Sikh",
-      "Taoism/Shinto",
-      "Judaism",
-      "Buddhism",
-      "Other"
-    )
+    .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other")
     .optional()
     .allow("", null)
     .label("Religion"),
@@ -99,16 +90,7 @@ const createTenantSchema = Joi.object({
   gender: Joi.string().valid("Male", "Female", "Other").optional().allow("", null).label("Gender"),
   dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
   religion: Joi.string()
-    .valid(
-      "Hindu",
-      "Muslim",
-      "Christian",
-      "Sikh",
-      "Taoism/Shinto",
-      "Judaism",
-      "Buddhism",
-      "Other"
-    )
+    .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other")
     .optional()
     .allow("", null)
     .label("Religion"),
