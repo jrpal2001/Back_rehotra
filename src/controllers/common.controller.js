@@ -2173,6 +2173,94 @@ const logout = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🏠 GET /flat/getVacantFlats/:buildingId
+ * Get vacant flats (no tenant) by building ID
+ * - Owner: All vacant flats in their building
+ * - Manager: Only vacant flats from assigned flats
+ */
+const getVacantFlats = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { buildingId } = req.params;
+
+    if (!user) {
+      return res.status(401).json(ApiResponse.error("Unauthorized"));
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+      return res.status(400).json(ApiResponse.error("Invalid Building ID"));
+    }
+
+    const building = await BuildingModel.findById(buildingId);
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    let flatFilter = {
+      building: buildingId,
+      $or: [
+        { tenant: null },
+        { tenant: { $exists: false } }
+      ]
+    };
+
+    // If Manager, filter only assigned flats
+    if (user.role === "Manager") {
+      const manager = await Manager.findOne({ _id: user._id });
+      if (!manager || !manager.assignedFlats || manager.assignedFlats.length === 0) {
+        return res.status(200).json(
+          ApiResponse.success({ floors: [] }, "No assigned flats found")
+        );
+      }
+      flatFilter._id = { $in: manager.assignedFlats };
+    } else if (user.role === "Owner") {
+      // Verify owner owns this building
+      if (building.owner.toString() !== user._id.toString()) {
+        return res.status(403).json(ApiResponse.error("You don't own this building"));
+      }
+    } else {
+      return res.status(403).json(ApiResponse.error("Access denied"));
+    }
+
+    const vacantFlats = await FlatModel.find(flatFilter)
+      .select("_id flatNumber floorNumber floorLabel flatType isAvailable rent securityDeposit")
+      .sort({ floorNumber: 1, flatNumber: 1 });
+
+    // Group by floor
+    const grouped = building.floors.map((floor) => {
+      return {
+        floorNumber: floor.floorNumber,
+        floorLabel: floor.floorLabel,
+        flats: vacantFlats
+          .filter((f) => f.floorNumber === floor.floorNumber)
+          .map((f) => ({
+            flatId: f._id,
+            flatNumber: f.flatNumber,
+            flatType: f.flatType,
+            isAvailable: f.isAvailable,
+            rent: f.rent,
+            securityDeposit: f.securityDeposit,
+          })),
+      };
+    }).filter(floor => floor.flats.length > 0); // Only show floors with vacant flats
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          totalVacant: vacantFlats.length,
+          floors: grouped,
+        },
+        "Vacant flats fetched successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching vacant flats:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch vacant flats", error.message));
+  }
+});
+
 
 export const commonController = {
   sendOtp,
@@ -2199,4 +2287,5 @@ export const commonController = {
   getServiceProvided,
   getServiceDays,
   getTenantById,
+  getVacantFlats,
 };

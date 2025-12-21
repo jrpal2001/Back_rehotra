@@ -9,7 +9,7 @@ const router = express.Router();
 
 router.get("/types", flatController.getFlatTypes);
 
-router.get("/dashboard/flats/:buildingId",flatController.getDashboardAllFlats);
+router.get("/dashboard/flats/:buildingId", flatController.getDashboardAllFlats);
 // router.get('/summary/:buildingId', flatController.getFlatsSummary);
 
 router.use(verifyJWT);
@@ -27,12 +27,13 @@ router
   .patch(upload.any(), uploadManagerDocsToS3, flatController.updateFlat)
   .delete(flatController.deleteFlat);
 
-  router.get("/manager/dashboard/flats/:buildingId",flatController.getManagerDashboardFlats);
-  router.get('/getFlatsByBuilding/:buildingId',commonController.getFlatsByBuilding);
-  router.get('/details/:flatId', flatController.getFlatDetailsWithHistory);
-  router.patch("/tolet/:id", verifyJWT, flatController.toletFlat);
-  router.get("/dashboard/tolet", verifyJWT, flatController.getdashboardtolet);
-  router.get("/:id", verifyJWT, flatController.getFlatById);
+router.get("/manager/dashboard/flats/:buildingId", flatController.getManagerDashboardFlats);
+router.get('/getFlatsByBuilding/:buildingId', commonController.getFlatsByBuilding);
+router.get('/getVacantFlats/:buildingId', commonController.getVacantFlats);
+router.get('/details/:flatId', flatController.getFlatDetailsWithHistory);
+router.patch("/tolet/:id", verifyJWT, flatController.toletFlat);
+router.get("/dashboard/tolet", verifyJWT, flatController.getdashboardtolet);
+router.get("/:id", verifyJWT, flatController.getFlatById);
 
 
 
