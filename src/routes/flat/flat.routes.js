@@ -15,7 +15,7 @@ router.get("/dashboard/flats/:buildingId", flatController.getDashboardAllFlats);
 router.use(verifyJWT);
 
 
-// ✅ Create or Get Flats
+// Create or Get Flats
 router
   .route("/")
   .post(upload.any(), uploadManagerDocsToS3, flatController.createFlat)
