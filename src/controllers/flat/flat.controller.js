@@ -150,7 +150,8 @@ const createFlat = asyncHandler(async (req, res) => {
       flatNumber: flatNumber.trim(),
       flatType,
 
-      layoutDetails: flatType === "BHK" ? layoutDetails : undefined,
+      // Only include layoutDetails for custom "BHK" type, set null for all others
+      layoutDetails: flatType === "BHK" ? layoutDetails : null,
       areaInSqFt: Number(areaInSqFt),
 
       rent: Number(rent),

@@ -69,9 +69,21 @@ const getBHKCategory = (flat) => {
   // 1 RK (separate type)
   if (flat.flatType === "1RK") return "1 RK";
 
-  // BHK or Flat Type (using bedroomCount)
-  if (flat.flatType === "BHK" || flat.flatType === "Flat") {
-    const count = flat?.layoutDetails?.bedroomCount || 1; // Default to 1 BHK if no bedroomCount
+  // Specific BHK types (1 BHK, 2 BHK, ..., 10 BHK) - extract from flatType string
+  const bhkMatch = flat.flatType?.match(/^(\d+)\s*BHK$/i);
+  if (bhkMatch) {
+    return `${bhkMatch[1]} BHK`;
+  }
+
+  // Custom BHK type (uses layoutDetails for bedroomCount)
+  if (flat.flatType === "BHK") {
+    const count = flat?.layoutDetails?.bedroomCount || 1;
+    return `${count} BHK`;
+  }
+
+  // Flat type (uses layoutDetails for bedroomCount)
+  if (flat.flatType === "Flat") {
+    const count = flat?.layoutDetails?.bedroomCount || 1;
     return `${count} BHK`;
   }
 

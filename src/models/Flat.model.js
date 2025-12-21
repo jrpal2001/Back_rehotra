@@ -75,6 +75,16 @@ const flatSchema = new Schema(
       type: String,
       enum: [
         "1RK",
+        "1 BHK",
+        "2 BHK",
+        "3 BHK",
+        "4 BHK",
+        "5 BHK",
+        "6 BHK",
+        "7 BHK",
+        "8 BHK",
+        "9 BHK",
+        "10 BHK",
         "BHK",
         "Flat",
         "Office",
@@ -95,14 +105,17 @@ const flatSchema = new Schema(
       required: true,
     },
 
-    // 🧱 Layout details (auto or custom)
+    // 🧱 Layout details - only for custom "BHK" type (no defaults to prevent auto-creation)
     layoutDetails: {
-      kitchenCount: { type: Number, default: 1 },
-      hallCount: { type: Number, default: 1 },
-      diningCount: { type: Number, default: 0 },
-      bedroomCount: { type: Number, default: 1 },
-      attachedBathroomCount: { type: Number, default: 1 },
-      commonBathroomCount: { type: Number, default: 0 },
+      type: {
+        kitchenCount: { type: Number },
+        hallCount: { type: Number },
+        diningCount: { type: Number },
+        bedroomCount: { type: Number },
+        attachedBathroomCount: { type: Number },
+        commonBathroomCount: { type: Number },
+      },
+      default: null,
     },
 
     // 📏 Flat Info
@@ -249,21 +262,14 @@ flatSchema.pre("save", function (next) {
   // Auto-generate readable floor label
   this.floorLabel = getFloorLabel(this.floorNumber);
 
-  // Auto layout setup for 1BHK
-  if (this.flatType === "1BHK") {
-    this.layoutDetails = {
-      kitchenCount: 1,
-      hallCount: 1,
-      diningCount: 0,
-      bedroomCount: 1,
-      attachedBathroomCount: 1,
-      commonBathroomCount: 0,
-    };
-  }
-
-  // Validate custom BHK
+  // Validate custom BHK - layoutDetails is ONLY required for custom "BHK" type
   if (this.flatType === "BHK" && !this.layoutDetails) {
     return next(new Error("Layout details are required for custom BHK flats."));
+  }
+
+  // For specific BHK types (1 BHK to 10 BHK) and other types, layoutDetails should be null
+  if (this.flatType !== "BHK") {
+    this.layoutDetails = null;
   }
 
   next();

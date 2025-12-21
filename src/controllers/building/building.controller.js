@@ -1008,7 +1008,8 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
     // Valid flat types from schema
     const validFlatTypes = [
-      "1RK", "BHK", "Flat", "Office", "Shop", "Stall", "Restaurant",
+      "1RK", "1 BHK", "2 BHK", "3 BHK", "4 BHK", "5 BHK", "6 BHK", "7 BHK", "8 BHK", "9 BHK", "10 BHK",
+      "BHK", "Flat", "Office", "Shop", "Stall", "Restaurant",
       "Warehouse", "Hospital", "Factory", "Company", "Showroom",
       "Garage", "Basement", "Cabin", "Villa", "Other"
     ];
