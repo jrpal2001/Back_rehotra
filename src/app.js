@@ -19,7 +19,7 @@ app.use(express.urlencoded({ extended: true, limit: '16kb' })); // Parse URL-enc
 app.get('/test', (req, res) => {
   res.json({
     success: true,
-    message: `${process.env.PORT}Rehotra Server is working!`,
+    message: `${process.env.PORT}Rehotra Server is working!!`,
     timestamp: new Date().toISOString(),
   });
 });
@@ -43,3 +43,4 @@ app.use((err, req, res, next) => {
 
 // ✅ Export app for server.js or testing
 export default app;
+
