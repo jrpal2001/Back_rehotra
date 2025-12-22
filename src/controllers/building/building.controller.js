@@ -1034,14 +1034,13 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
     } else if (user.role === "Owner") {
       ownerId = user._id;
     } else if (user.role === "Tenant") {
-      const tenant = await Tenant.findById(user._id).select("owner");
+      // Tenants can see all to-let listings from all owners
+      const tenant = await Tenant.findById(user._id).select("_id");
       if (!tenant) {
         return res.status(404).json(ApiResponse.error("Tenant not found"));
       }
-      if (!tenant.owner) {
-        return res.status(400).json(ApiResponse.error("Tenant is not linked to any owner"));
-      }
-      ownerId = tenant.owner;
+      // Don't filter by owner - show all public to-let listings
+      ownerId = null;
     }
 
     // -----------------------------------------------
@@ -1051,6 +1050,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
       buildingName: { $regex: searchTrimmed, $options: "i" },
     };
 
+    // Only filter by owner if ownerId is set (Owner/Manager or linked Tenant)
     if (ownerId) {
       buildingQuery.owner = ownerId;
     }
