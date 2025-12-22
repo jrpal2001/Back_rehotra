@@ -1445,10 +1445,10 @@ const addFlatExpense = asyncHandler(async (req, res) => {
         .json(ApiResponse.success({}, "Tenant is not assigned to this flat."));
     }
 
-    // Check permission for manager
+    // Check permission for manager (using maintenanceOversight for expense management)
     if (user.role === "Manager") {
       const manager = await Manager.findById(user._id);
-      if (!manager?.responsibilities?.expenseManagement) {
+      if (!manager?.responsibilities?.maintenanceOversight) {
         return res.status(403).json(
           ApiResponse.success(
             {},
@@ -1631,9 +1631,10 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
     }
 
     // Check permission
+    // Check permission for manager (using maintenanceOversight for expense management)
     if (user.role === "Manager") {
       const manager = await Manager.findById(user._id);
-      if (!manager.responsibilities?.expenseManagement) {
+      if (!manager.responsibilities?.maintenanceOversight) {
         return res.status(403).json(
           ApiResponse.error("Access denied: expense management not allowed.")
         );
@@ -1705,9 +1706,10 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
     }
 
     // Manager permission check
+    // Check permission for manager (using maintenanceOversight for expense management)
     if (user.role === "Manager") {
       const manager = await Manager.findById(user._id);
-      if (!manager.responsibilities?.expenseManagement) {
+      if (!manager.responsibilities?.maintenanceOversight) {
         return res.status(403).json(
           ApiResponse.error("Access denied: expense management not allowed.")
         );

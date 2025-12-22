@@ -746,11 +746,12 @@ const managertenants = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Valid buildingId is required"));
     }
 
+    // Get building info
     const building = await Building.findOne({
       _id: buildingId,
-      manager: user._id,
+      managers: user._id,
     })
-      .select("_id buildingName buildingCity buildingAddress totalFlats occupiedFlats vacantFlats")
+      .select("_id buildingName buildingCity buildingAddress")
       .lean();
 
     if (!building) {
@@ -759,11 +760,74 @@ const managertenants = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Building not found or not managed by you"));
     }
 
+    // Get manager's assigned flats for this building from assignedProperties
+    const managerDoc = await Manager.findById(user._id)
+      .select("assignedProperties managedFlats")
+      .lean();
+
+    let assignedFlatIds = [];
+
+    // Check assignedProperties array for this building
+    if (managerDoc?.assignedProperties && managerDoc.assignedProperties.length > 0) {
+      const buildingProperty = managerDoc.assignedProperties.find(
+        (prop) => prop.building?.toString() === buildingId
+      );
+      if (buildingProperty && buildingProperty.flats) {
+        assignedFlatIds = buildingProperty.flats.map(id => id.toString());
+      }
+    }
+
+    // Also check managedFlats for backward compatibility
+    if (managerDoc?.managedFlats && managerDoc.managedFlats.length > 0) {
+      // Need to filter managedFlats that belong to this building
+      const flatsInBuilding = await Flat.find({
+        _id: { $in: managerDoc.managedFlats },
+        building: buildingId,
+      }).select("_id").lean();
+
+      flatsInBuilding.forEach(f => {
+        if (!assignedFlatIds.includes(f._id.toString())) {
+          assignedFlatIds.push(f._id.toString());
+        }
+      });
+    }
+
+    if (assignedFlatIds.length === 0) {
+      return res
+        .status(200)
+        .json(
+          ApiResponse.success(
+            {
+              building: {
+                ...building,
+                totalFlats: 0,
+                occupiedFlats: 0,
+                vacantFlats: 0,
+              },
+              tenants: []
+            },
+            "No flats assigned to this manager in this building"
+          )
+        );
+    }
+
+    // Get flats stats for assigned flats only
+    const assignedFlats = await Flat.find({
+      _id: { $in: assignedFlatIds },
+      building: buildingId,
+    }).select("_id isAvailable tenant").lean();
+
+    const totalFlats = assignedFlats.length;
+    const occupiedFlats = assignedFlats.filter(f => !f.isAvailable).length;
+    const vacantFlats = totalFlats - occupiedFlats;
+
+    // Get tenants from assigned flats only
     const tenants = await Tenant.find({
-      manager: user._id,
+      flat: { $in: assignedFlatIds },
       building: buildingId,
       isActiveTenant: true,
     })
+      .select("-refreshTokens -FcmTokens -password -__v")
       .populate("owner", "fullName phone email rehotraID")
       .populate("manager", "fullName phone email rehotraID")
       .populate("building", "buildingName buildingCity buildingAddress")
@@ -771,13 +835,20 @@ const managertenants = asyncHandler(async (req, res) => {
       .populate("rentHistory")
       .lean();
 
+    const buildingWithStats = {
+      ...building,
+      totalFlats,
+      occupiedFlats,
+      vacantFlats,
+    };
+
     if (!tenants.length) {
       return res
         .status(200)
         .json(
           ApiResponse.success(
-            { building, tenants: [] },
-            "No tenants found for this building"
+            { building: buildingWithStats, tenants: [] },
+            "No tenants found for assigned flats in this building"
           )
         );
     }
@@ -786,7 +857,7 @@ const managertenants = asyncHandler(async (req, res) => {
       .status(200)
       .json(
         ApiResponse.success(
-          { building, tenants },
+          { building: buildingWithStats, tenants },
           "Manager tenants fetched successfully"
         )
       );
@@ -1035,9 +1106,9 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
     // 2️⃣ Verify building is assigned to this manager
     const building = await Building.findOne({
       _id: buildingId,
-      manager: user._id,
+      managers: user._id,  // Changed from 'manager' to 'managers' (array)
     })
-      .select("_id buildingName owner manager")
+      .select("_id buildingName owner managers")
       .lean();
 
     if (!building) {
