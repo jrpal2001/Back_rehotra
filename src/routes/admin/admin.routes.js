@@ -13,6 +13,8 @@ const router = express.Router();
 
 router.post('/login', validateAdminLogin, adminAuthController.adminLogin);
 router.post('/logout', adminAuthController.adminLogout);
+router.get("/onboarding", onboardingController.getAllOnboardingImages);
+
 
 router.use(verifyJWT);  // Protect all routes below with JWT verification
 router.get('/profile', adminAuthController.adminProfile);
@@ -61,7 +63,7 @@ router.get("/messages/audience-count", adminMessageController.getAudienceCount);
 // 📸 Onboarding Images
 // ==============================
 router.post("/onboarding", upload.any(), uploadManagerDocsToS3, onboardingController.createOnboardingImage);
-router.get("/onboarding", onboardingController.getAllOnboardingImages);
+
 router.patch("/onboarding/:id", upload.any(), uploadManagerDocsToS3, onboardingController.updateOnboardingImage);
 router.delete("/onboarding/:id", onboardingController.deleteOnboardingImage);
 
