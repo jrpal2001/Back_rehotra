@@ -2205,15 +2205,44 @@ const getVacantFlats = asyncHandler(async (req, res) => {
       ]
     };
 
-    // If Manager, filter only assigned flats
+    // If Manager, filter only assigned flats for this building
     if (user.role === "Manager") {
       const manager = await Manager.findOne({ _id: user._id });
-      if (!manager || !manager.assignedFlats || manager.assignedFlats.length === 0) {
+      if (!manager) {
         return res.status(200).json(
-          ApiResponse.success({ floors: [] }, "No assigned flats found")
+          ApiResponse.success({ floors: [] }, "Manager not found")
         );
       }
-      flatFilter._id = { $in: manager.assignedFlats };
+
+      // Get assigned flat IDs from assignedProperties for this specific building
+      let assignedFlatIds = [];
+
+      // Check assignedProperties array
+      if (manager.assignedProperties && manager.assignedProperties.length > 0) {
+        const buildingProperty = manager.assignedProperties.find(
+          (prop) => prop.building?.toString() === buildingId
+        );
+        if (buildingProperty && buildingProperty.flats) {
+          assignedFlatIds = buildingProperty.flats.map(id => id.toString());
+        }
+      }
+
+      // Also check managedFlats if exists (for backward compatibility)
+      if (manager.managedFlats && manager.managedFlats.length > 0) {
+        manager.managedFlats.forEach(id => {
+          if (!assignedFlatIds.includes(id.toString())) {
+            assignedFlatIds.push(id.toString());
+          }
+        });
+      }
+
+      if (assignedFlatIds.length === 0) {
+        return res.status(200).json(
+          ApiResponse.success({ floors: [] }, "No assigned flats found for this building")
+        );
+      }
+
+      flatFilter._id = { $in: assignedFlatIds };
     } else if (user.role === "Owner") {
       // Verify owner owns this building
       if (building.owner.toString() !== user._id.toString()) {
