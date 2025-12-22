@@ -270,12 +270,17 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   }
 
   // ================================
-  // 3️⃣ Flat Statistics (Manager Only)
+  // 3️⃣ Flat Statistics (Manager Only - filtered by period)
   // ================================
+  // Calculate the end of the requested month to filter flats that existed by that time
+  const monthIndex = MONTH_NAMES.indexOf(monthName);
+  const periodEndDate = new Date(yearInt, monthIndex + 1, 0, 23, 59, 59, 999); // Last day of requested month
+
   const flats = await FlatModel.find({
     owner: ownerId,
     _id: { $in: managedFlatIds },
-  }).select("isAvailable");
+    createdAt: { $lte: periodEndDate } // Only flats created before or during the requested period
+  }).select("isAvailable createdAt");
 
   const totalFlats = flats.length;
   const occupiedFlats = flats.filter((f) => !f.isAvailable).length;
