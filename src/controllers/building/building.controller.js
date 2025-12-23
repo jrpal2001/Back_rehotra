@@ -213,23 +213,77 @@ const updateBuilding = asyncHandler(async (req, res) => {
     // Supports both single removeFloorId and array removeFloorIds
     const { removeFloorId, removeFloorIds, addFloor } = req.body;
 
-    // ➕ Add New Floor (no restrictions)
-    if (addFloor) {
-      const newFloor = typeof addFloor === 'string' ? JSON.parse(addFloor) : addFloor;
+    // Utility to generate floor label from floor number
+    const getFloorLabel = (num) => {
+      if (num === -1) return "Basement";
+      if (num === 0) return "Ground Floor";
+      const suffix =
+        num % 10 === 1 && num !== 11
+          ? "st"
+          : num % 10 === 2 && num !== 12
+            ? "nd"
+            : num % 10 === 3 && num !== 13
+              ? "rd"
+              : "th";
+      return `${num}${suffix} Floor`;
+    };
 
-      // Check if floor number already exists
-      const existsFloor = building.floors.find(f => f.floorNumber === newFloor.floorNumber);
-      if (existsFloor) {
-        return res.status(400).json(ApiResponse.error("Floor number already exists"));
+    // ➕ Add New Floor(s) - supports both single object and array
+    if (addFloor) {
+      let floorsToAdd = typeof addFloor === 'string' ? JSON.parse(addFloor) : addFloor;
+
+      // Normalize to array for unified processing
+      if (!Array.isArray(floorsToAdd)) {
+        floorsToAdd = [floorsToAdd];
       }
 
-      await Building.findByIdAndUpdate(id, {
-        $push: { floors: newFloor },
-        $inc: { numberOfFloors: 1 }
-      });
+      // Validate and prepare floors
+      const existingFloorNumbers = building.floors.map(f => f.floorNumber);
+      const duplicateFloors = [];
+      const validFloors = [];
+
+      for (const floor of floorsToAdd) {
+        const floorNumber = floor.floorNumber;
+
+        // Check for required floorNumber
+        if (floorNumber === undefined || floorNumber === null) {
+          return res.status(400).json(ApiResponse.error("Each floor must have a floorNumber"));
+        }
+
+        // Check if floor number already exists
+        if (existingFloorNumbers.includes(floorNumber) || validFloors.some(f => f.floorNumber === floorNumber)) {
+          duplicateFloors.push(floorNumber);
+          continue;
+        }
+
+        // Auto-generate floorLabel if not provided
+        validFloors.push({
+          floorNumber: floorNumber,
+          floorLabel: floor.floorLabel || getFloorLabel(floorNumber),
+          flatsCount: 0
+        });
+      }
+
+      if (duplicateFloors.length > 0 && validFloors.length === 0) {
+        return res.status(400).json(ApiResponse.error(
+          "Floor number(s) already exist",
+          { duplicateFloors }
+        ));
+      }
+
+      if (validFloors.length > 0) {
+        await Building.findByIdAndUpdate(id, {
+          $push: { floors: { $each: validFloors } },
+          $inc: { numberOfFloors: validFloors.length }
+        });
+      }
 
       const updatedBuilding = await Building.findById(id);
-      return res.status(200).json(ApiResponse.success(updatedBuilding, "Floor added successfully"));
+      const message = duplicateFloors.length > 0
+        ? `${validFloors.length} floor(s) added. Skipped ${duplicateFloors.length} duplicate(s).`
+        : `${validFloors.length} floor(s) added successfully`;
+
+      return res.status(200).json(ApiResponse.success(updatedBuilding, message));
     }
 
     // ➖ Remove Floors (supports both single and multiple)
