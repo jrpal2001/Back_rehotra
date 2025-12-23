@@ -289,12 +289,30 @@ const updateBuilding = asyncHandler(async (req, res) => {
     // ➖ Remove Floors (supports both single and multiple)
     // Normalize to array for unified processing
     let floorIdsToRemove = [];
-    if (removeFloorIds && Array.isArray(removeFloorIds)) {
-      floorIdsToRemove = removeFloorIds;
+
+    if (removeFloorIds) {
+      // Handle stringified array from Flutter/mobile
+      let parsedRemoveFloorIds = removeFloorIds;
+      if (typeof removeFloorIds === 'string') {
+        try {
+          parsedRemoveFloorIds = JSON.parse(removeFloorIds);
+        } catch (e) {
+          // Single ID as string
+          parsedRemoveFloorIds = [removeFloorIds];
+        }
+      }
+
+      if (Array.isArray(parsedRemoveFloorIds)) {
+        // Filter out empty strings and null values
+        floorIdsToRemove = parsedRemoveFloorIds.filter(id => id && id.trim && id.trim() !== '');
+      } else if (parsedRemoveFloorIds) {
+        floorIdsToRemove = [parsedRemoveFloorIds];
+      }
     } else if (removeFloorId) {
       floorIdsToRemove = [removeFloorId];
     }
 
+    // Skip processing if no valid floor IDs to remove
     if (floorIdsToRemove.length > 0) {
       // Validate all floor IDs exist
       const floorsToRemove = [];
