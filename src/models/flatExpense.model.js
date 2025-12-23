@@ -14,6 +14,89 @@ const flatExpenseSchema = new Schema(
     serviceType: {
       type: String,
       enum: [
+        // 🏠 Home & Property Services
+        "Electrician",
+        "Plumber",
+        "Carpenter",
+        "Painter",
+        "Masonry / Civil Work",
+        "AC Repair & Installation",
+        "Appliance Repair",
+        "Pest Control",
+        "Water Tank Cleaning",
+        "House Cleaning",
+        "Deep Cleaning",
+        "Sofa / Carpet Cleaning",
+        "Interior Design & Renovation",
+        "CCTV Installation / Security System",
+        "Solar Panel Installation & Service",
+        "Fabrication & Welding",
+        "RO / Water Purifier Service",
+        "Locksmith",
+
+        // 🚗 Automobile Services
+        "Car Mechanic",
+        "Bike Mechanic",
+        "Car Spa / Cleaning",
+        "Car AC Service",
+        "Car Towing & Breakdown Assistance",
+
+        // 💆 Personal & Lifestyle Services
+        "Beauty & Salon",
+        "Spa / Massage Services",
+        "Fitness Trainer / Yoga Trainer",
+        "Tattoo Artist",
+        "Tailor / Alteration",
+        "Laundry / Dry Cleaning",
+
+        // 💻 IT & Electronic Services
+        "Laptop / Computer Repair",
+        "Mobile Repair",
+        "Network & Wi-Fi Setup",
+        "Printer / Office Device Support",
+        "CCTV / Home Automation Technician",
+
+        // 🏗️ Construction & Real Estate
+        "Civil Contractor",
+        "Architecture Services",
+        "Site Supervisor",
+        "Land Surveyor",
+        "Structural Engineer",
+        "Interior Work Professionals",
+
+        // 🏠 Household Assistance
+        "Cook / Chef",
+        "Maid / Housekeeping",
+        "Baby Care / Nanny",
+        "Elderly Care",
+        "Driver on Call",
+        "Security Guard",
+
+        // 🎉 Events & Photography
+        "Photographer / Videographer",
+        "Event Planner",
+        "Caterer",
+        "Decoration Services",
+        "DJ / Sound System",
+
+        // 📦 Moving & Storage
+        "Packers & Movers",
+        "Warehouse / Storage Services",
+        "Transportation & Courier Services",
+
+        // 🐕 Pet Services
+        "Pet Grooming",
+        "Pet Training",
+        "Veterinary Services",
+
+        // 💼 Professional Services
+        "Document Notary",
+        "Insurance Agent",
+        "Tax Consultant / CA",
+        "Real Estate Agent",
+        "Travel Agent",
+
+        // 💰 Bills & Utilities (existing)
         "WiFi/Internet",
         "Food/Meals",
         "Inverter/Generator",
@@ -27,10 +110,10 @@ const flatExpenseSchema = new Schema(
         "Light, Bulbs Etc",
         "Repair/Fixes",
         "Furnishing",
-        "House Cleaning",
         "Health/CheckUp",
         "Car/Bike Parking",
         "Yearly Maintenance",
+        "Monthly Maintenance",
         "Property Tax",
         "Other Taxes",
         "Late Fees",
@@ -40,12 +123,11 @@ const flatExpenseSchema = new Schema(
         "Commissions",
         "Insurance",
         "Supplies",
-        "Extra/Other Expense",
         "Gas Cylinder",
-        "Monthly Maintenance",
         "Admin Charges",
         "Electricity Bill",
         "Gas Bill",
+        "Extra/Other Expense",
         "Other",
       ],
       required: true,
