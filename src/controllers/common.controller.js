@@ -359,6 +359,25 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
           path: "assignedProperties.flats",
           select: "_id flatNumber floorNumber floorLabel building",
         });
+    } else if (normalizedRole === "tenant") {
+      // Populate flat details including rental agreement for tenant
+      userQuery = userQuery
+        .populate({
+          path: "owner",
+          select: "_id fullName phone email profilePhoto",
+        })
+        .populate({
+          path: "manager",
+          select: "_id fullName phone email profilePhoto",
+        })
+        .populate({
+          path: "building",
+          select: "_id buildingName buildingAddress buildingCity buildingState buildingPinCode buildingImage amenities",
+        })
+        .populate({
+          path: "flat",
+          select: "_id flatNumber flatType floorNumber floorLabel areaInSqFt rent securityDeposit maintenanceCharges isAvailable appliances electronics kitchenAppliances entertainment furnitureItems decorations security other preferences electricity water",
+        });
     }
 
     const user = await userQuery;
@@ -508,6 +527,85 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
       responseData.managerMeta = {
         owner: ownerInfo,
         assignedBuildings: buildingSummaries,
+      };
+    }
+
+    // Add tenant meta with flat details and rental agreement
+    if (normalizedRole === "tenant") {
+      const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+      const flatDetails = user.flat ? {
+        flatId: user.flat._id || "",
+        flatNumber: safe(user.flat.flatNumber),
+        flatType: safe(user.flat.flatType),
+        floorNumber: user.flat.floorNumber ?? 0,
+        floorLabel: safe(user.flat.floorLabel),
+        areaInSqFt: user.flat.areaInSqFt || 0,
+        rent: user.flat.rent || 0,
+        securityDeposit: user.flat.securityDeposit || 0,
+        maintenanceCharges: user.flat.maintenanceCharges || 0,
+        isAvailable: user.flat.isAvailable ?? true,
+        appliances: user.flat.appliances || {},
+        electronics: user.flat.electronics || {},
+        kitchenAppliances: user.flat.kitchenAppliances || {},
+        entertainment: user.flat.entertainment || {},
+        furnitureItems: user.flat.furnitureItems || {},
+        decorations: user.flat.decorations || {},
+        security: user.flat.security || {},
+        other: user.flat.other || {},
+        preferences: user.flat.preferences || {},
+        electricity: user.flat.electricity || {},
+        water: user.flat.water || {},
+      } : null;
+
+      const buildingDetails = user.building ? {
+        buildingId: user.building._id || "",
+        buildingName: safe(user.building.buildingName),
+        buildingAddress: safe(user.building.buildingAddress),
+        buildingCity: safe(user.building.buildingCity),
+        buildingState: safe(user.building.buildingState),
+        buildingPinCode: safe(user.building.buildingPinCode),
+        buildingImage: user.building.buildingImage || [],
+        amenities: user.building.amenities || {},
+      } : null;
+
+      const ownerDetails = user.owner ? {
+        ownerId: user.owner._id || "",
+        fullName: safe(user.owner.fullName),
+        phone: safe(user.owner.phone),
+        email: safe(user.owner.email),
+        profilePhoto: safe(user.owner.profilePhoto),
+      } : null;
+
+      const managerDetails = user.manager ? {
+        managerId: user.manager._id || "",
+        fullName: safe(user.manager.fullName),
+        phone: safe(user.manager.phone),
+        email: safe(user.manager.email),
+        profilePhoto: safe(user.manager.profilePhoto),
+      } : null;
+
+      // Rental agreement and conditions from tenant document
+      const rentalDetails = {
+        rentAmount: cleanUser.rentAmount || 0,
+        rentDueDay: cleanUser.rentDueDay || 5,
+        rentStatus: safe(cleanUser.rentStatus),
+        leaseStart: cleanUser.leaseStart || null,
+        leaseEnd: cleanUser.leaseEnd || null,
+        securityDeposit: cleanUser.securityDeposit || {},
+        conditions: cleanUser.conditions || {},
+        parking: cleanUser.parking || {},
+        petsAllowed: cleanUser.petsAllowed || false,
+        foodPreference: safe(cleanUser.foodPreference),
+        totalMembers: cleanUser.totalMembers || 1,
+      };
+
+      responseData.tenantMeta = {
+        flat: flatDetails,
+        building: buildingDetails,
+        owner: ownerDetails,
+        manager: managerDetails,
+        rentalDetails: rentalDetails,
       };
     }
 
@@ -844,7 +942,11 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.rentAmount = finalRentAmount;
     tenant.leaseStart = conditions?.rentStartDate || new Date();
     tenant.leaseEnd = leaseEnd || null;
-    tenant.rentDueDay = conditions?.rentDueDay || 5;
+
+    // Derive rentDueDay from rentStartDate (day of the month)
+    // e.g., if rentStartDate is Dec 25, rentDueDay = 25
+    const rentStartDateForDueDay = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
+    tenant.rentDueDay = conditions?.rentDueDay || rentStartDateForDueDay.getDate();
 
     tenant.parking = {
       car: parking?.car || false,
