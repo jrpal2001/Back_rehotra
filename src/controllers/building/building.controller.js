@@ -10,6 +10,22 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import FlatModel from "../../models/Flat.model.js";
 
 
+// 🧹 Helper: Remove empty string fields recursively
+const sanitizePayload = (obj) => {
+  if (!obj || typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) {
+    return obj.map(item => sanitizePayload(item)).filter(item => item !== undefined);
+  }
+  Object.keys(obj).forEach((key) => {
+    if (obj[key] === "" || obj[key] === "null" || obj[key] === "undefined") {
+      delete obj[key];
+    } else if (typeof obj[key] === "object") {
+      sanitizePayload(obj[key]);
+    }
+  });
+  return obj;
+};
+
 const createBuilding = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // decoded from verifyJWT middleware
@@ -35,7 +51,7 @@ const createBuilding = asyncHandler(async (req, res) => {
       amenities,
       electricity,
       water,
-    } = req.body;
+    } = sanitizePayload(req.body);
 
     // Parse amenities, electricity & water if JSON string (from form-data)
     let parsedAmenities = {};
@@ -485,6 +501,9 @@ const updateBuilding = asyncHandler(async (req, res) => {
       "updatedAt",
     ];
     disallowedFields.forEach((field) => delete req.body[field]);
+
+    // 🧹 4.5️⃣ Sanitize Body (remove empty strings)
+    sanitizePayload(req.body);
 
     // 🛠️ 5️⃣ Perform update
     const updatedBuilding = await Building.findByIdAndUpdate(id, req.body, {

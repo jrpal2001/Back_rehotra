@@ -8,6 +8,22 @@ import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 
+// 🧹 Helper: Remove empty string fields recursively
+const sanitizePayload = (obj) => {
+  if (!obj || typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) {
+    return obj.map(item => sanitizePayload(item)).filter(item => item !== undefined);
+  }
+  Object.keys(obj).forEach((key) => {
+    if (obj[key] === "" || obj[key] === "null" || obj[key] === "undefined") {
+      delete obj[key];
+    } else if (typeof obj[key] === "object") {
+      sanitizePayload(obj[key]);
+    }
+  });
+  return obj;
+};
+
 // 🧠 Helper: safely parse JSON in case fields come as string (form-data from Postman)
 //
 const parseMaybeJSON = (value) => {
@@ -73,7 +89,7 @@ const createFlat = asyncHandler(async (req, res) => {
       decorations,
       security,
       other
-    } = req.body;
+    } = sanitizePayload(req.body);
 
     // JSON parser helper
     const parseMaybeJSON = (v) => {
@@ -416,6 +432,7 @@ const updateFlat = asyncHandler(async (req, res) => {
     }
 
     // ✅ Parse JSON fields if they come from form-data
+    sanitizePayload(req.body);
     const parsedBody = { ...req.body };
     const jsonFields = [
       'layoutDetails', 'preferences', 'electricity', 'water',

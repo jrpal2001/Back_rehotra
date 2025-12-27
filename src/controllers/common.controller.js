@@ -874,6 +874,27 @@ const assignTenant = asyncHandler(async (req, res) => {
     }
 
     // ==============================
+    // 🕉️ Religion Validation logic
+    // ==============================
+    const religionPrefs = flat.preferences?.religion || {};
+    // Check if ANY religion restriction exists (i.e. at least one specific religion is set to true)
+    const isReligionRestricted = Object.values(religionPrefs).some(val => val === true);
+
+    if (isReligionRestricted) {
+      if (!tenant.religion) {
+        return res.status(400).json(ApiResponse.error("Tenant religion must be specified because this flat has religious restrictions."));
+      }
+
+      const tenantReligion = tenant.religion.toLowerCase();
+      // Check if the tenant's religion is allowed
+      // Note: flat prefs keys are lowercase (hindu, muslim...)
+      // tenant.religion values are Title Case (Hindu, Muslim...) -> converted to lower for match
+      if (!religionPrefs[tenantReligion]) {
+        return res.status(400).json(ApiResponse.error(`This flat does not allow tenants of religion: ${tenant.religion}. Allowed religions only.`));
+      }
+    }
+
+    // ==============================
     // 💰 Handle Rent Negotiation
     // ==============================
     let finalRentAmount = rentAmount;

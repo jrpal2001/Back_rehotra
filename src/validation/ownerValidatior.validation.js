@@ -47,7 +47,7 @@ const createManagerSchema = Joi.object({
   state: Joi.string().trim().optional().allow("", null).label("State"),
   pincode: Joi.string().trim().optional().allow("", null).label("Pincode"),
   gender: Joi.string().valid("Male", "Female", "Other").optional().allow("", null).label("Gender"),
-  dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
+  dateOfBirth: Joi.date().optional().allow("", null).label("Date of Birth"),
   religion: Joi.string()
     .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other")
     .optional()
@@ -88,16 +88,16 @@ const createTenantSchema = Joi.object({
   state: Joi.string().trim().optional().allow("", null).label("State"),
   pincode: Joi.string().trim().optional().allow("", null).label("Pincode"),
   gender: Joi.string().valid("Male", "Female", "Other").optional().allow("", null).label("Gender"),
-  dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
+  dateOfBirth: Joi.date().optional().allow("", null).label("Date of Birth"),
   religion: Joi.string()
     .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other")
     .optional()
     .allow("", null)
     .label("Religion"),
   flatNumber: Joi.string().trim().optional().allow("", null).label("Flat Number"),
-  rentAmount: Joi.number().optional().allow(null).label("Rent Amount"),
-  leaseStart: Joi.date().optional().allow(null).label("Lease Start"),
-  leaseEnd: Joi.date().optional().allow(null).label("Lease End"),
+  rentAmount: Joi.number().optional().allow("", null).label("Rent Amount"),
+  leaseStart: Joi.date().optional().allow("", null).label("Lease Start"),
+  leaseEnd: Joi.date().optional().allow("", null).label("Lease End"),
   maritalStatus: Joi.string()
     .trim()
     .valid("Bachelor", "Family")
@@ -106,7 +106,7 @@ const createTenantSchema = Joi.object({
     .label("Marital Status"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
   workAddress: Joi.string().trim().optional().allow("", null).label("Work Address"),
-  totalMembers: Joi.alternatives().try(Joi.number(), Joi.string()).optional().allow(null).label("Total Members"),
+  totalMembers: Joi.alternatives().try(Joi.number(), Joi.string()).optional().allow("", null).label("Total Members"),
   owner: Joi.string().trim().optional().allow("", null).label("Owner ID"),
   manager: Joi.string().trim().optional().allow("", null).label("Manager ID"),
   building: Joi.string().trim().optional().allow("", null).label("Building ID"),
@@ -169,7 +169,7 @@ const ownerEditProfileSchema = Joi.object({
     .optional()
     .allow("", null)
     .label("Gender"),
-  dateOfBirth: Joi.date().optional().allow(null).label("Date of Birth"),
+  dateOfBirth: Joi.date().optional().allow("", null).label("Date of Birth"),
   education: Joi.string().trim().optional().allow("", null).label("Education"),
   occupation: Joi.string().trim().optional().allow("", null).label("Occupation"),
 
