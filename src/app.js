@@ -12,8 +12,8 @@ const app = express();
 
 // ✅ Apply middlewares
 app.use(corsMiddleware); // Enable CORS
-app.use(express.json({ limit: '16kb' })); // Parse JSON bodies
-app.use(express.urlencoded({ extended: true, limit: '16kb' })); // Parse URL-encoded bodies
+app.use(express.json({ limit: '50mb' })); // Parse JSON bodies
+app.use(express.urlencoded({ extended: true, limit: '50mb' })); // Parse URL-encoded bodies
 
 // ✅ Health check route
 app.get('/test', (req, res) => {

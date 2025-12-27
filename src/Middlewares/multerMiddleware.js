@@ -30,7 +30,7 @@ const fileFilter = (req, file, cb) => {
     mimetype: file.mimetype,
     size: file.size
   });
-  
+
   if (allowedTypes.includes(file.mimetype)) {
     console.log("✅ File accepted:", file.originalname);
     cb(null, true);
@@ -43,7 +43,7 @@ const fileFilter = (req, file, cb) => {
 // ====== 5️⃣ Multer configuration ======
 export const upload = multer({
   storage,
-  limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB max
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max
   fileFilter,
 });
 
