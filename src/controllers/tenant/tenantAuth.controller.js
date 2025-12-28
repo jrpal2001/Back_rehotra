@@ -51,6 +51,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
       fullName: tenant.fullName || "",
       phone: tenant.phone || "",
       email: tenant.email || "",
+      education: tenant.education || "",
+      occupation: tenant.occupation || "",
       address: tenant.address || "",
       profilePhoto: tenant.profilePhoto || "",
       gender: tenant.gender || "",

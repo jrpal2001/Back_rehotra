@@ -995,7 +995,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(query);
 
       const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant owner manager flat building createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation owner manager flat building createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .sort({ createdAt: -1 })
@@ -1035,7 +1035,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(query);
 
       const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant flat building createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .sort({ createdAt: -1 })
@@ -1083,7 +1083,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(query);
 
       const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant flat building createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .sort({ createdAt: -1 })
