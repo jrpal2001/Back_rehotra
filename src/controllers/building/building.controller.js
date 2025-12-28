@@ -147,7 +147,8 @@ const createBuilding = asyncHandler(async (req, res) => {
           buildingState: newBuilding.buildingState,
           buildingPinCode: newBuilding.buildingPinCode,
           buildingLocation: newBuilding.buildingLocation, // now optional
-          numberOfFloors: newBuilding.numberOfFloors,
+          numberOfFloors: newBuilding.numberOfFloors, // Only numbered floors (1st, 2nd, etc.)
+          totalFloorsWithBasementGround: newBuilding.floors?.length || 0, // All floors including Basement & Ground
           flatsPerFloor: newBuilding.flatsPerFloor,
           amenities: newBuilding.amenities,
           electricity: newBuilding.electricity,
@@ -244,9 +245,36 @@ const updateBuilding = asyncHandler(async (req, res) => {
       return `${num}${suffix} Floor`;
     };
 
-    // ➕ Add New Floor(s) - supports both single object and array
+    // ➕ Add New Floor(s) - supports single object, array, or count
     if (addFloor) {
       let floorsToAdd = typeof addFloor === 'string' ? JSON.parse(addFloor) : addFloor;
+
+      // Handle count-based floor addition (e.g., { count: 2 } OR just a number)
+      // This will auto-calculate the next sequential floor numbers
+      let count = null;
+      if (typeof floorsToAdd === 'number') {
+        count = floorsToAdd;
+        floorsToAdd = [];
+      } else if (floorsToAdd.count !== undefined) {
+        count = Number(floorsToAdd.count);
+        floorsToAdd = [];
+      }
+
+      // If count is provided, generate floor numbers automatically
+      if (count && count > 0) {
+        // Find the maximum existing floor number (excluding basement -1 and ground 0)
+        const existingFloorNumbers = building.floors.map(f => f.floorNumber);
+        const maxFloorNumber = Math.max(...existingFloorNumbers.filter(n => n >= 0), 0);
+
+        // Generate the next sequential floor numbers
+        for (let i = 1; i <= count; i++) {
+          const newFloorNumber = maxFloorNumber + i;
+          floorsToAdd.push({
+            floorNumber: newFloorNumber,
+            floorLabel: getFloorLabel(newFloorNumber)
+          });
+        }
+      }
 
       // Normalize to array for unified processing
       if (!Array.isArray(floorsToAdd)) {
@@ -288,9 +316,13 @@ const updateBuilding = asyncHandler(async (req, res) => {
       }
 
       if (validFloors.length > 0) {
+        // Only count floors with floorNumber > 0 for numberOfFloors
+        // (Basement = -1 and Ground = 0 are NOT counted in numberOfFloors)
+        const numberedFloorsCount = validFloors.filter(f => f.floorNumber > 0).length;
+
         await Building.findByIdAndUpdate(id, {
           $push: { floors: { $each: validFloors } },
-          $inc: { numberOfFloors: validFloors.length }
+          $inc: { numberOfFloors: numberedFloorsCount }
         });
       }
 
@@ -427,9 +459,12 @@ const updateBuilding = asyncHandler(async (req, res) => {
       }
 
       // Remove all floors from floors array
+      // Only decrement numberOfFloors for numbered floors (floorNumber > 0)
+      const numberedFloorsRemoved = floorsToRemove.filter(f => f.floorNumber > 0).length;
+
       await Building.findByIdAndUpdate(id, {
         $pull: { floors: { _id: { $in: floorIdsToRemove } } },
-        $inc: { numberOfFloors: -floorsToRemove.length }
+        $inc: { numberOfFloors: -numberedFloorsRemoved }
       });
 
       // Update building stats
@@ -1746,9 +1781,9 @@ const getBuildingDetailById = asyncHandler(async (req, res) => {
 
       // Structure Info
       structure: {
-        numberOfFloors: building.numberOfFloors,
+        numberOfFloors: building.numberOfFloors, // Only numbered floors (1st, 2nd, 3rd, etc.)
+        totalFloorsWithBasementGround: building.floors?.length || 0, // All floors including Basement & Ground
         flatsPerFloor: building.flatsPerFloor,
-        totalFloorsWithBasement: building.floors?.length || 0
       },
 
       // Amenities
