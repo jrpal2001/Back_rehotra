@@ -729,6 +729,33 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       moveInDate: "",
       moveOutDate: "N/A",
       paymentStatus: "",
+      // Rent-related fields
+      rentDetails: {
+        rentAmount: "",
+        rentDueDate: "",
+        rentDueDay: "",
+        dueAmount: "",
+        advanceAmount: "",
+        securityDepositTotal: "",
+        securityDepositPaid: "",
+        securityDepositRemaining: "",
+        totalPayable: "",
+        totalPaid: "",
+        remainingBalance: "",
+        baseRent: "",
+        expenses: "",
+        previousBalance: "",
+        paymentMode: "",
+        rentStartDate: "",
+        rentEndDate: "",
+        rentPeriodMonth: "",
+        rentPeriodYear: "",
+        leaseStart: "",
+        leaseEnd: "",
+        leaseType: "",
+        delayDays: "",
+        lastPaymentDate: "",
+      },
     };
 
     if (flat.tenant) {
@@ -741,6 +768,47 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         .lean();
 
       const isBachelor = flat.tenant.maritalStatus === "Bachelor";
+
+      // Extract tenant conditions
+      const tenantConditions = flat.tenant.conditions || {};
+
+      // Build comprehensive rent details
+      const rentDetails = {
+        // Rent amount from tenant
+        rentAmount: flat.tenant.rentAmount || flat.rent || "",
+        // Due date and day
+        rentDueDate: latestRent?.rentDueDate || "",
+        rentDueDay: flat.tenant.rentDueDay || "",
+        // Due/remaining amount
+        dueAmount: latestRent?.remainingBalance || "",
+        // Security/Advance deposit
+        advanceAmount: tenantConditions.securityDepositAmount || flat.securityDeposit || "",
+        securityDepositTotal: flat.tenant.securityDeposit?.totalDeposit || "",
+        securityDepositPaid: flat.tenant.securityDeposit?.paidDeposit || "",
+        securityDepositRemaining: flat.tenant.securityDeposit?.remainingDeposit || "",
+        // Payment totals
+        totalPayable: latestRent?.totalPayable || "",
+        totalPaid: latestRent?.totalPaid || "",
+        remainingBalance: latestRent?.remainingBalance || "",
+        // Rent breakdown
+        baseRent: latestRent?.baseRent || "",
+        expenses: latestRent?.expenses || "",
+        previousBalance: latestRent?.previousBalance || "",
+        // Payment mode (Prepaid/Postpaid)
+        paymentMode: tenantConditions.paymentMode || "",
+        // Rent period dates
+        rentStartDate: latestRent?.rentStartDate || tenantConditions.rentStartDate || "",
+        rentEndDate: latestRent?.rentEndDate || "",
+        rentPeriodMonth: latestRent?.month || "",
+        rentPeriodYear: latestRent?.year || "",
+        // Lease info
+        leaseStart: flat.tenant.leaseStart || "",
+        leaseEnd: flat.tenant.leaseEnd || "",
+        leaseType: tenantConditions.leaseType || "",
+        // Delay info
+        delayDays: latestRent?.delayDays || 0,
+        lastPaymentDate: latestRent?.lastPaymentDate || "",
+      };
 
       currentTenantDetails = {
         id: flat.tenant._id || "",
@@ -761,6 +829,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
           "",
         moveOutDate: "N/A",
         paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
+        // Include all rent details
+        rentDetails: rentDetails,
       };
     }
 

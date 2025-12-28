@@ -1294,7 +1294,8 @@ const unassignTenant = asyncHandler(async (req, res) => {
 
     tenant.flat = null;
     tenant.building = null;
-    tenant.owner = null;
+    // NOTE: Do NOT set tenant.owner = null - keep owner reference so tenant
+    // still appears in gettenantsbyowner API as an inactive tenant
     tenant.manager = null;
 
     tenant.totalMembers = 0;
