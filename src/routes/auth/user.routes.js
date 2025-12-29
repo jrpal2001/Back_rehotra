@@ -34,6 +34,9 @@ router.post("/verifyRehotraid", validateVerifyRehotraid, commonController.verify
 // ✅ Refresh Access Token (Public - uses refresh token for auth)
 router.post("/refresh-token", commonController.refreshAccessToken);
 
+// ✅ Validate Session (Public - check if refresh token is still valid)
+router.post("/validate-session", commonController.validateSession);
+
 router.get('/religion/list', ownerAuthController.getReligion);
 router.get('/role/list', ownerAuthController.getRoles);
 router.get('/gender/list', ownerAuthController.getGender);

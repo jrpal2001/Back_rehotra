@@ -173,13 +173,13 @@ const verifyOtp = asyncHandler(async (req, res) => {
       // Get device info from request (can be sent from mobile app)
       const deviceInfo = req.body?.deviceInfo || req.header("x-device-info") || "Unknown Device";
 
-      // Push new token to array (multi-device support)
-      if (!user.refreshTokens) user.refreshTokens = [];
-      user.refreshTokens.push({
+      // Single device login - clear all existing tokens and set only the new one
+      // This automatically logs out any previous device
+      user.refreshTokens = [{
         token: refreshToken,
         deviceInfo: deviceInfo,
         createdAt: new Date()
-      });
+      }];
 
       // Save updated user
       await user.save();
@@ -429,13 +429,13 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     // Get device info from request (can be sent from mobile app)
     const deviceInfo = req.body?.deviceInfo || req.header("x-device-info") || "Unknown Device";
 
-    // Push new token to array (multi-device support)
-    if (!user.refreshTokens) user.refreshTokens = [];
-    user.refreshTokens.push({
+    // Single device login - clear all existing tokens and set only the new one
+    // This automatically logs out any previous device
+    user.refreshTokens = [{
       token: refreshToken,
       deviceInfo: deviceInfo,
       createdAt: new Date()
-    });
+    }];
 
     await user.save();
 
@@ -694,13 +694,13 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
       req.header("x-device-info") ||
       "Unknown Device";
 
-    // Remove old token and add new one (token rotation)
-    user.refreshTokens.splice(tokenIndex, 1);
-    user.refreshTokens.push({
+    // Single device login - replace all tokens with new one (token rotation)
+    // This ensures only the current device stays logged in
+    user.refreshTokens = [{
       token: newRefreshToken,
       deviceInfo: deviceInfo,
       createdAt: new Date()
-    });
+    }];
 
     await user.save();
 
@@ -2416,6 +2416,85 @@ const getVacantFlats = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * @desc    Validate session - Check if device refresh token matches MongoDB
+ * @route   POST /api/user/validate-session
+ * @access  Public (no JWT required, uses refresh token)
+ * @body    { refreshToken: string }
+ * @returns { isValid: boolean } or 401 if invalid
+ */
+const validateSession = asyncHandler(async (req, res) => {
+  try {
+    const { refreshToken } = req.body;
+
+    if (!refreshToken) {
+      return res.status(400).json(
+        ApiResponse.error("Refresh token is required")
+      );
+    }
+
+    // Verify the refresh token
+    let decoded;
+    try {
+      decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET);
+    } catch (err) {
+      // Token is expired or invalid
+      return res.status(401).json(
+        ApiResponse.error("Session expired. Please login again.", { isValid: false })
+      );
+    }
+
+    const { _id } = decoded;
+
+    // Find user across all collections
+    let user = await Owner.findById(_id);
+    if (!user) user = await Manager.findById(_id);
+    if (!user) user = await Tenant.findById(_id);
+
+    if (!user) {
+      return res.status(401).json(
+        ApiResponse.error("User not found. Please login again.", { isValid: false })
+      );
+    }
+
+    // Check if the refresh token exists in the user's refreshTokens array
+    if (!user.refreshTokens || user.refreshTokens.length === 0) {
+      return res.status(401).json(
+        ApiResponse.error("Session invalid. Please login again.", { isValid: false })
+      );
+    }
+
+    const tokenExists = user.refreshTokens.some(t => t.token === refreshToken);
+
+    if (!tokenExists) {
+      // Token not found - another device has logged in
+      return res.status(401).json(
+        ApiResponse.error("Session invalid. You have been logged out because another device logged in.", { isValid: false })
+      );
+    }
+
+    // Check if user is blocked
+    if (user.isBlocked === true) {
+      return res.status(403).json(
+        ApiResponse.error("Your account is blocked. Please contact the admin.", { isValid: false })
+      );
+    }
+
+    // Session is valid
+    return res.status(200).json(
+      ApiResponse.success(
+        { isValid: true },
+        "Session is valid"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error in validateSession:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to validate session", error.message)
+    );
+  }
+});
 
 export const commonController = {
   sendOtp,
@@ -2424,6 +2503,7 @@ export const commonController = {
   createRehotraid,
   verifyRehotraid,
   refreshAccessToken,
+  validateSession,
   logout,
   createServices,
   getServices,

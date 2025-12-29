@@ -298,7 +298,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     month: monthName,
     year: yearInt,
   }).select(
-    "totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate"
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate"
   );
 
   const currentMonthTotalRent = rents.reduce(
@@ -315,6 +315,11 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     (s, r) => s + (r.remainingBalance || 0),
     0
   );
+
+  // Count flats for each category
+  const totalRentFlats = rents.length;
+  const receivedRentFlats = rents.filter(r => r.totalPaid > 0).length;
+  const remainingRentFlats = rents.filter(r => (r.remainingBalance || 0) > 0).length;
 
   const receivedPercent =
     currentMonthTotalRent > 0
@@ -337,7 +342,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     flat: { $in: managedFlatIds },
     month: lastMonthName,
     year: lastMonthYear,
-  }).select("remainingBalance totalPayable");
+  }).select("flat remainingBalance totalPayable");
 
   const lastMonthRemainingRent = lastMonthRents.reduce(
     (s, r) => s + (r.remainingBalance || 0),
@@ -349,11 +354,46 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     0
   );
 
+  // Count flats with remaining balance from last month
+  const lastMonthRemainingFlats = lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).length;
+
   const lastMonthPercent =
     lastMonthTotalRent > 0
       ? Math.round(
         (lastMonthRemainingRent / lastMonthTotalRent) * 100
       )
+      : 0;
+
+  // ================================
+  // 5.1️⃣ On-time vs Late payments
+  // ================================
+  let onTimeCount = 0;
+  let lateCount = 0;
+  let onTimeAmount = 0;
+  let lateAmount = 0;
+
+  const paidRents = rents.filter((r) => r.totalPaid > 0 && r.lastPaymentDate);
+
+  paidRents.forEach((r) => {
+    if (r.lastPaymentDate <= r.rentDueDate) {
+      onTimeCount++;
+      onTimeAmount += r.totalPaid || 0;
+    } else {
+      lateCount++;
+      lateAmount += r.totalPaid || 0;
+    }
+  });
+
+  const totalPaidRentsCount = onTimeCount + lateCount;
+
+  const onTimePercent =
+    totalPaidRentsCount > 0
+      ? Math.round((onTimeCount / totalPaidRentsCount) * 100)
+      : 0;
+
+  const latePercent =
+    totalPaidRentsCount > 0
+      ? Math.round((lateCount / totalPaidRentsCount) * 100)
       : 0;
 
   // ================================
@@ -376,10 +416,12 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
       currentMonthTotalRent: {
         amount: currentMonthTotalRent,
         percent: 100,
+        flats: totalRentFlats,
       },
       currentMonthReceivedRent: {
         amount: currentMonthReceivedRent,
         percent: receivedPercent,
+        flats: receivedRentFlats,
       },
       currentMonthRemainingRent: {
         amount: currentMonthRemainingRent,
@@ -389,10 +431,27 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
               (currentMonthRemainingRent / currentMonthTotalRent) * 100
             )
             : 0,
+        flats: remainingRentFlats,
       },
       lastMonthRemainingRent: {
         amount: lastMonthRemainingRent,
         percent: lastMonthPercent,
+        flats: lastMonthRemainingFlats,
+      },
+    },
+
+    payments: {
+      onTime: {
+        count: onTimeCount,
+        amount: onTimeAmount,
+        percent: onTimePercent,
+        flats: onTimeCount,
+      },
+      late: {
+        count: lateCount,
+        amount: lateAmount,
+        percent: latePercent,
+        flats: lateCount,
       },
     },
   };

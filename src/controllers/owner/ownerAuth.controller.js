@@ -90,7 +90,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     month: monthName,
     year: yearInt,
   }).select(
-    "totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus"
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus"
   );
 
   const currentMonthTotalRent = rents.reduce(
@@ -107,6 +107,11 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     (sum, r) => sum + (r.remainingBalance || 0),
     0
   );
+
+  // Count flats for each category
+  const totalRentFlats = rents.length; // All flats with rent entries
+  const receivedRentFlats = rents.filter(r => r.totalPaid > 0).length;
+  const remainingRentFlats = rents.filter(r => (r.remainingBalance || 0) > 0).length;
 
   const receivedPercent =
     currentMonthTotalRent > 0
@@ -131,7 +136,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     owner: ownerId,
     month: lastMonthName,
     year: lastMonthYear,
-  }).select("remainingBalance totalPayable");
+  }).select("flat remainingBalance totalPayable");
 
   const lastMonthRemainingRent = lastMonthRents.reduce(
     (sum, r) => sum + (r.remainingBalance || 0),
@@ -142,6 +147,9 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     (sum, r) => sum + (r.totalPayable || 0),
     0
   );
+
+  // Count flats with remaining balance from last month
+  const lastMonthRemainingFlats = lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).length;
 
   const lastMonthPercent =
     lastMonthTotalRent > 0
@@ -200,18 +208,22 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
       currentMonthTotalRent: {
         amount: currentMonthTotalRent,
         percent: currentMonthTotalRent > 0 ? 100 : 0,
+        flats: totalRentFlats,
       },
       currentMonthReceivedRent: {
         amount: currentMonthReceivedRent,
         percent: receivedPercent,
+        flats: receivedRentFlats,
       },
       currentMonthRemainingRent: {
         amount: currentMonthRemainingRent,
         percent: remainingPercent,
+        flats: remainingRentFlats,
       },
       lastMonthRemainingRent: {
         amount: lastMonthRemainingRent,
         percent: lastMonthPercent,
+        flats: lastMonthRemainingFlats,
       },
     },
 
@@ -220,11 +232,13 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
         count: onTimeCount,
         amount: onTimeAmount,
         percent: onTimePercent,
+        flats: onTimeCount, // Same as count since each rent entry is for one flat
       },
       late: {
         count: lateCount,
         amount: lateAmount,
         percent: latePercent,
+        flats: lateCount, // Same as count since each rent entry is for one flat
       },
     },
   };

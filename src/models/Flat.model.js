@@ -176,6 +176,7 @@ const flatSchema = new Schema(
     },
 
     tolet: { type: Boolean, default: true },
+    toletSince: { type: Date, default: null }, // When the flat was made available for to-let
 
     // ⚙️ Appliances, Furniture, and Other Amenities
     appliances: {
@@ -270,6 +271,20 @@ flatSchema.pre("save", function (next) {
   // For specific BHK types (1 BHK to 10 BHK) and other types, layoutDetails should be null
   if (this.flatType !== "BHK") {
     this.layoutDetails = null;
+  }
+
+  // Auto-set toletSince when tolet becomes true
+  if (this.isModified("tolet")) {
+    if (this.tolet === true && !this.toletSince) {
+      this.toletSince = new Date();
+    } else if (this.tolet === false) {
+      this.toletSince = null;
+    }
+  }
+
+  // Set toletSince on new document if tolet is true
+  if (this.isNew && this.tolet === true && !this.toletSince) {
+    this.toletSince = new Date();
   }
 
   next();

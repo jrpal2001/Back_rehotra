@@ -1126,7 +1126,7 @@ const getBuildingFloors = asyncHandler(async (req, res) => {
 const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
-    const { search = "", page = 1, limit = 10, flatType } = req.query;
+    const { search = "", page = 1, limit = 10, flatType, state, city, amenities } = req.query;
 
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
@@ -1138,6 +1138,15 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
       "BHK", "Flat", "Office", "Shop", "Stall", "Restaurant",
       "Warehouse", "Hospital", "Factory", "Company", "Showroom",
       "Garage", "Basement", "Cabin", "Villa", "Other"
+    ];
+
+    // Valid amenities from schema
+    const validAmenities = [
+      "gatedSecurity", "lift", "powerBackup", "carParking", "bikeParking",
+      "water24x7", "cctv", "wasteDisposal", "maintenanceStaff", "solarHeater",
+      "solarPanel", "rainWaterHarvesting", "kidsPlayArea", "petFriendly",
+      "gym", "garden", "communityHall", "visitorParking", "hospitalNearby",
+      "marketNearby", "schoolNearby"
     ];
 
     // Validate flatType if provided
@@ -1170,20 +1179,41 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
     }
 
     // -----------------------------------------------
-    // 1️⃣ SEARCH buildings by buildingName
+    // 1️⃣ SEARCH buildings by buildingName with filters
     // -----------------------------------------------
-    const buildingQuery = {
-      buildingName: { $regex: searchTrimmed, $options: "i" },
-    };
+    const buildingQuery = {};
+
+    // Search by building name
+    if (searchTrimmed) {
+      buildingQuery.buildingName = { $regex: searchTrimmed, $options: "i" };
+    }
 
     // Only filter by owner if ownerId is set (Owner/Manager or linked Tenant)
     if (ownerId) {
       buildingQuery.owner = ownerId;
     }
 
+    // Filter by state
+    if (state && state.trim()) {
+      buildingQuery.buildingState = { $regex: state.trim(), $options: "i" };
+    }
+
+    // Filter by city
+    if (city && city.trim()) {
+      buildingQuery.buildingCity = { $regex: city.trim(), $options: "i" };
+    }
+
+    // Filter by amenities (comma-separated, e.g., "lift,cctv,gym")
+    if (amenities && amenities.trim()) {
+      const amenitiesList = amenities.split(",").map(a => a.trim()).filter(a => validAmenities.includes(a));
+      amenitiesList.forEach(amenity => {
+        buildingQuery[`amenities.${amenity}`] = true;
+      });
+    }
+
     const matchedBuildings = await Building.find(buildingQuery)
       .select(
-        "_id buildingName buildingAddress buildingCity buildingState buildingImage createdAt updatedAt"
+        "_id buildingName buildingAddress buildingCity buildingState buildingImage amenities createdAt updatedAt"
       )
       .lean();
 
@@ -1202,7 +1232,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
         const flats = await FlatModel.find(flatQuery)
           .select(
-            "_id flatNumber flatType floorLabel isAvailable tolet createdAt updatedAt"
+            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt"
           )
           .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
           .lean();
@@ -1258,7 +1288,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
           select:
             "buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
         })
-        .select("_id flatNumber flatType floorLabel isAvailable tolet createdAt updatedAt")
+        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
         .lean();
 

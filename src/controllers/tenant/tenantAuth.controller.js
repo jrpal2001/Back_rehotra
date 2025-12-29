@@ -171,6 +171,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       rentDetails: {
         rentAmount: tenant.rentAmount || 0,
         rentDueDay: tenant.rentDueDay || 0,
+        rentDueDate: tenant.rentDueDay ? new Date(new Date().getFullYear(), new Date().getDate() > tenant.rentDueDay ? new Date().getMonth() + 1 : new Date().getMonth(), tenant.rentDueDay, 23, 59, 59, 999).toISOString() : "",
         rentStatus: tenant.rentStatus || "",
         leaseStart: tenant.leaseStart || "",
         leaseEnd: tenant.leaseEnd || "",
