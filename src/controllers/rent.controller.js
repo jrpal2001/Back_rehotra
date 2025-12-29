@@ -42,7 +42,7 @@ function makePeriod(tenant, baseDate = new Date()) {
 }
 
 /* ============================================================
-   🏠 Ensure rent doc exists (for current month)
+   🏠 Ensure rent doc exists (for current month and current flat)
 ============================================================ */
 async function ensureCurrentRent(tenantId, baseDate = new Date()) {
   const tenant = await Tenant.findById(tenantId)
@@ -50,10 +50,18 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     .exec();
   if (!tenant) throw new Error("Tenant not found");
 
+  // Check if tenant is currently assigned to a flat
+  if (!tenant.flat) {
+    throw new Error("Tenant is not currently assigned to any flat");
+  }
+
   const period = makePeriod(tenant, baseDate);
 
+  // Find rent for current tenant + current flat + current period
+  // This ensures we don't return old rent records from previous flat assignments
   let rent = await Rent.findOne({
     tenant: tenant._id,
+    flat: tenant.flat._id || tenant.flat, // Match current flat
     month: period.month,
     year: period.year,
   });
@@ -61,7 +69,7 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
   if (!rent) {
     rent = await Rent.create({
       tenant: tenant._id,
-      flat: tenant.flat,
+      flat: tenant.flat._id || tenant.flat,
       building: tenant.building,
       owner: tenant.owner,
       manager: tenant.manager || null,
