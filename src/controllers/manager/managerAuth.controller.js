@@ -280,7 +280,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     owner: ownerId,
     _id: { $in: managedFlatIds },
     createdAt: { $lte: periodEndDate } // Only flats created before or during the requested period
-  }).select("isAvailable createdAt");
+  }).select("_id isAvailable createdAt");
 
   const totalFlats = flats.length;
   const occupiedFlats = flats.filter((f) => !f.isAvailable).length;
@@ -289,12 +289,15 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   const occupancyPercent =
     totalFlats > 0 ? Math.round((occupiedFlats / totalFlats) * 100) : 0;
 
+  // Get IDs of currently occupied managed flats
+  const occupiedManagedFlatIds = flats.filter((f) => !f.isAvailable).map((f) => f._id);
+
   // ================================
-  // 4️⃣ Rent Stats (Current Month)
+  // 4️⃣ Rent Stats (Current Month) - Only for occupied flats
   // ================================
   const rents = await Rent.find({
     owner: ownerId,
-    flat: { $in: managedFlatIds },
+    flat: { $in: occupiedManagedFlatIds }, // Only include rents for currently occupied flats
     month: monthName,
     year: yearInt,
   }).select(
@@ -339,7 +342,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   const lastMonthRents = await Rent.find({
     owner: ownerId,
-    flat: { $in: managedFlatIds },
+    flat: { $in: occupiedManagedFlatIds }, // Only include rents for currently occupied flats
     month: lastMonthName,
     year: lastMonthYear,
   }).select("flat remainingBalance totalPayable");
