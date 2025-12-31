@@ -146,18 +146,19 @@ export async function sendNotificationToUsers(userIds, title, body, data = {}) {
     // Filter valid user IDs
     const validUserIds = userIds.filter(Boolean);
 
-    // 📱 ALWAYS save notification to database for mobile app retrieval
-    // This ensures all notifications appear in the in-app notification list
+    // 📱 Create SEPARATE notification for each user (ensures user-specific deletion)
+    // Previously: one notification with all users in array (caused deletion to affect all users)
     if (validUserIds.length > 0) {
         try {
-            await Notification.create({
+            const notificationDocs = validUserIds.map(userId => ({
                 title,
                 body,
-                user: validUserIds,
+                user: [userId],  // Single user per notification
                 groupName: data.type || "General",
                 NotificationTime: new Date(),
-            });
-            console.log(`📱 Notification saved to DB for ${validUserIds.length} user(s): ${title}`);
+            }));
+            await Notification.insertMany(notificationDocs);
+            console.log(`📱 Created ${notificationDocs.length} separate notification(s) for users: ${title}`);
         } catch (dbError) {
             console.error("⚠️ Failed to save notification to DB:", dbError.message);
         }

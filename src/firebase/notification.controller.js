@@ -263,6 +263,53 @@ const getMyNotifications = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🗑️ Delete notification(s) by ID for the logged-in user
+ * Supports single ID or array of IDs
+ * Only deletes notifications that belong to the authenticated user
+ */
+const deleteMyNotification = asyncHandler(async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { notificationId, notificationIds } = req.body;
+
+    // Support both single ID and array of IDs
+    let idsToDelete = [];
+    if (notificationIds && Array.isArray(notificationIds)) {
+      idsToDelete = notificationIds;
+    } else if (notificationId) {
+      idsToDelete = [notificationId];
+    }
+
+    if (idsToDelete.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "notificationId or notificationIds is required",
+      });
+    }
+
+    // Delete only notifications that belong to this user
+    const result = await Notification.deleteMany({
+      _id: { $in: idsToDelete },
+      user: userId,  // Only delete if user is in the user array
+    });
+
+    console.log(`🗑️ Deleted ${result.deletedCount} notification(s) for user ${userId}`);
+
+    return res.status(200).json({
+      success: true,
+      message: `${result.deletedCount} notification(s) deleted successfully`,
+      deletedCount: result.deletedCount,
+    });
+  } catch (error) {
+    console.error("❌ Error deleting notification:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to delete notification",
+    });
+  }
+});
+
 
 const saveAndSubscribeToken = asyncHandler(async (req, res) => {
   const { token } = req.body;
@@ -310,6 +357,21 @@ export const sendNotificationToUsers = asyncHandler(async (req, res) => {
 
     if (users.length === 0) {
       return res.status(404).json({ message: "No users found for the given IDs" });
+    }
+
+    // 📱 Save SEPARATE notification to DB for each user (user-specific deletion)
+    try {
+      const notificationDocs = users.map(user => ({
+        title,
+        body,
+        user: [user._id],  // Single user per notification
+        groupName: "ADMIN_BROADCAST",
+        NotificationTime: new Date(),
+      }));
+      await Notification.insertMany(notificationDocs);
+      console.log(`📱 Admin: Created ${notificationDocs.length} separate notification(s) in DB`);
+    } catch (dbError) {
+      console.error("⚠️ Failed to save admin notification to DB:", dbError.message);
     }
 
     const results = [];
@@ -421,6 +483,29 @@ export const sendNotificationToAll = asyncHandler(async (req, res) => {
     const firebaseResponse = await admin.messaging().send(message);
     console.log("🚀 firebaseResponse:", firebaseResponse);
 
+    // 📱 Save SEPARATE notification to DB for each user with FCM tokens (user-specific deletion)
+    try {
+      const usersWithTokens = await User.find({
+        FcmTokens: { $exists: true, $ne: [] }
+      }).select("_id").lean();
+
+      if (usersWithTokens.length > 0) {
+        const notificationDocs = usersWithTokens.map(user => ({
+          title,
+          body,
+          link: link || "",
+          img: img || "",
+          user: [user._id],  // Single user per notification
+          groupName: "ADMIN_BROADCAST",
+          NotificationTime: new Date(),
+        }));
+        await Notification.insertMany(notificationDocs);
+        console.log(`📱 Admin Broadcast: Created ${notificationDocs.length} separate notification(s) in DB`);
+      }
+    } catch (dbError) {
+      console.error("⚠️ Failed to save broadcast notification to DB:", dbError.message);
+    }
+
     return res.status(200).json({
       success: true,
       message: "Notification sent to topic 'all'",
@@ -440,5 +525,6 @@ export const notificationController = {
   sendNotificationToUsers,
   getNotifications,
   getMyNotifications,
+  deleteMyNotification,
   saveAndSubscribeToken,
 };
