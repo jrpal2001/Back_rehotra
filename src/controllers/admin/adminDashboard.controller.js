@@ -1183,6 +1183,8 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
  * @access  Admin only
  */
 const getSellPropertyDetailsForAdmin = asyncHandler(async (req, res) => {
+ 
+  
   try {
     const { propertyId } = req.params;
 
@@ -1283,6 +1285,7 @@ const getSellPropertyDetailsForAdmin = asyncHandler(async (req, res) => {
     }
 
     return res.json(ApiResponse.success(responseData, "Property details fetched successfully"));
+    
   } catch (error) {
     console.error("❌ Error getSellPropertyDetailsForAdmin:", error);
     return res.status(500).json(ApiResponse.error("Failed to fetch property details", error.message));

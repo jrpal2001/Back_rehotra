@@ -624,6 +624,8 @@ const getProperty = asyncHandler(async (req, res) => {
 });
 
 const getPropertyById = asyncHandler(async (req, res) => {
+  console.log("jdfnjn");
+  
   try {
     const { id } = req.params;
 
@@ -684,11 +686,11 @@ const getPropertyById = asyncHandler(async (req, res) => {
 
       return res.status(200).json(
         ApiResponse.success(
-          {
-            ...propertyObj,
-            type: "land",
-            distanceKm,
-          },
+          // {
+          //   ...propertyObj,
+          //   type: "land",
+          //   distanceKm,
+          // },
           "Land details fetched successfully"
         )
       );
@@ -713,11 +715,11 @@ const getPropertyById = asyncHandler(async (req, res) => {
 
       return res.status(200).json(
         ApiResponse.success(
-          {
-            ...propertyObj,
-            type: "building",
-            distanceKm,
-          },
+          // {
+          //   ...propertyObj,
+          //   type: "building",
+          //   distanceKm,
+          // },
           "Building sale details fetched successfully"
         )
       );

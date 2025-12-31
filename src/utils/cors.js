@@ -3,7 +3,7 @@ import cors from 'cors';
 const corsOptions = {
   origin: (origin, callback) => {
     const allowedOrigins =
-    //  process.env.CORS_ORIGIN?.split(',').map(o => o.trim()) ||
+     process.env.CORS_ORIGIN?.split(',').map(o => o.trim()) ||
       [
       'http://localhost:3000',
       'http://localhost:5173',
