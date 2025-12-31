@@ -18,42 +18,45 @@ router.get("/property", sell.getProperty);
 
 
 
-router.post("/land/sell",verifyJWT,upload.any(),uploadManagerDocsToS3,sell.landsell);
+router.post("/land/sell", verifyJWT, upload.any(), uploadManagerDocsToS3, sell.landsell);
 // Get all lands listed by logged-in user (Owner or Tenant)
-router.get("/land/list",verifyJWT,sell.getAllLands);
+router.get("/land/list", verifyJWT, sell.getAllLands);
 // Get a single land by ID
 router.get(
-  "/land/:id",verifyJWT,sell.getSingleLand);
+  "/land/:id", verifyJWT, sell.getSingleLand);
 // Update land by ID
-router.patch("/land/:id",verifyJWT,upload.any(),uploadManagerDocsToS3,sell.updateLand);
+router.patch("/land/:id", verifyJWT, upload.any(), uploadManagerDocsToS3, sell.updateLand);
 // Delete land by ID
-router.delete("/land/:id",verifyJWT,sell.deleteLand);
+router.delete("/land/:id", verifyJWT, sell.deleteLand);
 
 
 
 // sell building/flat
 // CREATE Building Sale
-router.post( "/property/sell",verifyJWT,upload.any(),uploadManagerDocsToS3,sell.createBuildingSale);
+router.post("/property/sell", verifyJWT, upload.any(), uploadManagerDocsToS3, sell.createBuildingSale);
 
 // GET all buildings listed by logged-in user
-router.get("/property/list",verifyJWT,sell.getAllBuildingSales);
+router.get("/property/list", verifyJWT, sell.getAllBuildingSales);
 
 // GET single building
-router.get("/property/:id",verifyJWT,sell.getSingleBuildingSale);
+router.get("/property/:id", verifyJWT, sell.getSingleBuildingSale);
 
 // UPDATE building - PATCH
-router.patch("/property/:id",verifyJWT,upload.any(),uploadManagerDocsToS3,sell.updateBuildingSale);
+router.patch("/property/:id", verifyJWT, upload.any(), uploadManagerDocsToS3, sell.updateBuildingSale);
 
 // DELETE building
-router.delete("/property/:id",verifyJWT,sell.deleteBuildingSale);
+router.delete("/property/:id", verifyJWT, sell.deleteBuildingSale);
 
 router.get("/all", verifyJWT, sell.all);
 
 // GET all with distance calculation and pagination
 router.get("/all-nearby", verifyJWT, sell.allWithDistance);
 
+// router.get(
+//   "/details/:id",verifyJWT,sell.getPropertyById);
+
 router.get(
-  "/details/:id",verifyJWT,sell.getPropertyById);
+  "/details/:id", sell.getPropertyById);
 
 
 
