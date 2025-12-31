@@ -52,11 +52,9 @@ router.get("/all", verifyJWT, sell.all);
 // GET all with distance calculation and pagination
 router.get("/all-nearby", verifyJWT, sell.allWithDistance);
 
-// router.get(
-//   "/details/:id",verifyJWT,sell.getPropertyById);
-
 router.get(
-  "/details/:id", sell.getPropertyById);
+  "/details/:id",verifyJWT,sell.getPropertyById);
+
 
 
 

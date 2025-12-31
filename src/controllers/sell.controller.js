@@ -624,8 +624,6 @@ const getProperty = asyncHandler(async (req, res) => {
 });
 
 const getPropertyById = asyncHandler(async (req, res) => {
-  console.log("jdfnjn");
-  
   try {
     const { id } = req.params;
 
