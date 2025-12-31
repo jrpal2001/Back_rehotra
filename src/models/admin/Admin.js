@@ -33,7 +33,7 @@ adminSchema.methods.generateAccessToken = function () {
       userType: "admin", // ✅ hardcoded so verifyJWT knows it's an admin
     },
     process.env.ACCESS_TOKEN_SECRET,
-    { expiresIn: "2m" } // 2 minutes for day (2d)
+    { expiresIn: "2d" } // (2m) minutes for day (2d)
   );
 };
 

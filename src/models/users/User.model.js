@@ -77,7 +77,7 @@ UserSchema.methods.generateAccessToken = function () {
       role: this.role,
     },
     process.env.ACCESS_TOKEN_SECRET,
-    { expiresIn: "2m" } // 2 minutes if for day (2d)
+    { expiresIn: "2d" } // (2m) minutes if for day (2d)
   );
 };
 
