@@ -190,6 +190,12 @@ const createManager = asyncHandler(async (req, res) => {
   // ==============================
   const manager = await Manager.create(managerData);
 
+  // ✅ Update Owner's managers array
+  const { Owner } = await import("../../models/users/Owner.model.js");
+  await Owner.findByIdAndUpdate(req.user._id, {
+    $addToSet: { managers: manager._id }, // Use addToSet to prevent duplicates
+  });
+
   // Remove sensitive fields
   const cleanManager = manager.toObject();
   delete cleanManager.refreshToken;
@@ -549,6 +555,12 @@ const createTenant = asyncHandler(async (req, res) => {
 
   // Create tenant
   const tenant = await Tenant.create(tenantData);
+
+  // ✅ Update Owner's tenants array
+  const { Owner } = await import("../../models/users/Owner.model.js");
+  await Owner.findByIdAndUpdate(ownerId, {
+    $addToSet: { tenants: tenant._id }, // Use addToSet to prevent duplicates
+  });
 
   const tenantObj = tenant.toObject();
 

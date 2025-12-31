@@ -1307,6 +1307,20 @@ const unassignTenant = asyncHandler(async (req, res) => {
 
     await tenant.save();
 
+    // ✅ Archive all active rent records for this tenant + flat
+    // This prevents old rent records from appearing when tenant is reassigned to a new flat
+    const archivedRentsResult = await Rent.updateMany(
+      {
+        tenant: tenant._id,
+        flat: flat._id,
+        status: "Active",
+      },
+      {
+        $set: { status: "Cancelled" },
+      }
+    );
+    console.log(`📦 Archived ${archivedRentsResult.modifiedCount} rent records for tenant ${tenant.fullName || tenant._id}`);
+
     // Check if any other tenants remain in same flat
     const activeTenants = await Tenant.find({
       flat: flat._id,

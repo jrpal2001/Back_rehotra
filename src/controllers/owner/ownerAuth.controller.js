@@ -86,15 +86,19 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   const occupiedFlatIds = flats.filter((f) => !f.isAvailable).map((f) => f._id);
 
   // =========================
-  // 3️⃣ Rent stats (current month) - Only for occupied flats
+  // 3️⃣ Rent stats (current month) - Only for occupied flats with Active status
   // =========================
   const rents = await Rent.find({
     owner: ownerId,
     month: monthName,
     year: yearInt,
     flat: { $in: occupiedFlatIds }, // Only include rents for currently occupied flats
+    $or: [
+      { status: "Active" },
+      { status: { $exists: false } }, // Handle old records without status field
+    ],
   }).select(
-    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus"
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status"
   );
 
   const currentMonthTotalRent = rents.reduce(
@@ -112,10 +116,19 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     0
   );
 
-  // Count flats for each category
-  const totalRentFlats = rents.length; // All flats with rent entries
-  const receivedRentFlats = rents.filter(r => r.totalPaid > 0).length;
-  const remainingRentFlats = rents.filter(r => (r.remainingBalance || 0) > 0).length;
+  // Count UNIQUE flats for each category (not rent records)
+  const uniqueFlatIds = [...new Set(rents.map(r => r.flat?.toString()))];
+  const totalRentFlats = uniqueFlatIds.length; // Unique flats with rent entries
+
+  const receivedFlatIds = [...new Set(
+    rents.filter(r => r.totalPaid > 0).map(r => r.flat?.toString())
+  )];
+  const receivedRentFlats = receivedFlatIds.length;
+
+  const remainingFlatIds = [...new Set(
+    rents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+  )];
+  const remainingRentFlats = remainingFlatIds.length;
 
   const receivedPercent =
     currentMonthTotalRent > 0
@@ -141,7 +154,11 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     month: lastMonthName,
     year: lastMonthYear,
     flat: { $in: occupiedFlatIds }, // Only include rents for currently occupied flats
-  }).select("flat remainingBalance totalPayable");
+    $or: [
+      { status: "Active" },
+      { status: { $exists: false } },
+    ],
+  }).select("flat remainingBalance totalPayable status");
 
   const lastMonthRemainingRent = lastMonthRents.reduce(
     (sum, r) => sum + (r.remainingBalance || 0),
@@ -153,8 +170,11 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     0
   );
 
-  // Count flats with remaining balance from last month
-  const lastMonthRemainingFlats = lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).length;
+  // Count UNIQUE flats with remaining balance from last month
+  const lastMonthRemainingFlatIds = [...new Set(
+    lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+  )];
+  const lastMonthRemainingFlats = lastMonthRemainingFlatIds.length;
 
   const lastMonthPercent =
     lastMonthTotalRent > 0
@@ -1963,11 +1983,19 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
     const skip = (currentPage - 1) * perPage;
     const searchTrimmed = search.trim();
 
+    // Get currently occupied flats for this owner
+    const occupiedFlats = await FlatModel.find({
+      owner: user._id,
+      isAvailable: false,
+    }).select("_id").lean();
+    const occupiedFlatIds = occupiedFlats.map(f => f._id);
+
     // Build rent filter - only rents with remaining balance (not fully paid)
     const rentFilter = {
       owner: user._id,
       month: monthName,
       year: selectedYear,
+      flat: { $in: occupiedFlatIds }, // Only occupied flats
       $or: [
         { paymentStatus: "Pending" },
         { paymentStatus: "Partially Paid" },
@@ -1975,6 +2003,16 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
         { remainingBalance: { $gt: 0 } },
       ],
     };
+
+    // Add status filter for active rents only
+    rentFilter.$and = [
+      {
+        $or: [
+          { status: "Active" },
+          { status: { $exists: false } },
+        ],
+      },
+    ];
 
     // For search, we need to get matching flat/tenant IDs first
     if (searchTrimmed) {
@@ -1994,6 +2032,7 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
 
       const flatMatches = await FlatModel.find({
         owner: user._id,
+        _id: { $in: occupiedFlatIds }, // Only search in occupied flats
         $or: [
           { building: { $in: buildingMatches.map((b) => b._id) } },
           { tenant: { $in: tenantMatches.map((t) => t._id) } },
@@ -2008,6 +2047,10 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
     }
 
     const total = await Rent.countDocuments(rentFilter);
+
+    // Calculate total pending amount from ALL matching records (not just current page)
+    const allMatchingRents = await Rent.find(rentFilter).select("remainingBalance").lean();
+    const totalPending = allMatchingRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
 
     const rentRecords = await Rent.find(rentFilter)
       .populate({
@@ -2080,9 +2123,6 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
         isPaid: false,
       };
     });
-
-    // Calculate total pending amount for the month
-    const totalPending = rentRecords.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
 
     return res.status(200).json(
       ApiResponse.success(list, `Unpaid rents for ${monthName} ${selectedYear} fetched successfully`, {

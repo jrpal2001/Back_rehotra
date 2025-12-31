@@ -15,6 +15,7 @@ const buildingSchema = new Schema(
       ref: "Manager",
     }],
     // 🏠 Basic Info
+    buildingOwnerName: { type: String, trim: true },
     buildingName: { type: String, required: true, trim: true },
     phoneNumber: { type: String, required: true, trim: true },
     buildingImage: [{ type: String }], // Multiple building images

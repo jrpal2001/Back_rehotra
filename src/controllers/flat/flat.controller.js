@@ -198,6 +198,12 @@ const createFlat = asyncHandler(async (req, res) => {
     buildingRecord.flats.push(newFlat._id);
     await buildingRecord.updateFlatStats();
 
+    // ✅ Update Owner's totalFlats count
+    const { Owner } = await import("../../models/users/Owner.model.js");
+    await Owner.findByIdAndUpdate(user._id, {
+      $inc: { totalFlats: 1 }, // Increment totalFlats by 1
+    });
+
     // 9️⃣ Response
     return res.status(201).json(
       ApiResponse.success(

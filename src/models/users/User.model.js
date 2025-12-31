@@ -77,7 +77,7 @@ UserSchema.methods.generateAccessToken = function () {
       role: this.role,
     },
     process.env.ACCESS_TOKEN_SECRET,
-    { expiresIn: "7d" } // 7 days
+    { expiresIn: "2m" } // 2 minutes if for day (2d)
   );
 };
 
@@ -88,7 +88,7 @@ UserSchema.methods.generateRefreshToken = function () {
   return jwt.sign(
     { _id: this._id },
     process.env.REFRESH_TOKEN_SECRET,
-    { expiresIn: "60d" } // 60 days
+    { expiresIn: "7d" } // 7 days
   );
 };
 

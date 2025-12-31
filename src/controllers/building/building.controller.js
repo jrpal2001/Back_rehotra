@@ -39,6 +39,7 @@ const createBuilding = asyncHandler(async (req, res) => {
 
     // Extract data from body
     const {
+      buildingOwnerName,
       buildingName,
       phoneNumber,
       buildingAddress,
@@ -115,6 +116,7 @@ const createBuilding = asyncHandler(async (req, res) => {
     const newBuilding = new Building({
       owner: user._id,
       manager: req.body.manager || null,
+      buildingOwnerName: buildingOwnerName || null,
       buildingName,
       phoneNumber,
       buildingImage,
@@ -134,10 +136,17 @@ const createBuilding = asyncHandler(async (req, res) => {
     // Save to DB
     await newBuilding.save();
 
+    // ✅ Update Owner's buildings array
+    const { Owner } = await import("../../models/users/Owner.model.js");
+    await Owner.findByIdAndUpdate(user._id, {
+      $addToSet: { buildings: newBuilding._id }, // Use addToSet to prevent duplicates
+    });
+
     return res.status(201).json(
       ApiResponse.success(
         {
           buildingId: newBuilding._id,
+          buildingOwnerName: newBuilding.buildingOwnerName,
           buildingName: newBuilding.buildingName,
           phoneNumber: newBuilding.phoneNumber,
           buildingImage: newBuilding.buildingImage,
@@ -1213,7 +1222,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
     const matchedBuildings = await Building.find(buildingQuery)
       .select(
-        "_id buildingName buildingAddress buildingCity buildingState buildingImage amenities createdAt updatedAt"
+        "_id buildingOwnerName buildingName buildingAddress buildingCity buildingState buildingImage amenities createdAt updatedAt"
       )
       .lean();
 
@@ -1252,6 +1261,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
         flats.forEach((f) => {
           result.push({
             buildingId: building._id,
+            buildingOwnerName: building.buildingOwnerName || null,
             buildingName: building.buildingName,
             buildingImage: building.buildingImage || null,
             buildingAddress: building.buildingAddress,
@@ -1286,7 +1296,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
         .populate({
           path: "building",
           select:
-            "buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
+            "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
         })
         .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
@@ -1308,6 +1318,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
         result.push({
           buildingId: b._id,
+          buildingOwnerName: b.buildingOwnerName || null,
           buildingName: b.buildingName,
           buildingImage: b.buildingImage || null,
           buildingAddress: b.buildingAddress,
@@ -1586,7 +1597,7 @@ const getBuildingFloorsWithFlats = asyncHandler(async (req, res) => {
     }
 
     // Find building
-    const building = await Building.findById(buildingId).select("buildingName floors owner");
+    const building = await Building.findById(buildingId).select("buildingOwnerName buildingName floors owner");
     if (!building) {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
@@ -1629,6 +1640,7 @@ const getBuildingFloorsWithFlats = asyncHandler(async (req, res) => {
 
     return res.status(200).json(ApiResponse.success({
       buildingId: building._id,
+      buildingOwnerName: building.buildingOwnerName || null,
       buildingName: building.buildingName,
       totalFloors: floorsWithFlats.length,
       totalFlats: flats.length,

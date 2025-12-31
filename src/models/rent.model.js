@@ -11,6 +11,10 @@ const rentSchema = new Schema(
     owner: { type: Schema.Types.ObjectId, ref: "Owner", required: true },
     manager: { type: Schema.Types.ObjectId, ref: "Manager", default: null },
 
+    // 📋 Denormalized fields (snapshot at creation time for historical accuracy)
+    flatNumber: { type: String, default: null },
+    buildingName: { type: String, default: null },
+
     // 🗓️ Rent period
     month: {
       type: String,
@@ -39,6 +43,13 @@ const rentSchema = new Schema(
       default: "Pending",
     },
 
+    // 📊 Rent record status (Active, Cancelled when tenant unassigned, Archived for historical)
+    status: {
+      type: String,
+      enum: ["Active", "Cancelled", "Archived"],
+      default: "Active",
+    },
+
     // 📆 Due & delay info
     rentDueDate: { type: Date, required: true },
     lastPaymentDate: { type: Date, default: null },
@@ -54,9 +65,10 @@ const rentSchema = new Schema(
 );
 
 //
-// ✅ Index (not unique — allows multiple payments per month)
+// ✅ Index (includes flat to support unique rent per tenant+flat+month+year)
 //
-rentSchema.index({ tenant: 1, month: 1, year: 1 });
+rentSchema.index({ tenant: 1, flat: 1, month: 1, year: 1 });
+rentSchema.index({ status: 1 }); // For filtering active rents
 
 //
 // 🧠 Step 1: Core calculations before saving

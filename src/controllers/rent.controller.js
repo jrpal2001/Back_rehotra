@@ -4,6 +4,8 @@ import Payment from "../models/payment.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import FlatModel from "../models/Flat.model.js";
+import BuildingModel from "../models/Building.model.js";
+import FlatExpense from "../models/flatExpense.model.js";
 import { notifyRentPaymentReceived } from "../services/notification.service.js";
 
 /* ============================================================
@@ -57,30 +59,55 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
   const period = makePeriod(tenant, baseDate);
 
-  // Find rent for current tenant + current flat + current period
+  // Find rent for current tenant + current flat + current period (only Active rents)
   // This ensures we don't return old rent records from previous flat assignments
   let rent = await Rent.findOne({
     tenant: tenant._id,
     flat: tenant.flat._id || tenant.flat, // Match current flat
     month: period.month,
     year: period.year,
+    status: "Active", // Only find active rents
   });
 
   if (!rent) {
+    // Get flat and building details for denormalization
+    const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
+    const buildingDoc = tenant.building._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+
+    // ✅ Calculate recurring expenses for this flat/tenant
+    // Get all expenses marked as includeInRent: true AND addEveryMonth: true
+    const recurringExpenses = await FlatExpense.find({
+      flat: tenant.flat._id || tenant.flat,
+      tenant: tenant._id,
+      includeInRent: true,
+      addEveryMonth: true,
+    }).lean();
+
+    const totalExpenses = recurringExpenses.reduce(
+      (sum, exp) => sum + (exp.amount || 0),
+      0
+    );
+
+    const totalPayable = tenant.rentAmount + totalExpenses;
+
     rent = await Rent.create({
       tenant: tenant._id,
       flat: tenant.flat._id || tenant.flat,
-      building: tenant.building,
-      owner: tenant.owner,
-      manager: tenant.manager || null,
+      building: tenant.building._id || tenant.building,
+      owner: tenant.owner._id || tenant.owner,
+      manager: tenant.manager?._id || tenant.manager || null,
+      // Denormalized fields for historical accuracy
+      flatNumber: flatDoc?.flatNumber || null,
+      buildingName: buildingDoc?.buildingName || null,
       ...period,
       baseRent: tenant.rentAmount,
       previousBalance: 0,
-      expenses: 0,
+      expenses: totalExpenses, // Auto-populated from FlatExpense
       totalPaid: 0,
-      totalPayable: tenant.rentAmount,
-      remainingBalance: tenant.rentAmount,
+      totalPayable: totalPayable, // baseRent + expenses
+      remainingBalance: totalPayable,
       paymentStatus: "Pending",
+      status: "Active",
     });
   }
 
@@ -107,6 +134,9 @@ export const ensureCurrentRentHttp = async (req, res) => {
 
 /* ============================================================
    💰 Add Payment API
+   
+   Note: Payment.pre('save') hook handles updating rent totals,
+   so we don't duplicate that logic here.
 ============================================================ */
 const addPayment = async (req, res) => {
   try {
@@ -132,12 +162,42 @@ const addPayment = async (req, res) => {
       rent = await ensureCurrentRent(tenantId, paymentDate || new Date());
     }
 
-    // ✅ IMPORTANT VALIDATION (your missing logic)
+    // ✅ IMPORTANT VALIDATION
     if (String(rent.tenant) !== String(tenantId)) {
       return res
         .status(400)
         .json(ApiResponse.error("This rent does not belong to the given tenant."));
     }
+
+    // ✅ Check rent is active
+    if (rent.status !== "Active") {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Cannot add payment to cancelled or archived rent."));
+    }
+
+    // ============================================================
+    // 🔒 PAYMENT DATE VALIDATION (Commented out for future use)
+    // Uncomment when ready to enforce payment date restrictions
+    // ============================================================
+    // const parsedPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
+    // 
+    // // Validation 1: Payment date cannot be before rent start date
+    // if (parsedPaymentDate < rent.rentStartDate) {
+    //   return res
+    //     .status(400)
+    //     .json(ApiResponse.error("Payment date cannot be before the rent period start date."));
+    // }
+    // 
+    // // Validation 2: Payment date cannot be more than 7 days in the future
+    // const maxFutureDate = new Date();
+    // maxFutureDate.setDate(maxFutureDate.getDate() + 7);
+    // if (parsedPaymentDate > maxFutureDate) {
+    //   return res
+    //     .status(400)
+    //     .json(ApiResponse.error("Payment date cannot be more than 7 days in the future."));
+    // }
+    // ============================================================
 
     // Authorization checks
     const user = req.user;
@@ -150,7 +210,7 @@ const addPayment = async (req, res) => {
       return res.status(403).json(ApiResponse.error("Not authorized"));
     }
 
-    // Create payment
+    // Create payment - the Payment.pre('save') hook will update rent totals
     const payment = await Payment.create({
       rent: rent._id,
       tenant: rent.tenant,
@@ -166,27 +226,27 @@ const addPayment = async (req, res) => {
       receivedBy: isOwner ? "Owner" : "Manager",
     });
 
-    // Update rent
-    rent.totalPaid += Number(amount);
-    rent.remainingBalance = Math.max(0, rent.totalPayable - rent.totalPaid);
-    rent.paymentStatus =
-      rent.remainingBalance <= 0 ? "Paid" : "Partially Paid";
-
-    await rent.save();
+    // Note: We removed the duplicate rent update logic here.
+    // Payment.pre('save') hook now handles:
+    // - rent.totalPaid += amount
+    // - rent.remainingBalance calculation
+    // - rent.paymentStatus update
+    // - rent.lastPaymentDate update
+    // - rent.payments.push(paymentId)
 
     const updatedRent = await Rent.findById(rent._id).populate("payments");
 
     // 📱 Send push notification for rent payment received
     try {
-      const flat = await FlatModel.findById(rent.flat).select("flatNumber owner manager").lean();
-      if (flat) {
-        await notifyRentPaymentReceived(
-          rent.owner,
-          rent.manager,
-          flat.flatNumber,
-          Number(amount)
-        );
-      }
+      const flatNumber = updatedRent.flatNumber ||
+        (await FlatModel.findById(rent.flat).select("flatNumber").lean())?.flatNumber || "Unknown";
+
+      await notifyRentPaymentReceived(
+        rent.owner,
+        rent.manager,
+        flatNumber,
+        Number(amount)
+      );
     } catch (notifyErr) {
       console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
     }
@@ -207,64 +267,127 @@ const addPayment = async (req, res) => {
 
 /* ============================================================
    🔁 Generate Next Month Rent
+   
+   Features:
+   - Carries forward unpaid balance from previous month
+   - Utilizes carryForward (advance) amounts from previous payments
 ============================================================ */
 export const generateNextMonthRent = async (req, res) => {
   try {
     const { tenantId } = req.params;
     const baseDate = req.body.baseDate || new Date();
-    const tenant = await Tenant.findById(tenantId).exec();
+    const tenant = await Tenant.findById(tenantId)
+      .populate("flat building")
+      .exec();
 
     if (!tenant)
       return res.status(404).json(ApiResponse.error("Tenant not found"));
+
+    if (!tenant.flat)
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
 
     // ✅ Calculate next period
     const currentPeriod = makePeriod(tenant, baseDate);
     const nextStart = moment(currentPeriod.rentStartDate).add(1, "month").toDate();
     const nextPeriod = makePeriod(tenant, nextStart);
 
-    // Prevent duplicates
+    // Prevent duplicates - only check Active rents
     const existingRent = await Rent.findOne({
       tenant: tenantId,
+      flat: tenant.flat._id || tenant.flat,
       month: nextPeriod.month,
       year: nextPeriod.year,
+      status: "Active",
     });
     if (existingRent)
       return res
         .status(200)
         .json(ApiResponse.success("Next month's rent already exists", existingRent));
 
-    // ✅ Carry forward unpaid / adjust advance
+    // ✅ Carry forward unpaid balance from last month
     const lastMonth = moment(nextStart).subtract(1, "month");
     const lastRent = await Rent.findOne({
       tenant: tenantId,
+      flat: tenant.flat._id || tenant.flat,
       month: lastMonth.format("MMMM"),
       year: lastMonth.year(),
+      status: "Active",
     });
 
     let previousBalance = 0;
     let adjustedBaseRent = tenant.rentAmount;
 
     if (lastRent) {
-      if (lastRent.remainingBalance > 0)
+      if (lastRent.remainingBalance > 0) {
         previousBalance = lastRent.remainingBalance;
+      }
     }
 
+    // ✅ Check for advance payments (carryForward amounts) from all previous payments
+    const advancePayments = await Payment.find({
+      tenant: tenantId,
+      carryForwardAmount: { $gt: 0 },
+    }).lean();
+
+    const totalAdvance = advancePayments.reduce(
+      (sum, p) => sum + (p.carryForwardAmount || 0),
+      0
+    );
+
+    // Get flat and building details for denormalization
+    const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
+    const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+
+    // ✅ Calculate recurring expenses for this flat/tenant
+    const recurringExpenses = await FlatExpense.find({
+      flat: tenant.flat._id || tenant.flat,
+      tenant: tenant._id,
+      includeInRent: true,
+      addEveryMonth: true,
+    }).lean();
+
+    const totalExpenses = recurringExpenses.reduce(
+      (sum, exp) => sum + (exp.amount || 0),
+      0
+    );
+
     // ✅ Create next month rent
+    const totalPayable = adjustedBaseRent + previousBalance + totalExpenses;
+    const initialTotalPaid = Math.min(totalAdvance, totalPayable); // Apply advance to this rent
+    const initialRemainingBalance = totalPayable - initialTotalPaid;
+
     const newRent = await Rent.create({
       tenant: tenant._id,
-      flat: tenant.flat,
-      building: tenant.building,
+      flat: tenant.flat._id || tenant.flat,
+      building: tenant.building._id || tenant.building,
       owner: tenant.owner,
       manager: tenant.manager || null,
+      // Denormalized fields
+      flatNumber: flatDoc?.flatNumber || null,
+      buildingName: buildingDoc?.buildingName || null,
       ...nextPeriod,
       baseRent: adjustedBaseRent,
       previousBalance,
-      expenses: 0,
-      totalPaid: 0,
-      totalPayable: adjustedBaseRent + previousBalance,
-      remainingBalance: adjustedBaseRent + previousBalance,
-      paymentStatus: "Pending",
+      expenses: totalExpenses, // Auto-populated from FlatExpense
+      totalPaid: initialTotalPaid, // Apply advance payment
+      totalPayable,
+      remainingBalance: initialRemainingBalance,
+      paymentStatus: initialRemainingBalance <= 0 ? "Paid" : (initialTotalPaid > 0 ? "Partially Paid" : "Pending"),
+      status: "Active",
     });
+
+    // ✅ Clear used carryForward amounts
+    if (totalAdvance > 0 && initialTotalPaid > 0) {
+      let remainingToDeduct = initialTotalPaid;
+      for (const payment of advancePayments) {
+        if (remainingToDeduct <= 0) break;
+        const deductAmount = Math.min(payment.carryForwardAmount, remainingToDeduct);
+        await Payment.findByIdAndUpdate(payment._id, {
+          $inc: { carryForwardAmount: -deductAmount },
+        });
+        remainingToDeduct -= deductAmount;
+      }
+    }
 
     return res
       .status(201)

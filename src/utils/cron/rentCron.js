@@ -239,5 +239,42 @@ export function startRentCron() {
   }, { timezone: "Asia/Kolkata" });
 
   console.log("🕒 Upcoming rent reminder cron scheduled (runs at 9:30 AM IST daily, 5 days before due)");
+
+  // ============================================
+  // ⚠️ Auto-Update Overdue Status
+  // Runs daily at midnight IST
+  // Updates payment status to "Overdue" for rent records where due date has passed
+  // ============================================
+  cron.schedule("0 0 * * *", async () => {
+    try {
+      const now = moment().tz("Asia/Kolkata");
+      console.log(`⏰ [Cron] Overdue status update check started at ${now.format("YYYY-MM-DD HH:mm:ss")}`);
+
+      // Find and update all rent records where:
+      // - Due date has passed (< today)
+      // - Payment status is still Pending or Partially Paid
+      // - Status is Active
+      const overdueResult = await Rent.updateMany(
+        {
+          rentDueDate: { $lt: now.toDate() },
+          paymentStatus: { $in: ["Pending", "Partially Paid"] },
+          status: "Active",
+        },
+        {
+          $set: { paymentStatus: "Overdue" },
+        }
+      );
+
+      if (overdueResult.modifiedCount > 0) {
+        console.log(`⚠️  [Cron] Updated ${overdueResult.modifiedCount} rent record(s) to Overdue status`);
+      } else {
+        console.log("ℹ️  [Cron] No rent records needed overdue status update");
+      }
+    } catch (err) {
+      console.error("❌ [Cron] Overdue status update cron failed:", err);
+    }
+  }, { timezone: "Asia/Kolkata" });
+
+  console.log("🕒 Overdue status update cron scheduled (runs at midnight IST daily)");
 }
 
