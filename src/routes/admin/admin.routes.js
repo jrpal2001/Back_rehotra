@@ -39,6 +39,7 @@ router.get("/tenant/flat-details/:tenantId", adminDashboardController.getTenantF
 router.get("/service-provider/:id", adminDashboardController.getServiceProviderDetailsById);
 router.get("/tolet-flats", adminDashboardController.getAllToletFlatsForAdmin);
 router.get("/tolet-flats/:flatId", adminDashboardController.getToletFlatDetailsForAdmin);
+router.get("/buildings", adminDashboardController.getAllBuildingsForAdmin);
 
 // download requests
 router.get("/download/requests", download.adminGetAllDownloadRequests);

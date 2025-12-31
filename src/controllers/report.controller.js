@@ -1385,7 +1385,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       .sort({ paymentDate: -1 })
       .lean();
 
-    // 8️⃣ Fetch expenses
+    // 8️⃣ Fetch expenses with serviceType
     const expenses = await FlatExpense.find({
       tenant: user._id,
       createdAt: { $gte: startDate, $lte: endDate },
@@ -1395,52 +1395,134 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1 })
       .lean();
 
-    // 9️⃣ Calculate overall summary
+    // Format expenses with serviceType and other details
+    const formattedExpenses = expenses.map((expense) => ({
+      _id: expense._id,
+      serviceType: expense.serviceType,
+      amount: expense.amount,
+      date: expense.createdAt,
+      includeInRent: expense.includeInRent,
+      remark: expense.remark || "",
+      flat: expense.flat,
+      building: expense.building,
+      status: expense.includeInRent ? "Included in Rent" : "Paid",
+    }));
+
+    // 9️⃣ Calculate yearly payment statistics (on-time vs late)
+    let onTimePayments = 0;
+    let latePayments = 0;
+
+    rentRecords.forEach((rent) => {
+      if (rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid") {
+        // Check if payment was made after due date
+        if (rent.lastPaymentDate && rent.rentDueDate) {
+          const paymentDate = new Date(rent.lastPaymentDate);
+          const dueDate = new Date(rent.rentDueDate);
+          if (paymentDate <= dueDate) {
+            onTimePayments++;
+          } else {
+            latePayments++;
+          }
+        } else if (rent.delayDays && rent.delayDays > 0) {
+          latePayments++;
+        } else {
+          onTimePayments++;
+        }
+      }
+    });
+
+    // 🔟 Calculate overall summary
     const totalBaseRent = rentRecords.reduce((sum, rent) => sum + (rent.baseRent || 0), 0);
     const totalExpensesAmount = rentRecords.reduce((sum, rent) => sum + (rent.expenses || 0), 0);
     const totalPayable = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
     const totalPaid = rentRecords.reduce((sum, rent) => sum + (rent.totalPaid || 0), 0);
     const remainingBalance = rentRecords.reduce((sum, rent) => sum + (rent.remainingBalance || 0), 0);
     const totalPaymentsAmount = payments.reduce((sum, payment) => sum + (payment.amount || 0), 0);
+    const totalServiceCharges = formattedExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
 
-    // 🔟 If only year selected, group rent by month
+    // 1️⃣1️⃣ If only year selected, group rent by month
     let monthlyBreakdown = null;
     if (!requestedMonth) {
       monthlyBreakdown = validMonths.map((month) => {
         const monthRents = rentRecords.filter((r) => r.month === month);
         const monthPayments = payments.filter((p) => p.rent?.month === month);
-        const monthExpenses = expenses.filter((e) => {
-          const expMonth = new Date(e.createdAt).toLocaleString('en-US', { month: 'long' });
+        const monthExpenses = formattedExpenses.filter((e) => {
+          const expMonth = new Date(e.date).toLocaleString('en-US', { month: 'long' });
           return expMonth === month;
         });
 
+        // Calculate payment status for the month
+        let monthPaymentStatus = "No Records";
+        let isLatePayment = false;
+
+        if (monthRents.length > 0) {
+          const paidRents = monthRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Partially Paid");
+          if (paidRents.length > 0) {
+            // Check if any payment was late
+            isLatePayment = paidRents.some(r => {
+              if (r.lastPaymentDate && r.rentDueDate) {
+                return new Date(r.lastPaymentDate) > new Date(r.rentDueDate);
+              }
+              return r.delayDays && r.delayDays > 0;
+            });
+            monthPaymentStatus = isLatePayment ? "Late Payment" : "On Time";
+          } else {
+            monthPaymentStatus = monthRents[0].paymentStatus;
+          }
+        }
+
         return {
           month,
+          year: requestedYear,
+          rentPayment: monthRents.length > 0 ? {
+            rentAmount: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
+            dueDate: monthRents[0]?.rentDueDate || null,
+            paidDate: monthRents[0]?.lastPaymentDate || null,
+            paymentMode: monthPayments.length > 0 ? monthPayments[0].paymentMethod : null,
+            paymentStatus: monthPaymentStatus,
+            isLatePayment,
+          } : null,
+          services: monthExpenses.map((e) => ({
+            serviceType: e.serviceType,
+            amount: e.amount,
+            date: e.date,
+            status: e.status,
+            remark: e.remark,
+          })),
           rentRecords: monthRents,
           payments: monthPayments,
           expenses: monthExpenses,
           summary: {
             baseRent: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
             expenses: monthRents.reduce((sum, r) => sum + (r.expenses || 0), 0),
+            serviceCharges: monthExpenses.reduce((sum, e) => sum + (e.amount || 0), 0),
             totalPayable: monthRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0),
             totalPaid: monthRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0),
             remainingBalance: monthRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),
-            paymentStatus: monthRents.length > 0 ? monthRents[0].paymentStatus : "No Records",
+            paymentStatus: monthPaymentStatus,
           },
         };
       }).filter((m) => m.rentRecords.length > 0 || m.payments.length > 0 || m.expenses.length > 0);
     }
 
-    // 1️⃣1️⃣ Prepare response
+    // 1️⃣2️⃣ Prepare response
     const response = {
       tenant,
       filter: {
         month: requestedMonth || "All Months",
         year: requestedYear,
       },
+      // Yearly payment statistics (shows when viewing all months)
+      yearlyStats: !requestedMonth ? {
+        year: requestedYear,
+        onTimePayments,
+        latePayments,
+        totalPaymentsCount: onTimePayments + latePayments,
+      } : undefined,
       summary: {
         totalBaseRent,
         totalExpenses: totalExpensesAmount,
+        totalServiceCharges,
         totalPayable,
         totalPaid,
         remainingBalance,
@@ -1448,13 +1530,15 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         totalRentRecords: rentRecords.length,
         totalPaymentRecords: payments.length,
         totalExpenseRecords: expenses.length,
+        onTimePayments: !requestedMonth ? onTimePayments : undefined,
+        latePayments: !requestedMonth ? latePayments : undefined,
       },
       // If month selected, show flat list; if only year, show monthly breakdown
       ...(requestedMonth
         ? {
           rentDetails: rentRecords,
           paymentDetails: payments,
-          expenseDetails: expenses,
+          expenseDetails: formattedExpenses,
         }
         : {
           monthlyBreakdown,

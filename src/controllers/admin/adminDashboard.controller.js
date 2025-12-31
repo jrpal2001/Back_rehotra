@@ -2280,8 +2280,10 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    // Build query for flats with tolet: true
-    let flatQuery = { tolet: true };
+    // Build query for flats with isAvailable: true (empty flats)
+    // NOTE: tolet: true requirement commented out to show ALL empty flats
+    // let flatQuery = { tolet: true, isAvailable: true };
+    let flatQuery = { isAvailable: true };
     const orConditions = [];
 
     // Alphabet letter filter (A-Z)
@@ -2427,6 +2429,197 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
   }
 });
 
+const getAllBuildingsForAdmin = asyncHandler(async (req, res) => {
+  try {
+    const { search = "", page = 1, limit = 10, isOccupied } = req.query;
+
+    const currentPage = parseInt(page);
+    const perPage = parseInt(limit);
+    const searchTrimmed = search.trim();
+
+    let matchStage = {};
+
+    // Filter by occupied status if provided (optional)
+    // You can add more filters here if needed
+
+    if (searchTrimmed) {
+      matchStage.$or = [
+        { buildingName: { $regex: searchTrimmed, $options: "i" } },
+        { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
+        { buildingCity: { $regex: searchTrimmed, $options: "i" } },
+      ];
+    }
+
+    const pipeline = [
+      { $match: matchStage },
+
+      // Lookup Owner
+      {
+        $lookup: {
+          from: "users",
+          localField: "owner",
+          foreignField: "_id",
+          as: "ownerData",
+        },
+      },
+      {
+        $addFields: {
+          ownerName: { $arrayElemAt: ["$ownerData.fullName", 0] },
+          ownerPhone: { $arrayElemAt: ["$ownerData.phone", 0] },
+        },
+      },
+
+      // Search by Owner Info as well
+      ...(searchTrimmed
+        ? [
+          {
+            $match: {
+              $or: [
+                { buildingName: { $regex: searchTrimmed, $options: "i" } },
+                { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
+                { buildingCity: { $regex: searchTrimmed, $options: "i" } },
+                { ownerName: { $regex: searchTrimmed, $options: "i" } },
+                { ownerPhone: { $regex: searchTrimmed, $options: "i" } },
+              ],
+            },
+          },
+        ]
+        : []),
+
+      // Lookup Flats to calculate stats dynamically (optional, depends on if saved stats are reliable)
+      {
+        $lookup: {
+          from: "flats",
+          localField: "_id",
+          foreignField: "building",
+          as: "flats",
+        },
+      },
+      {
+        $addFields: {
+          totalUnits: { $size: "$flats" },
+          occupiedUnits: {
+            $size: {
+              $filter: {
+                input: "$flats",
+                as: "flat",
+                cond: { $eq: ["$$flat.isAvailable", false] },
+              },
+            },
+          },
+          emptyUnits: {
+            $size: {
+              $filter: {
+                input: "$flats",
+                as: "flat",
+                cond: { $eq: ["$$flat.isAvailable", true] },
+              },
+            },
+          },
+        },
+      },
+      {
+        $addFields: {
+          occupiedPercent: {
+            $cond: {
+              if: { $gt: ["$totalUnits", 0] },
+              then: {
+                $round: [{ $multiply: [{ $divide: ["$occupiedUnits", "$totalUnits"] }, 100] }, 1],
+              },
+              else: 0,
+            },
+          },
+        },
+      },
+
+      // Project
+      {
+        $project: {
+          _id: 1,
+          buildingName: 1,
+          buildingAddress: 1,
+          buildingImage: 1,
+          ownerName: 1,
+          ownerPhone: 1,
+          totalUnits: 1,
+          occupiedUnits: 1,
+          emptyUnits: 1,
+          occupiedPercent: 1,
+          createdAt: 1,
+        },
+      },
+
+      { $sort: { createdAt: -1 } },
+      { $skip: (currentPage - 1) * perPage },
+      { $limit: perPage },
+    ];
+
+    const buildings = await Building.aggregate(pipeline);
+
+    // Count Total
+    // Note: Use a separate aggregation for count to be accurate with search
+    const countPipeline = [
+      { $match: matchStage },
+      {
+        $lookup: {
+          from: "users",
+          localField: "owner",
+          foreignField: "_id",
+          as: "ownerData",
+        },
+      },
+      {
+        $addFields: {
+          ownerName: { $arrayElemAt: ["$ownerData.fullName", 0] },
+          ownerPhone: { $arrayElemAt: ["$ownerData.phone", 0] },
+        },
+      },
+      ...(searchTrimmed
+        ? [
+          {
+            $match: {
+              $or: [
+                { buildingName: { $regex: searchTrimmed, $options: "i" } },
+                { ownerName: { $regex: searchTrimmed, $options: "i" } },
+                // Simplified search for count
+              ],
+            },
+          },
+        ]
+        : []),
+      { $count: "total" },
+    ];
+
+    const totalResult = await Building.aggregate(countPipeline);
+    const total = totalResult[0]?.total || 0;
+
+    // Transform for frontend consistency (matching BuildingRecordApi format mostly)
+    const formattedBuildings = buildings.map((b) => ({
+      buildingId: b._id,
+      name: b.buildingName,
+      address: b.buildingAddress,
+      image: b.buildingImage || "",
+      totalUnits: b.totalUnits,
+      occupiedUnits: b.occupiedUnits,
+      emptyUnits: b.emptyUnits,
+      occupiedPercent: b.occupiedPercent,
+      ownerName: b.ownerName, // Extra field helpful for admin
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(formattedBuildings, "All buildings fetched successfully", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages: Math.ceil(total / perPage),
+      })
+    );
+  } catch (error) {
+    console.error("❌ Error in getAllBuildingsForAdmin:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch buildings", error.message));
+  }
+});
+
 export const adminDashboardController = {
   adminDashboard,
   verifyServiceProvider,
@@ -2434,17 +2627,18 @@ export const adminDashboardController = {
   getAllOwnersForAdmin,
   getAllManagersForAdmin,
   getAllTenantsForAdmin,
-  getAllServiceProviders,
-  getAllSellPropertiesForAdmin,
-  getOwnerBuildings,
   getOwnerProfile,
-  getBuildingDetailsForAdmin,
-  getManagerProfileForAdmin,
+  getOwnerBuildings,
   getAssignedBuildingsForManager,
   getBuildingDetailsForManagerAdmin,
+  getAllServiceProviders,
+  getServiceProviderDetailsById,
+  getAllSellPropertiesForAdmin,
+  getManagerProfileForAdmin,
   getTenantInfoById,
   getTenantFlatDetailsForAdmin,
-  getServiceProviderDetailsById,
+  getBuildingDetailsForAdmin,
   getAllToletFlatsForAdmin,
   getToletFlatDetailsForAdmin,
+  getAllBuildingsForAdmin,
 };
