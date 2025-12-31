@@ -1177,6 +1177,119 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * @desc    Get details of a single sell property (Land or Building) for Admin
+ * @route   GET /api/admin/sell/details/:propertyId
+ * @access  Admin only
+ */
+const getSellPropertyDetailsForAdmin = asyncHandler(async (req, res) => {
+  try {
+    const { propertyId } = req.params;
+
+    if (!propertyId || !mongoose.Types.ObjectId.isValid(propertyId)) {
+      return res.status(400).json(ApiResponse.error("Invalid property ID"));
+    }
+
+    // Try to find in LandSell first
+    let property = await LandSell.findById(propertyId).lean();
+    let propertyType = "land";
+
+    if (!property) {
+      // Try BuildingSale
+      property = await BuildingSale.findById(propertyId)
+        .populate({
+          path: "building",
+          select: "buildingName address city state pinCode buildingImage amenities nearbyLandmarks totalFloors floorData",
+        })
+        .lean();
+      propertyType = "building";
+    }
+
+    if (!property) {
+      return res.status(404).json(ApiResponse.error("Property not found"));
+    }
+
+    let responseData;
+
+    if (propertyType === "land") {
+      responseData = {
+        id: property._id,
+        type: "land",
+        propertyType: property.propertyType || "Land",
+        property: {
+          name: property.propertyName || "Unnamed Land",
+          address: property.address || "",
+          city: property.city || "",
+          state: property.state || "",
+          pinCode: property.pinCode || "",
+          images: property.propertyImages || [],
+        },
+        details: {
+          totalAreaSqft: property.totalAreaSqft,
+          pricePerSqft: property.pricePerSqft,
+          totalPrice: property.totalPrice,
+          roadWidth: property.roadWidth,
+          facing: property.facing,
+          boundaryWall: property.boundaryWall,
+          waterSupply: property.waterSupply,
+          electricityConnection: property.electricityConnection,
+          legalClearance: property.legalClearance,
+          landType: property.landType,
+        },
+        owner: {
+          name: property.ownerName || "",
+          phone: property.ownerPhone || "",
+          email: property.ownerEmail || "",
+        },
+        propertyStatus: property.status || "Available",
+        listedDate: property.listedDate,
+        lastUpdated: property.lastUpdated || property.updatedAt,
+      };
+    } else {
+      // Building type
+      const building = property.building || {};
+      responseData = {
+        id: property._id,
+        type: "building",
+        propertyType: property.propertyType || "Building",
+        property: {
+          name: building.buildingName || property.buildingName || "Unnamed Building",
+          address: building.address || property.address || "",
+          city: building.city || property.city || "",
+          state: building.state || property.state || "",
+          pinCode: building.pinCode || property.pinCode || "",
+          images: building.buildingImage ? (Array.isArray(building.buildingImage) ? building.buildingImage : [building.buildingImage]) : (property.propertyImages || []),
+        },
+        overview: {
+          carpetArea: property.carpetArea,
+          builtUpArea: property.builtUpArea,
+          totalPrice: property.totalPrice,
+          maintenanceCharges: property.maintenanceCharges,
+          facing: property.facing,
+          furnishingStatus: property.furnishingStatus,
+        },
+        amenities: building.amenities || property.amenities || [],
+        nearbyLandmarks: building.nearbyLandmarks || property.nearbyLandmarks || [],
+        floorData: building.floorData || [],
+        owner: {
+          name: property.ownerName || "",
+          phone: property.ownerPhone || "",
+          email: property.ownerEmail || "",
+        },
+        propertyStatus: property.status || "Available",
+        listedDate: property.listedDate,
+        lastUpdated: property.lastUpdated || property.updatedAt,
+      };
+    }
+
+    return res.json(ApiResponse.success(responseData, "Property details fetched successfully"));
+  } catch (error) {
+    console.error("❌ Error getSellPropertyDetailsForAdmin:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch property details", error.message));
+  }
+});
+
+
 const getOwnerBuildings = asyncHandler(async (req, res) => {
   try {
     const { ownerId } = req.params;
@@ -2634,6 +2747,7 @@ export const adminDashboardController = {
   getAllServiceProviders,
   getServiceProviderDetailsById,
   getAllSellPropertiesForAdmin,
+  getSellPropertyDetailsForAdmin,
   getManagerProfileForAdmin,
   getTenantInfoById,
   getTenantFlatDetailsForAdmin,

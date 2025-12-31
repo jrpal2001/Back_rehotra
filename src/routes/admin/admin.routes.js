@@ -27,6 +27,7 @@ router.get("/managers", adminDashboardController.getAllManagersForAdmin);
 router.get("/tenants", adminDashboardController.getAllTenantsForAdmin);
 router.get("/service-providers", adminDashboardController.getAllServiceProviders);
 router.get("/sell/properties", adminDashboardController.getAllSellPropertiesForAdmin);
+router.get("/sell/details/:propertyId", adminDashboardController.getSellPropertyDetailsForAdmin);
 router.get("/owner/profile/:ownerId", adminDashboardController.getOwnerProfile);
 router.get("/manager/profile/:managerId", adminDashboardController.getManagerProfileForAdmin);
 router.get("/tenant/profile/:tenantId", adminDashboardController.getTenantInfoById);
