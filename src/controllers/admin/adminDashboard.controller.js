@@ -1183,8 +1183,8 @@ const getAllSellPropertiesForAdmin = asyncHandler(async (req, res) => {
  * @access  Admin only
  */
 const getSellPropertyDetailsForAdmin = asyncHandler(async (req, res) => {
- 
-  
+
+
   try {
     const { propertyId } = req.params;
 
@@ -1197,13 +1197,8 @@ const getSellPropertyDetailsForAdmin = asyncHandler(async (req, res) => {
     let propertyType = "land";
 
     if (!property) {
-      // Try BuildingSale
-      property = await BuildingSale.findById(propertyId)
-        .populate({
-          path: "building",
-          select: "buildingName address city state pinCode buildingImage amenities nearbyLandmarks totalFloors floorData",
-        })
-        .lean();
+      // Try BuildingSale - data is stored directly, no populate needed
+      property = await BuildingSale.findById(propertyId).lean();
       propertyType = "building";
     }
 
@@ -1213,79 +1208,69 @@ const getSellPropertyDetailsForAdmin = asyncHandler(async (req, res) => {
 
     let responseData;
 
+
     if (propertyType === "land") {
+      // Land type - return flat structure matching frontend LandPropertyDetails type
       responseData = {
-        id: property._id,
         type: "land",
+        _id: property._id,
+        listedBy: property.listedBy,
+        propertyName: property.propertyName || "Unnamed Land",
         propertyType: property.propertyType || "Land",
-        property: {
-          name: property.propertyName || "Unnamed Land",
-          address: property.address || "",
-          city: property.city || "",
-          state: property.state || "",
-          pinCode: property.pinCode || "",
-          images: property.propertyImages || [],
-        },
-        details: {
-          totalAreaSqft: property.totalAreaSqft,
-          pricePerSqft: property.pricePerSqft,
-          totalPrice: property.totalPrice,
-          roadWidth: property.roadWidth,
-          facing: property.facing,
-          boundaryWall: property.boundaryWall,
-          waterSupply: property.waterSupply,
-          electricityConnection: property.electricityConnection,
-          legalClearance: property.legalClearance,
-          landType: property.landType,
-        },
-        owner: {
-          name: property.ownerName || "",
-          phone: property.ownerPhone || "",
-          email: property.ownerEmail || "",
-        },
-        propertyStatus: property.status || "Available",
+        address: property.address || "",
+        city: property.city || "",
+        state: property.state || "",
+        pinCode: property.pinCode || "",
+        location: property.location || "",
+        propertyLength: property.propertyLength || 0,
+        propertyWidth: property.propertyWidth || 0,
+        totalAreaSqft: property.totalAreaSqft || 0,
+        pricePerSqft: property.pricePerSqft || 0,
+        totalPrice: property.totalPrice || 0,
+        propertyDirection: property.propertyDirection || "",
+        propertyImages: property.propertyImages || [],
+        nearbyLandmarks: property.nearbyLandmarks || [],
+        additionalDetails: property.additionalDetails || "",
+        ownerName: property.ownerName || "",
+        ownerPhone: property.ownerPhone || "",
+        propertyStatus: property.propertyStatus || "Available",
         listedDate: property.listedDate,
         lastUpdated: property.lastUpdated || property.updatedAt,
       };
     } else {
-      // Building type
-      const building = property.building || {};
+      // Building type - return flat structure matching frontend BuildingPropertyDetails type
       responseData = {
-        id: property._id,
         type: "building",
-        propertyType: property.propertyType || "Building",
-        property: {
-          name: building.buildingName || property.buildingName || "Unnamed Building",
-          address: building.address || property.address || "",
-          city: building.city || property.city || "",
-          state: building.state || property.state || "",
-          pinCode: building.pinCode || property.pinCode || "",
-          images: building.buildingImage ? (Array.isArray(building.buildingImage) ? building.buildingImage : [building.buildingImage]) : (property.propertyImages || []),
-        },
-        overview: {
-          carpetArea: property.carpetArea,
-          builtUpArea: property.builtUpArea,
-          totalPrice: property.totalPrice,
-          maintenanceCharges: property.maintenanceCharges,
-          facing: property.facing,
-          furnishingStatus: property.furnishingStatus,
-        },
-        amenities: building.amenities || property.amenities || [],
-        nearbyLandmarks: building.nearbyLandmarks || property.nearbyLandmarks || [],
-        floorData: building.floorData || [],
-        owner: {
-          name: property.ownerName || "",
-          phone: property.ownerPhone || "",
-          email: property.ownerEmail || "",
-        },
-        propertyStatus: property.status || "Available",
+        _id: property._id,
+        listedBy: property.listedBy,
+        listedByRole: property.listedByRole || "Owner",
+        buildingName: property.buildingName,
+        totalFloors: property.totalFloors,
+        floorWiseFlats: property.floorWiseFlats || [],
+        address: property.address,
+        city: property.city,
+        state: property.state,
+        pinCode: property.pinCode,
+        location: property.location || "",
+        carpetAreaSqft: property.carpetAreaSqft || 0,
+        builtUpAreaSqft: property.builtUpAreaSqft || 0,
+        propertyDirection: property.propertyDirection || "",
+        expectedPrice: property.expectedPrice || 0,
+        monthlyMaintenanceCharge: property.monthlyMaintenanceCharge || 0,
+        furnishing: property.furnishing || "Unfurnished",
+        propertyImages: property.propertyImages || [],
+        nearbyLandmarks: property.nearbyLandmarks || [],
+        amenities: property.amenities || {},
+        ownerName: property.ownerName || "",
+        ownerPhone: property.ownerPhone || "",
+        propertyStatus: property.propertyStatus || "Available",
         listedDate: property.listedDate,
         lastUpdated: property.lastUpdated || property.updatedAt,
       };
     }
 
     return res.json(ApiResponse.success(responseData, "Property details fetched successfully"));
-    
+
   } catch (error) {
     console.error("❌ Error getSellPropertyDetailsForAdmin:", error);
     return res.status(500).json(ApiResponse.error("Failed to fetch property details", error.message));
