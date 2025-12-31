@@ -1348,7 +1348,7 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
             dob: owner.dateOfBirth ? owner.dateOfBirth : "",
             gender: safe(owner.gender),
             religion: safe(owner.religion),
-            profession: safe(owner.profession),
+            profession: safe(owner.occupation),
             education: safe(owner.education),
             address: safe(owner.address),
 
