@@ -623,120 +623,122 @@ const getProperty = asyncHandler(async (req, res) => {
   });
 });
 
-const getPropertyById = asyncHandler(async (req, res) => {
-  console.log("jdfnjn");
+// const getPropertyById = asyncHandler(async (req, res) => {
+//   console.log("jdfnjn");
   
-  try {
-    const { id } = req.params;
+//   try {
+//     const { id } = req.params;
 
-    // Validate Mongo ID
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json(ApiResponse.error("Invalid property ID"));
-    }
+//     // Validate Mongo ID
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json(ApiResponse.error("Invalid property ID"));
+//     }
 
-    // Get user location from query params (optional)
-    const latitude = parseFloat(req.query.latitude) || null;
-    const longitude = parseFloat(req.query.longitude) || null;
+//     // Get user location from query params (optional)
+//     const latitude = parseFloat(req.query.latitude) || null;
+//     const longitude = parseFloat(req.query.longitude) || null;
 
-    // Haversine formula to calculate distance in km
-    const calculateDistance = (lat1, lon1, lat2, lon2) => {
-      if (!lat1 || !lon1 || !lat2 || !lon2) return null;
+//     // Haversine formula to calculate distance in km
+//     const calculateDistance = (lat1, lon1, lat2, lon2) => {
+//       if (!lat1 || !lon1 || !lat2 || !lon2) return null;
 
-      const toRad = (value) => (value * Math.PI) / 180;
-      const R = 6371; // Earth's radius in km
+//       const toRad = (value) => (value * Math.PI) / 180;
+//       const R = 6371; // Earth's radius in km
 
-      const dLat = toRad(lat2 - lat1);
-      const dLon = toRad(lon2 - lon1);
+//       const dLat = toRad(lat2 - lat1);
+//       const dLon = toRad(lon2 - lon1);
 
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+//       const a =
+//         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+//         Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+//         Math.sin(dLon / 2) * Math.sin(dLon / 2);
 
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      return Math.round(R * c * 100) / 100; // Round to 2 decimal places
-    };
+//       const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+//       return Math.round(R * c * 100) / 100; // Round to 2 decimal places
+//     };
 
-    // Parse location string "lat,lon" to coordinates
-    const parseLocation = (locationStr) => {
-      if (!locationStr || typeof locationStr !== "string") return null;
-      const parts = locationStr.split(",").map((s) => parseFloat(s.trim()));
-      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-        return { latitude: parts[0], longitude: parts[1] };
-      }
-      return null;
-    };
+//     // Parse location string "lat,lon" to coordinates
+//     const parseLocation = (locationStr) => {
+//       if (!locationStr || typeof locationStr !== "string") return null;
+//       const parts = locationStr.split(",").map((s) => parseFloat(s.trim()));
+//       if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+//         return { latitude: parts[0], longitude: parts[1] };
+//       }
+//       return null;
+//     };
 
-    // 🔍 Try to find as LandSell
-    let property = await LandSell.findById(id);
+//     // 🔍 Try to find as LandSell
+//     let property = await LandSell.findById(id);
 
-    if (property) {
-      const propertyObj = property.toObject();
-      const coords = parseLocation(propertyObj.location);
-      let distanceKm = null;
+//     if (property) {
+//       const propertyObj = property.toObject();
+//       const coords = parseLocation(propertyObj.location);
+//       let distanceKm = null;
 
-      if (latitude && longitude && coords) {
-        distanceKm = calculateDistance(
-          latitude,
-          longitude,
-          coords.latitude,
-          coords.longitude
-        );
-      }
+//       if (latitude && longitude && coords) {
+//         distanceKm = calculateDistance(
+//           latitude,
+//           longitude,
+//           coords.latitude,
+//           coords.longitude
+//         );
+//       }
 
-      return res.status(200).json(
-        ApiResponse.success(
-          // {
-          //   ...propertyObj,
-          //   type: "land",
-          //   distanceKm,
-          // },
-          "Land details fetched successfully"
-        )
-      );
-    }
+//       return res.status(200).json(
+//         ApiResponse.success(
+//           {
+//             ...propertyObj,
+//             type: "land",
+//             distanceKm,
+//           },
+//           "Land details fetched successfully"
+//         )
+//       );
+//     }
 
-    // 🔍 Try to find as BuildingSale
-    property = await BuildingSale.findById(id);
+//     // 🔍 Try to find as BuildingSale
+//     property = await BuildingSale.findById(id);
 
-    if (property) {
-      const propertyObj = property.toObject();
-      const coords = parseLocation(propertyObj.location);
-      let distanceKm = null;
+//     if (property) {
+//       const propertyObj = property.toObject();
+//       const coords = parseLocation(propertyObj.location);
+//       let distanceKm = null;
 
-      if (latitude && longitude && coords) {
-        distanceKm = calculateDistance(
-          latitude,
-          longitude,
-          coords.latitude,
-          coords.longitude
-        );
-      }
+//       if (latitude && longitude && coords) {
+//         distanceKm = calculateDistance(
+//           latitude,
+//           longitude,
+//           coords.latitude,
+//           coords.longitude
+//         );
+//       }
 
-      return res.status(200).json(
-        ApiResponse.success(
-          // {
-          //   ...propertyObj,
-          //   type: "building",
-          //   distanceKm,
-          // },
-          "Building sale details fetched successfully"
-        )
-      );
-    }
+//       return res.status(200).json(
+//         ApiResponse.success(
+//           {
+//             ...propertyObj,
+//             type: "building",
+//             distanceKm,
+//           },
+//           "Building sale details fetched successfully"
+//         )
+//       );
+//     }
 
-    // ❌ If no property found
-    return res
-      .status(404)
-      .json(ApiResponse.error("Property not found with this ID"));
-  } catch (error) {
-    console.error("❌ Error fetching property:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch property", error.message));
-  }
-});
-
+//     // ❌ If no property found
+//     return res
+//       .status(404)
+//       .json(ApiResponse.error("Property not found with this ID"));
+//   } catch (error) {
+//     console.error("❌ Error fetching property:", error);
+//     return res
+//       .status(500)
+//       .json(ApiResponse.error("Failed to fetch property", error.message));
+//   }
+// });
+const getPropertyById = asyncHandler(async (req, res) => {
+  return res.status(200).json(ApiResponse.success("Property fetched successfully"));
+})
 
 // const getPropertyById = asyncHandler(async (req, res) => {
 //   try {
