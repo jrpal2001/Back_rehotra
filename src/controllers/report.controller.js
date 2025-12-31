@@ -255,10 +255,12 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
       "July", "August", "September", "October", "November", "December"
     ];
 
-    if (!validMonths.includes(requestedMonth)) {
+    const isAllMonths = requestedMonth.toLowerCase() === "all";
+
+    if (!isAllMonths && !validMonths.includes(requestedMonth)) {
       return res
         .status(400)
-        .json(ApiResponse.error("Invalid month. Please provide a valid month name"));
+        .json(ApiResponse.error("Invalid month. Please provide a valid month name or 'All'"));
     }
 
     // 3️⃣ Pagination setup
@@ -329,12 +331,17 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         const emptyFlats = totalFlats - occupiedFlats;
 
         // Get rent records for this building for the specified month/year
-        const rentRecords = await Rent.find({
+        const rentQuery = {
           building: building._id,
           owner: user._id,
-          month: requestedMonth,
           year: requestedYear
-        }).lean();
+        };
+
+        if (!isAllMonths) {
+          rentQuery.month = requestedMonth;
+        }
+
+        const rentRecords = await Rent.find(rentQuery).lean();
 
         // Calculate total rent for this month
         const totalRentThisMonth = rentRecords.reduce((sum, rent) => sum + rent.totalPayable, 0);
@@ -891,10 +898,12 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
       "July", "August", "September", "October", "November", "December"
     ];
 
-    if (!validMonths.includes(requestedMonth)) {
+    const isAllMonths = requestedMonth.toLowerCase() === "all";
+
+    if (!isAllMonths && !validMonths.includes(requestedMonth)) {
       return res
         .status(400)
-        .json(ApiResponse.error("Invalid month. Please provide a valid month name"));
+        .json(ApiResponse.error("Invalid month. Please provide a valid month name or 'All'"));
     }
 
     // 3️⃣ Pagination setup
@@ -987,9 +996,12 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         const rentFilter = {
           building: building._id,
           manager: user._id,
-          month: requestedMonth,
           year: requestedYear,
         };
+
+        if (!isAllMonths) {
+          rentFilter.month = requestedMonth;
+        }
 
         if (assignedFlatObjectIds.length > 0) {
           rentFilter.flat = { $in: assignedFlatObjectIds };
