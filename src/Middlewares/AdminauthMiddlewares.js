@@ -3,9 +3,9 @@ import jwt from "jsonwebtoken";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import Admin from "../models/admin/Admin.js";
-import {Owner} from "../models/users/Owner.model.js";
-import {Manager} from "../models/users/Manager.model.js";
-import {Tenant} from "../models/users/Tenant.model.js";
+import { Owner } from "../models/users/Owner.model.js";
+import { Manager } from "../models/users/Manager.model.js";
+import { Tenant } from "../models/users/Tenant.model.js";
 
 export const verifyJWT = asyncHandler(async (req, res, next) => {
   try {
@@ -67,9 +67,11 @@ export const verifyJWT = asyncHandler(async (req, res, next) => {
   } catch (error) {
     console.error("❌ Error in verifyJWT middleware:", error.message);
     // Send clean JSON error instead of crashing
-    res.status(error.statusCode || 401).json({
+    const statusCode = error.statusCode || 401;
+    res.status(statusCode).json({
       success: false,
       message: error.message || "Authentication failed",
+      statusCode,
     });
   }
 });

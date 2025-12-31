@@ -1,12 +1,12 @@
 import { asyncHandler } from "../../utils/asyncHandler.js";
-import{ApiResponse}from"../../utils/ApiResponse.js";
-import {ApiError} from"../../utils/ApiError.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { ApiError } from "../../utils/ApiError.js";
 import Admin from "../../models/admin/Admin.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 
 // ✅ Admin Login Controller
- const adminLogin = asyncHandler(async (req, res) => {
+const adminLogin = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
 
   // 1️⃣ Find admin by email
@@ -118,7 +118,92 @@ const adminLogout = asyncHandler(async (req, res) => {
   }
 });
 
- const adminProfile = asyncHandler(async (req, res) => {
+// ✅ Admin Refresh Token Controller
+const refreshAdminToken = asyncHandler(async (req, res) => {
+  try {
+    // 1️⃣ Get refresh token from body, cookies, or header
+    const incomingRefreshToken =
+      req.body?.refreshToken ||
+      req.cookies?.refreshToken ||
+      req.header("x-refresh-token");
+
+    if (!incomingRefreshToken) {
+      return res.status(401).json(ApiResponse.error("Refresh token missing"));
+    }
+
+    // 2️⃣ Verify refresh token
+    let decoded;
+    try {
+      decoded = jwt.verify(incomingRefreshToken, process.env.REFRESH_TOKEN_SECRET);
+    } catch (err) {
+      return res.status(401).json(
+        ApiResponse.error("Invalid or expired refresh token. Please login again.")
+      );
+    }
+
+    // 3️⃣ Check if it's an admin token
+    if (decoded.userType !== "admin") {
+      return res.status(401).json(ApiResponse.error("Invalid token type"));
+    }
+
+    // 4️⃣ Find admin and verify refresh token matches
+    const admin = await Admin.findById(decoded._id);
+    if (!admin) {
+      return res.status(401).json(ApiResponse.error("Admin not found"));
+    }
+
+    if (admin.refreshToken !== incomingRefreshToken) {
+      return res.status(401).json(
+        ApiResponse.error("Refresh token has been revoked. Please login again.")
+      );
+    }
+
+    // 5️⃣ Generate new tokens
+    const newAccessToken = admin.generateAccessToken();
+    const newRefreshToken = admin.generateRefreshToken();
+
+    // 6️⃣ Update refresh token in DB
+    admin.refreshToken = newRefreshToken;
+    await admin.save();
+
+    // 7️⃣ Set cookies
+    res.cookie("accessToken", newAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "Strict",
+      maxAge: 2 * 24 * 60 * 60 * 1000, // 2 days
+    });
+
+    res.cookie("refreshToken", newRefreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "Strict",
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    });
+
+    console.log(`✅ Admin access token refreshed for: ${admin.email}`);
+
+    // 8️⃣ Return new tokens
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          tokens: {
+            accessToken: newAccessToken,
+            refreshToken: newRefreshToken,
+          },
+        },
+        "Admin access token refreshed successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in refreshAdminToken:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to refresh access token", error.message)
+    );
+  }
+});
+
+const adminProfile = asyncHandler(async (req, res) => {
   // 1️⃣ Ensure the user is an admin
   if (req.userType !== "admin") {
     throw new ApiError(403, "Access denied — only admin can access this route");
@@ -136,7 +221,7 @@ const adminLogout = asyncHandler(async (req, res) => {
     .status(200)
     .json(ApiResponse.success(admin, "Admin profile fetched successfully"));
 });
- const adminEditProfile = asyncHandler(async (req, res) => {
+const adminEditProfile = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { name, email, phone, password } = req.body;
 
@@ -181,4 +266,5 @@ export const adminAuthController = {
   adminProfile,
   adminEditProfile,
   adminLogout,
+  refreshAdminToken,
 };

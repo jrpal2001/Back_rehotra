@@ -13,6 +13,7 @@ const router = express.Router();
 
 router.post('/login', validateAdminLogin, adminAuthController.adminLogin);
 router.post('/logout', adminAuthController.adminLogout);
+router.post('/refresh-token', adminAuthController.refreshAdminToken);  // Refresh token route (no auth required)
 router.get("/onboarding", onboardingController.getAllOnboardingImages);
 
 
