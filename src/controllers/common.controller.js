@@ -641,9 +641,10 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
       decoded = jwt.verify(incomingRefreshToken, process.env.REFRESH_TOKEN_SECRET);
     } catch (err) {
       console.error("❌ Refresh token verification failed:", err.message);
-      return res.status(401).json(
-        ApiResponse.error("Invalid or expired refresh token. Please login again.")
-      );
+      return res.status(403).json({
+        ...ApiResponse.error("Invalid or expired refresh token. Please login again."),
+        statusCode: 403
+      });
     }
 
     const { _id } = decoded;
@@ -672,9 +673,10 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     );
 
     if (tokenIndex === -1) {
-      return res.status(401).json(
-        ApiResponse.error("Refresh token not found. Please login again.")
-      );
+      return res.status(403).json({
+        ...ApiResponse.error("Refresh token not found. Please login again."),
+        statusCode: 403
+      });
     }
 
     // Check if user is blocked

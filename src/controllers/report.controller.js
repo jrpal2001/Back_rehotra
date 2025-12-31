@@ -380,17 +380,20 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
       })
     );
 
-    // 5️⃣ Calculate overall summary
+    // 5️⃣ Filter out buildings with no rent records for the period
+    const filteredBuildingReports = buildingReports.filter(b => b.totalTenants > 0);
+
+    // 6️⃣ Calculate overall summary based on filtered buildings
     const overallSummary = {
-      totalBuildings: buildings.length,
-      totalFlats: buildingReports.reduce((sum, b) => sum + b.totalFlats, 0),
-      totalOccupiedFlats: buildingReports.reduce((sum, b) => sum + b.occupiedFlats, 0),
-      totalEmptyFlats: buildingReports.reduce((sum, b) => sum + b.emptyFlats, 0),
-      totalRentThisMonth: buildingReports.reduce((sum, b) => sum + b.totalRentThisMonth, 0),
-      totalPaid: buildingReports.reduce((sum, b) => sum + b.totalPaid, 0),
-      totalTenants: buildingReports.reduce((sum, b) => sum + b.totalTenants, 0),
-      totalPaidTenants: buildingReports.reduce((sum, b) => sum + b.paidTenantsCount, 0),
-      totalNotPaidTenants: buildingReports.reduce((sum, b) => sum + b.notPaidTenantsCount, 0),
+      totalBuildings: filteredBuildingReports.length,
+      totalFlats: filteredBuildingReports.reduce((sum, b) => sum + b.totalFlats, 0),
+      totalOccupiedFlats: filteredBuildingReports.reduce((sum, b) => sum + b.occupiedFlats, 0),
+      totalEmptyFlats: filteredBuildingReports.reduce((sum, b) => sum + b.emptyFlats, 0),
+      totalRentThisMonth: filteredBuildingReports.reduce((sum, b) => sum + b.totalRentThisMonth, 0),
+      totalPaid: filteredBuildingReports.reduce((sum, b) => sum + b.totalPaid, 0),
+      totalTenants: filteredBuildingReports.reduce((sum, b) => sum + b.totalTenants, 0),
+      totalPaidTenants: filteredBuildingReports.reduce((sum, b) => sum + b.paidTenantsCount, 0),
+      totalNotPaidTenants: filteredBuildingReports.reduce((sum, b) => sum + b.notPaidTenantsCount, 0),
     };
 
     // Calculate overall collection percentage
@@ -405,15 +408,17 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
           month: requestedMonth,
           year: requestedYear,
           summary: overallSummary,
-          buildings: buildingReports
+          buildings: filteredBuildingReports
         },
-        "Building rent dashboard fetched successfully",
+        filteredBuildingReports.length > 0
+          ? "Building rent dashboard fetched successfully"
+          : "No rent data found for the specified period",
         {
           pagination: {
             page,
             limit,
             totalPages: Math.ceil(totalBuildingsCount / limit),
-            totalItems: totalBuildingsCount,
+            totalItems: filteredBuildingReports.length,
           },
         }
       ));
@@ -1046,17 +1051,20 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
       })
     );
 
-    // 5️⃣ Calculate overall summary
+    // 5️⃣ Filter out buildings with no rent records for the period
+    const filteredBuildingReports = buildingReports.filter(b => b.totalTenants > 0);
+
+    // 6️⃣ Calculate overall summary based on filtered buildings
     const overallSummary = {
-      totalBuildings: buildings.length,
-      totalFlats: buildingReports.reduce((sum, b) => sum + b.totalFlats, 0),
-      totalOccupiedFlats: buildingReports.reduce((sum, b) => sum + b.occupiedFlats, 0),
-      totalEmptyFlats: buildingReports.reduce((sum, b) => sum + b.emptyFlats, 0),
-      totalRentThisMonth: buildingReports.reduce((sum, b) => sum + b.totalRentThisMonth, 0),
-      totalPaid: buildingReports.reduce((sum, b) => sum + b.totalPaid, 0),
-      totalTenants: buildingReports.reduce((sum, b) => sum + b.totalTenants, 0),
-      totalPaidTenants: buildingReports.reduce((sum, b) => sum + b.paidTenantsCount, 0),
-      totalNotPaidTenants: buildingReports.reduce((sum, b) => sum + b.notPaidTenantsCount, 0),
+      totalBuildings: filteredBuildingReports.length,
+      totalFlats: filteredBuildingReports.reduce((sum, b) => sum + b.totalFlats, 0),
+      totalOccupiedFlats: filteredBuildingReports.reduce((sum, b) => sum + b.occupiedFlats, 0),
+      totalEmptyFlats: filteredBuildingReports.reduce((sum, b) => sum + b.emptyFlats, 0),
+      totalRentThisMonth: filteredBuildingReports.reduce((sum, b) => sum + b.totalRentThisMonth, 0),
+      totalPaid: filteredBuildingReports.reduce((sum, b) => sum + b.totalPaid, 0),
+      totalTenants: filteredBuildingReports.reduce((sum, b) => sum + b.totalTenants, 0),
+      totalPaidTenants: filteredBuildingReports.reduce((sum, b) => sum + b.paidTenantsCount, 0),
+      totalNotPaidTenants: filteredBuildingReports.reduce((sum, b) => sum + b.notPaidTenantsCount, 0),
     };
 
     // Calculate overall collection percentage
@@ -1071,15 +1079,17 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
           month: requestedMonth,
           year: requestedYear,
           summary: overallSummary,
-          buildings: buildingReports
+          buildings: filteredBuildingReports
         },
-        "Manager rent dashboard fetched successfully",
+        filteredBuildingReports.length > 0
+          ? "Manager rent dashboard fetched successfully"
+          : "No rent data found for the specified period",
         {
           pagination: {
             page,
             limit,
             totalPages: Math.ceil(totalBuildingsCount / limit),
-            totalItems: totalBuildingsCount,
+            totalItems: filteredBuildingReports.length,
           },
         }
       ));
