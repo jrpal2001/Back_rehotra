@@ -132,7 +132,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   const receivedPercent =
     currentMonthTotalRent > 0
-      ? Math.round((currentMonthReceivedRent / currentMonthTotalRent) * 100)
+      ? Math.min(100, Math.round((currentMonthReceivedRent / currentMonthTotalRent) * 100))
       : 0;
 
   const remainingPercent =
@@ -1359,19 +1359,10 @@ const gettotalflats = asyncHandler(async (req, res) => {
 
     const filter = { owner: user._id };
 
-    // Add month/year filter if provided
-    if (month && year) {
-      const selectedMonth = parseInt(month, 10);
-      const selectedYear = parseInt(year, 10);
-      const startDate = new Date(selectedYear, selectedMonth - 1, 1);
-      const endDate = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
-      filter.updatedAt = { $gte: startDate, $lte: endDate };
-    } else if (year) {
-      const selectedYear = parseInt(year, 10);
-      const startDate = new Date(selectedYear, 0, 1);
-      const endDate = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
-      filter.updatedAt = { $gte: startDate, $lte: endDate };
-    }
+    // Note: month/year params are for meta info only (selectedMonth, selectedYear in response)
+    // Flats should NOT be filtered by date - we always show all flats owned by the user
+    const selectedMonth = month ? parseInt(month, 10) : null;
+    const selectedYear = year ? parseInt(year, 10) : null;
 
     const orConditions = [];
 
@@ -1506,19 +1497,10 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
 
     const filter = { owner: user._id, isAvailable: false };
 
-    // Add month/year filter if provided
-    if (month && year) {
-      const selectedMonth = parseInt(month, 10);
-      const selectedYear = parseInt(year, 10);
-      const startDate = new Date(selectedYear, selectedMonth - 1, 1);
-      const endDate = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
-      filter.updatedAt = { $gte: startDate, $lte: endDate };
-    } else if (year) {
-      const selectedYear = parseInt(year, 10);
-      const startDate = new Date(selectedYear, 0, 1);
-      const endDate = new Date(selectedYear, 11, 31, 23, 59, 59, 999);
-      filter.updatedAt = { $gte: startDate, $lte: endDate };
-    }
+    // Note: month/year params are for meta info only (selectedMonth, selectedYear in response)
+    // Occupied flats should NOT be filtered by date - we always show current occupied flats
+    const selectedMonth = month ? parseInt(month, 10) : null;
+    const selectedYear = year ? parseInt(year, 10) : null;
 
     const orConditions = [];
 
