@@ -177,6 +177,7 @@ router.get("/report/manager/rent-dashboard", reportController.managerrentdashboa
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
 router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
 router.get("/report/tenant/agreement", reportController.tenantagreement);
+
 router.get("/owner/late-payments", ownerAuthController.getLatePayments);
 router.get("/manager/late-payments", ownerAuthController.getLatePayments);
 router.get("/owner/on-time-payments", ownerAuthController.getOnTimePayments);

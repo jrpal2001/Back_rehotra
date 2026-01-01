@@ -2721,6 +2721,91 @@ const getAllBuildingsForAdmin = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🔧 Admin Utility: Repair Tenant RentHistory
+ * Finds all tenants and populates their rentHistory and rentStatus from existing Rent records
+ * This fixes historical data where rentHistory was not being updated
+ */
+const repairTenantRentHistory = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType?.toLowerCase();
+
+    // Only Admin can access
+    if (!user || userType !== "admin") {
+      return res.status(403).json(ApiResponse.error("Access denied. Only admins can run data repair."));
+    }
+
+    // Find all rents grouped by tenant
+    const allRents = await Rent.find({ status: "Active" })
+      .select("_id tenant paymentStatus createdAt")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Group rents by tenant
+    const rentsByTenant = {};
+    for (const rent of allRents) {
+      const tenantId = rent.tenant?.toString();
+      if (!tenantId) continue;
+
+      if (!rentsByTenant[tenantId]) {
+        rentsByTenant[tenantId] = {
+          rentIds: [],
+          latestStatus: rent.paymentStatus || "Pending"
+        };
+      }
+      rentsByTenant[tenantId].rentIds.push(rent._id);
+    }
+
+    // Update each tenant
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const results = [];
+
+    for (const [tenantId, data] of Object.entries(rentsByTenant)) {
+      try {
+        const tenant = await Tenant.findById(tenantId);
+        if (!tenant) {
+          skippedCount++;
+          continue;
+        }
+
+        // Update rentHistory and rentStatus
+        await Tenant.findByIdAndUpdate(tenantId, {
+          $set: {
+            rentHistory: data.rentIds,  // Replace with all rent IDs
+            rentStatus: data.latestStatus,  // Set to latest rent's status
+          }
+        });
+
+        updatedCount++;
+        results.push({
+          tenantId,
+          tenantName: tenant.fullName,
+          rentCount: data.rentIds.length,
+          rentStatus: data.latestStatus,
+        });
+      } catch (err) {
+        console.error(`Failed to update tenant ${tenantId}:`, err.message);
+        skippedCount++;
+      }
+    }
+
+    console.log(`✅ Repaired ${updatedCount} tenants, skipped ${skippedCount}`);
+
+    return res.status(200).json(
+      ApiResponse.success({
+        updatedCount,
+        skippedCount,
+        details: results,
+      }, `Successfully repaired ${updatedCount} tenant(s) rentHistory`)
+    );
+  } catch (error) {
+    console.error("❌ Error in repairTenantRentHistory:", error);
+    return res.status(500).json(ApiResponse.error("Failed to repair tenant data", error.message));
+  }
+});
+
 export const adminDashboardController = {
   adminDashboard,
   verifyServiceProvider,
@@ -2743,4 +2828,5 @@ export const adminDashboardController = {
   getAllToletFlatsForAdmin,
   getToletFlatDetailsForAdmin,
   getAllBuildingsForAdmin,
+  repairTenantRentHistory,
 };

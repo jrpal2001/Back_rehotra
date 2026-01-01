@@ -51,6 +51,8 @@ router.get("/download/request/:id", download.getDownloadRequestById);
 router.patch("/service-provider/verify/:id", adminDashboardController.verifyServiceProvider);
 // block/unblock users
 router.patch("/block-unblock/:id", adminDashboardController.blockUnblockUser);
+// Data repair utilities
+router.post("/repair/tenant-rent-history", adminDashboardController.repairTenantRentHistory);
 
 // ==============================
 // 📢 Admin Broadcast Messages

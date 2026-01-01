@@ -109,6 +109,13 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       paymentStatus: "Pending",
       status: "Active",
     });
+
+    // ✅ Add rent to tenant's rentHistory and update rentStatus
+    await Tenant.findByIdAndUpdate(tenant._id, {
+      $addToSet: { rentHistory: rent._id },  // Add rent ID (avoid duplicates)
+      rentStatus: "Pending",  // Set initial rent status
+    });
+    console.log(`📝 Added rent ${rent._id} to tenant ${tenant._id} rentHistory`);
   }
 
   return rent;
@@ -388,6 +395,13 @@ export const generateNextMonthRent = async (req, res) => {
         remainingToDeduct -= deductAmount;
       }
     }
+
+    // ✅ Add new rent to tenant's rentHistory and update rentStatus
+    await Tenant.findByIdAndUpdate(tenantId, {
+      $addToSet: { rentHistory: newRent._id },  // Add rent ID (avoid duplicates)
+      rentStatus: newRent.paymentStatus,  // Update to new rent's status
+    });
+    console.log(`📝 Added next month rent ${newRent._id} to tenant ${tenantId} rentHistory`);
 
     return res
       .status(201)

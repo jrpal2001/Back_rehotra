@@ -359,9 +359,9 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
           rent.paymentStatus === "Pending" || rent.paymentStatus === "Overdue"
         ).length;
 
-        // Calculate collection percentage
+        // Calculate collection percentage (capped at 100%)
         const collectionPercentage = totalRentThisMonth > 0
-          ? Math.round((totalPaid / totalRentThisMonth) * 100)
+          ? Math.min(100, Math.round((totalPaid / totalRentThisMonth) * 100))
           : 0;
 
         return {
@@ -396,9 +396,9 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
       totalNotPaidTenants: filteredBuildingReports.reduce((sum, b) => sum + b.notPaidTenantsCount, 0),
     };
 
-    // Calculate overall collection percentage
+    // Calculate overall collection percentage (capped at 100%)
     overallSummary.overallCollectionPercentage = overallSummary.totalRentThisMonth > 0
-      ? `${Math.round((overallSummary.totalPaid / overallSummary.totalRentThisMonth) * 100)}%`
+      ? `${Math.min(100, Math.round((overallSummary.totalPaid / overallSummary.totalRentThisMonth) * 100))}%`
       : "0%";
 
     return res
@@ -1030,9 +1030,9 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
           rent.paymentStatus === "Pending" || rent.paymentStatus === "Overdue"
         ).length;
 
-        // Calculate collection percentage
+        // Calculate collection percentage (capped at 100%)
         const collectionPercentage = totalRentThisMonth > 0
-          ? Math.round((totalPaid / totalRentThisMonth) * 100)
+          ? Math.min(100, Math.round((totalPaid / totalRentThisMonth) * 100))
           : 0;
 
         return {
@@ -1067,9 +1067,9 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
       totalNotPaidTenants: filteredBuildingReports.reduce((sum, b) => sum + b.notPaidTenantsCount, 0),
     };
 
-    // Calculate overall collection percentage
+    // Calculate overall collection percentage (capped at 100%)
     overallSummary.overallCollectionPercentage = overallSummary.totalRentThisMonth > 0
-      ? `${Math.round((overallSummary.totalPaid / overallSummary.totalRentThisMonth) * 100)}%`
+      ? `${Math.min(100, Math.round((overallSummary.totalPaid / overallSummary.totalRentThisMonth) * 100))}%`
       : "0%";
 
     return res

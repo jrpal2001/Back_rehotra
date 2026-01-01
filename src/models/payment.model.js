@@ -76,6 +76,14 @@ paymentSchema.pre("save", async function (next) {
     }
 
     await rent.save();
+
+    // 6️⃣ Update Tenant's rentStatus to match current rent's paymentStatus
+    const Tenant = mongoose.model("Tenant");
+    await Tenant.findByIdAndUpdate(rent.tenant, {
+      rentStatus: rent.paymentStatus,
+    });
+    console.log(`📝 Updated tenant ${rent.tenant} rentStatus to ${rent.paymentStatus}`);
+
     next();
   } catch (err) {
     console.error("❌ Payment pre-save error:", err);
