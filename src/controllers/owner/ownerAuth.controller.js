@@ -2728,6 +2728,10 @@ const getManagerDetailsById = asyncHandler(async (req, res) => {
         flatNumber: f.flatNumber,
         floorLabel: f.floorLabel,
       })) || [],
+      bankDetails: manager.bankDetails || {},
+      idProof: manager.idProof || "",
+      addressProof: manager.addressProof || "",
+      panCard: manager.panCard || "",
       createdAt: manager.createdAt,
       updatedAt: manager.updatedAt,
     };
