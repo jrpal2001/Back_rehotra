@@ -2669,6 +2669,266 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 👤 Get Manager Details by ID (for Owner)
+ * Returns full manager profile with assigned properties
+ */
+const getManagerDetailsById = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { managerId } = req.params;
+
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Only owners can view manager details"));
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(managerId)) {
+      return res.status(400).json(ApiResponse.error("Invalid manager ID"));
+    }
+
+    const manager = await Manager.findOne({ _id: managerId, owner: user._id })
+      .populate("managedBuildings", "buildingName buildingAddress buildingCity")
+      .populate("managedFlats", "flatNumber floorLabel building")
+      .lean();
+
+    if (!manager) {
+      return res.status(404).json(ApiResponse.error("Manager not found or not linked to you"));
+    }
+
+    // Format response
+    const response = {
+      managerId: manager._id,
+      fullName: manager.fullName || "",
+      phone: manager.phone || "",
+      email: manager.email || "",
+      rehotraID: manager.rehotraID || "",
+      profilePhoto: manager.profilePhoto || "",
+      education: manager.education || "",
+      occupation: manager.occupation || "",
+      address: manager.address || "",
+      city: manager.city || "",
+      state: manager.state || "",
+      pincode: manager.pincode || "",
+      isActive: manager.isActive ?? true,
+      responsibilities: manager.responsibilities || {},
+      buildingCount: manager.buildingCount || 0,
+      flatCount: manager.flatCount || 0,
+      tenantCount: manager.tenantCount || 0,
+      assignedBuildings: manager.managedBuildings?.map(b => ({
+        buildingId: b._id,
+        buildingName: b.buildingName,
+        address: b.buildingAddress,
+        city: b.buildingCity,
+      })) || [],
+      assignedFlats: manager.managedFlats?.map(f => ({
+        flatId: f._id,
+        flatNumber: f.flatNumber,
+        floorLabel: f.floorLabel,
+      })) || [],
+      createdAt: manager.createdAt,
+      updatedAt: manager.updatedAt,
+    };
+
+    return res.status(200).json(
+      ApiResponse.success(response, "Manager details fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error fetching manager details:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch manager details", error.message));
+  }
+});
+
+/**
+ * ✏️ Edit Manager (for Owner)
+ * Update manager profile fields and responsibilities
+ */
+const editOwnerManager = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { managerId } = req.params;
+    const updates = req.body;
+
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Only owners can edit managers"));
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(managerId)) {
+      return res.status(400).json(ApiResponse.error("Invalid manager ID"));
+    }
+
+    // Verify manager belongs to this owner
+    const manager = await Manager.findOne({ _id: managerId, owner: user._id });
+    if (!manager) {
+      return res.status(404).json(ApiResponse.error("Manager not found or not linked to you"));
+    }
+
+    // Allowed fields to update (everything EXCEPT rehotraID)
+    const allowedTextFields = [
+      "fullName", "phone", "email", "education", "occupation",
+      "address", "city", "state", "pincode", "isActive",
+      "religion", "gender", "dateOfBirth"
+    ];
+
+    const updateData = {};
+
+    // 1️⃣ Handle text fields from body
+    for (const field of allowedTextFields) {
+      if (updates[field] !== undefined && updates[field] !== "") {
+        updateData[field] = updates[field];
+      }
+    }
+
+    // 2️⃣ Handle responsibilities object
+    if (updates.responsibilities) {
+      try {
+        const responsibilities = typeof updates.responsibilities === "string"
+          ? JSON.parse(updates.responsibilities)
+          : updates.responsibilities;
+        updateData.responsibilities = responsibilities;
+      } catch (e) {
+        console.error("Failed to parse responsibilities:", e);
+      }
+    }
+
+    // 3️⃣ Handle bankDetails object
+    if (updates.bankDetails) {
+      try {
+        const bankDetails = typeof updates.bankDetails === "string"
+          ? JSON.parse(updates.bankDetails)
+          : updates.bankDetails;
+        updateData.bankDetails = bankDetails;
+      } catch (e) {
+        console.error("Failed to parse bankDetails:", e);
+      }
+    }
+
+    // 4️⃣ Handle file uploads from S3 middleware
+    if (req.body.profilePhoto) {
+      updateData.profilePhoto = req.body.profilePhoto;
+    }
+    if (req.body.idProof) {
+      updateData.idProof = req.body.idProof;
+    }
+    if (req.body.addressProof) {
+      updateData.addressProof = req.body.addressProof;
+    }
+    if (req.body.panCard) {
+      updateData.panCard = req.body.panCard;
+    }
+    // Handle signature for bank details
+    if (req.body.signature) {
+      updateData["bankDetails.signature"] = req.body.signature;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json(ApiResponse.error("No valid fields to update"));
+    }
+
+    console.log("📝 Updating manager with data:", updateData);
+
+    const updatedManager = await Manager.findByIdAndUpdate(
+      managerId,
+      { $set: updateData },
+      { new: true, runValidators: true }
+    ).select("_id fullName phone email rehotraID isActive responsibilities profilePhoto idProof addressProof panCard bankDetails");
+
+    if (!updatedManager) {
+      return res.status(404).json(ApiResponse.error("Manager update failed - not found"));
+    }
+
+    return res.status(200).json(
+      ApiResponse.success(updatedManager, "Manager updated successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error updating manager:", error);
+    return res.status(500).json(ApiResponse.error("Failed to update manager", error.message));
+  }
+});
+
+/**
+ * 🗑️ Delete Manager(s) (for Owner)
+ * Removes manager(s) and cleans up all references
+ * Accepts single managerId in params OR array of managerIds in body
+ */
+const deleteOwnerManager = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Only owners can delete managers"));
+    }
+
+    // Get manager IDs - support both single (from params) and multiple (from body)
+    let managerIds = [];
+
+    if (req.params.managerId) {
+      // Single manager from URL params
+      managerIds = [req.params.managerId];
+    } else if (req.body.managerIds && Array.isArray(req.body.managerIds)) {
+      // Array of managers from body
+      managerIds = req.body.managerIds;
+    } else if (req.body.managerId) {
+      // Single manager from body
+      managerIds = [req.body.managerId];
+    }
+
+    if (managerIds.length === 0) {
+      return res.status(400).json(ApiResponse.error("Manager ID(s) required"));
+    }
+
+    // Validate all IDs
+    const invalidIds = managerIds.filter(id => !mongoose.Types.ObjectId.isValid(id));
+    if (invalidIds.length > 0) {
+      return res.status(400).json(ApiResponse.error("Invalid manager ID(s)", { invalidIds }));
+    }
+
+    // Verify all managers belong to this owner
+    const managers = await Manager.find({ _id: { $in: managerIds }, owner: user._id });
+    const foundIds = managers.map(m => m._id.toString());
+    const notFoundIds = managerIds.filter(id => !foundIds.includes(id.toString()));
+
+    if (notFoundIds.length > 0) {
+      return res.status(404).json(
+        ApiResponse.error("Some managers not found or not linked to you", { notFoundIds })
+      );
+    }
+
+    // 1. Unassign all flats from these managers
+    const unassignedFlats = await FlatModel.updateMany(
+      { manager: { $in: managerIds } },
+      { $set: { manager: null } }
+    );
+
+    // 2. Remove managers from all buildings
+    await BuildingModel.updateMany(
+      { managers: { $in: managerIds } },
+      { $pullAll: { managers: managerIds } }
+    );
+
+    // 3. Remove from Owner's managers array
+    await Owner.findByIdAndUpdate(user._id, {
+      $pullAll: { managers: managerIds }
+    });
+
+    // 4. Delete all the manager records
+    const deleteResult = await Manager.deleteMany({ _id: { $in: managerIds } });
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          deletedCount: deleteResult.deletedCount,
+          deletedManagerIds: managerIds,
+          unassignedFlatsCount: unassignedFlats.modifiedCount,
+        },
+        `${deleteResult.deletedCount} manager(s) deleted successfully`
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error deleting manager(s):", error);
+    return res.status(500).json(ApiResponse.error("Failed to delete manager(s)", error.message));
+  }
+});
+
 export const ownerAuthController = {
   ownerRegister,
   ownerProfile,
@@ -2679,6 +2939,9 @@ export const ownerAuthController = {
   ownerDeleteProfile,
   assignPropertyToManager,
   getManagersByOwner,
+  getManagerDetailsById,
+  editOwnerManager,
+  deleteOwnerManager,
   unassignProperty,
   getallflatbybuilding,
   gettenantsbyowner,

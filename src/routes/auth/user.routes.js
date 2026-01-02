@@ -78,6 +78,10 @@ router.get('/owner/flats/rents/pending', ownerAuthController.getOwnernotpaidflat
 router.post('/owner/assign-property', ownerAuthController.assignPropertyToManager);
 router.patch("/owner/properties/unassign", ownerAuthController.unassignProperty);
 router.get('/owner/getManagersByOwner', ownerAuthController.getManagersByOwner);
+router.get('/owner/manager/:managerId', ownerAuthController.getManagerDetailsById);
+router.patch('/owner/manager/:managerId', upload.any(), uploadManagerDocsToS3, ownerAuthController.editOwnerManager);
+router.delete('/owner/manager/:managerId', ownerAuthController.deleteOwnerManager);
+router.post('/owner/managers/delete', ownerAuthController.deleteOwnerManager);  // Bulk delete
 router.get('/owner/assigned-flats', ownerAuthController.getassignesdflats);
 router.get('/owner/buildings-with-managers', ownerAuthController.getOwnerBuildingsWithManagers);
 router.get('/owner/building/:buildingId/floors-with-flats', buildingController.getBuildingFloorsWithFlats);
