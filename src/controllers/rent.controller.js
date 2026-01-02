@@ -11,34 +11,100 @@ import { notifyRentPaymentReceived } from "../services/notification.service.js";
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
    
-   Due date logic:
-   - Prepaid: Due on rentStartDate (pay before living)
-   - Postpaid: Due on rentStartDate + 1 month (pay after living)
+   Uses rentStartDate based CONTIGUOUS periods:
+   - Both Prepaid and Postpaid have the SAME living period
+   - Only the DUE DATE differs:
+     - Prepaid: Due on period START (pay before living)
+     - Postpaid: Due on period END (pay after living)
+   
+   End-of-month handling:
+   - If rentStartDate falls on 29th/30th/31st (last day of month),
+     subsequent periods also use last day of their respective months
+   - Example: 31/01 → 28/02 → 31/03 → 30/04 (last day preserved)
+   
+   Performance: O(1) using math formula
 ============================================================ */
-function makePeriod(tenant, baseDate = new Date()) {
+export function makePeriod(tenant, baseDate = new Date()) {
   const mode = tenant?.conditions?.paymentMode || "Postpaid";
-  const m = moment(baseDate);
+  const originalRentStartDate = tenant?.conditions?.rentStartDate || tenant?.leaseStart || new Date();
 
-  // Prepaid means rent period starts from next month
-  const start =
-    mode === "Prepaid"
-      ? m.clone().add(1, "month").startOf("month")
-      : m.clone().startOf("month");
+  const rentStart = moment(originalRentStartDate).startOf("day");
+  const base = moment(baseDate);
 
-  const end = start.clone().endOf("month");
+  // Detect if original date was on the LAST day of its month
+  const originalDay = rentStart.date();
+  const originalDaysInMonth = rentStart.daysInMonth();
+  const isLastDayOfMonth = originalDay === originalDaysInMonth;
+
+  // Helper: Calculate period start for a given offset, handling end-of-month
+  function calculatePeriodStart(offset) {
+    if (offset === 0) {
+      return rentStart.clone();
+    }
+
+    if (isLastDayOfMonth) {
+      // If original was last day of month, use last day of target month
+      const targetMonth = rentStart.clone().add(offset, "months");
+      return targetMonth.endOf("month").startOf("day");
+    } else if (originalDay >= 29) {
+      // For 29th/30th in months that don't have those days, use last day
+      const targetMonth = rentStart.clone().add(offset, "months");
+      const targetDaysInMonth = targetMonth.daysInMonth();
+
+      if (originalDay > targetDaysInMonth) {
+        // Target month has fewer days, use last day
+        return targetMonth.endOf("month").startOf("day");
+      } else {
+        // Target month has enough days, use original day
+        return targetMonth.date(originalDay).startOf("day");
+      }
+    } else {
+      // Normal case: just add months
+      return rentStart.clone().add(offset, "months");
+    }
+  }
+
+  // Edge case: If baseDate is before rentStartDate, use period 0 (first period)
+  if (base.isBefore(rentStart)) {
+    const periodStart = rentStart.clone();
+    const periodEnd = calculatePeriodStart(1).subtract(1, "day").endOf("day");
+
+    const dueDate = mode === "Prepaid" ? periodStart.toDate() : periodEnd.toDate();
+
+    return {
+      month: periodStart.format("MMMM"),
+      year: periodStart.year(),
+      rentStartDate: periodStart.toDate(),
+      rentEndDate: periodEnd.toDate(),
+      rentDueDate: dueDate,
+    };
+  }
+
+  // Calculate how many months have passed since rentStartDate
+  const monthsDiff = Math.max(0, base.diff(rentStart, "months"));
+
+  // Both Prepaid and Postpaid use the SAME period
+  const periodOffset = monthsDiff;
+
+  // Calculate period start with end-of-month handling
+  const periodStart = calculatePeriodStart(periodOffset);
+
+  // Period end is the day before next period starts
+  const nextPeriodStart = calculatePeriodStart(periodOffset + 1);
+  const periodEnd = nextPeriodStart.clone().subtract(1, "day").endOf("day");
 
   // Due date logic:
-  // - Prepaid: Due on start date (pay in advance)
-  // - Postpaid: Due on start + 1 month (pay after living)
+  // - Prepaid: Due on period START date (pay in advance)
+  // - Postpaid: Due on period END date (pay after living)
   const dueDate = mode === "Prepaid"
-    ? start.toDate()
-    : start.clone().add(1, "month").toDate();
+    ? periodStart.toDate()
+    : periodEnd.toDate();
 
   return {
-    month: start.format("MMMM"),
-    year: start.year(),
-    rentStartDate: start.toDate(),
-    rentEndDate: end.toDate(),
+    month: periodStart.format("MMMM"),
+    year: periodStart.year(),
+    rentStartDate: periodStart.toDate(),
+    rentEndDate: periodEnd.toDate(),
     rentDueDate: dueDate,
   };
 }

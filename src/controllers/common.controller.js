@@ -18,6 +18,7 @@ import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import moment from "moment";
 import { notifyNewTenantAdded } from "../services/notification.service.js";
+import { makePeriod } from "./rent.controller.js";
 
 
 
@@ -1018,24 +1019,20 @@ const assignTenant = asyncHandler(async (req, res) => {
     await building.updateFlatStats();
 
     // ==============================
-    // 📅 Auto-generate first rent record
+    // 📅 Auto-generate first rent record (using makePeriod for consistency)
     // ==============================
-    const rentStartDate = conditions?.rentStartDate
-      ? new Date(conditions.rentStartDate)
-      : new Date();
 
-    const m = moment(rentStartDate);
+    // Create a temporary tenant object with conditions for makePeriod
+    const tempTenantForPeriod = {
+      conditions: {
+        rentStartDate: conditions?.rentStartDate || new Date(),
+        paymentMode: paymentMode,
+      },
+      leaseStart: conditions?.rentStartDate || new Date(),
+    };
 
-    let rentPeriodStart = m.clone().toDate();
-    let rentPeriodEnd = m.clone().add(1, "month").subtract(1, "day").endOf("day").toDate();
-
-    // Rent Due Date Logic:
-    // - Prepaid: Due on rentStartDate (pay before living)
-    // - Postpaid: Due on rentStartDate + 1 month (pay after living)
-    let rentDueDate =
-      paymentMode === "Prepaid"
-        ? rentPeriodStart
-        : m.clone().add(1, "month").toDate();
+    // Use makePeriod to calculate first rent period (ensures consistency)
+    const firstPeriod = makePeriod(tempTenantForPeriod, tempTenantForPeriod.conditions.rentStartDate);
 
     const firstRent = await Rent.create({
       tenant: tenant._id,
@@ -1043,11 +1040,11 @@ const assignTenant = asyncHandler(async (req, res) => {
       building: buildingId,
       owner: flat.owner,
       manager: flat.manager || null,
-      month: moment(rentPeriodStart).format("MMMM"),
-      year: moment(rentPeriodStart).year(),
-      rentStartDate: rentPeriodStart,
-      rentEndDate: rentPeriodEnd,
-      rentDueDate: rentDueDate,
+      month: firstPeriod.month,
+      year: firstPeriod.year,
+      rentStartDate: firstPeriod.rentStartDate,
+      rentEndDate: firstPeriod.rentEndDate,
+      rentDueDate: firstPeriod.rentDueDate,
       baseRent: finalRentAmount,
       previousBalance: 0,
       expenses: 0,
@@ -1085,7 +1082,7 @@ const assignTenant = asyncHandler(async (req, res) => {
             rentId: firstRent._id,
             month: firstRent.month,
             year: firstRent.year,
-            dueDate: rentDueDate,
+            dueDate: firstPeriod.rentDueDate,
             paymentMode: paymentMode
           },
           conditions
