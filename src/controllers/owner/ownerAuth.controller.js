@@ -975,7 +975,7 @@ const getManagersByOwner = asyncHandler(async (req, res) => {
     }
 
     const managers = await Manager.find({ owner: user._id })
-      .select("_id fullName rehotraID phone isActive")
+      .select("_id fullName rehotraID phone isActive profilePhoto")
       .sort({ createdAt: -1 });
 
     return res
