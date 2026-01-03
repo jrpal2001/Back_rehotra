@@ -1234,6 +1234,228 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
         const flatQuery = {
           building: building._id,
           isAvailable: true,
+          tolet: true,  // Only show flats marked for to-let
+        };
+        if (flatType) {
+          flatQuery.flatType = flatType;
+        }
+
+        const flats = await FlatModel.find(flatQuery)
+          .select(
+            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt"
+          )
+          .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
+          .lean();
+
+        // Building wise stats
+        const stats = {
+          totalToletTrue: await FlatModel.countDocuments({
+            building: building._id,
+            tolet: true,
+          }),
+          totalToletFalse: await FlatModel.countDocuments({
+            building: building._id,
+            tolet: false,
+          }),
+        };
+
+        flats.forEach((f) => {
+          result.push({
+            buildingId: building._id,
+            buildingOwnerName: building.buildingOwnerName || null,
+            buildingName: building.buildingName,
+            buildingImage: building.buildingImage || null,
+            buildingAddress: building.buildingAddress,
+            buildingCity: building.buildingCity,
+            buildingState: building.buildingState,
+            buildingCreatedAt: building.createdAt,
+            buildingUpdatedAt: building.updatedAt,
+
+            stats,
+            ...f,
+          });
+        });
+      }
+    } else {
+      // -----------------------------------------------
+      // 2️⃣ SEARCH by flat number if no building match
+      // -----------------------------------------------
+      const flatQuery = {
+        isAvailable: true,
+        tolet: true,  // Only show flats marked for to-let
+        flatNumber: { $regex: searchTrimmed, $options: "i" },
+      };
+
+      if (ownerId) {
+        flatQuery.owner = ownerId;
+      }
+
+      if (flatType) {
+        flatQuery.flatType = flatType;
+      }
+
+      const flats = await FlatModel.find(flatQuery)
+        .populate({
+          path: "building",
+          select:
+            "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
+        })
+        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt")
+        .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
+        .lean();
+
+      for (const f of flats) {
+        const b = f.building;
+
+        const stats = {
+          totalToletTrue: await FlatModel.countDocuments({
+            building: b._id,
+            tolet: true,
+          }),
+          totalToletFalse: await FlatModel.countDocuments({
+            building: b._id,
+            tolet: false,
+          }),
+        };
+
+        result.push({
+          buildingId: b._id,
+          buildingOwnerName: b.buildingOwnerName || null,
+          buildingName: b.buildingName,
+          buildingImage: b.buildingImage || null,
+          buildingAddress: b.buildingAddress,
+          buildingCity: b.buildingCity,
+          buildingState: b.buildingState,
+          buildingCreatedAt: b.createdAt,
+          buildingUpdatedAt: b.updatedAt,
+
+          stats,
+          ...f,
+        });
+      }
+    }
+
+    // -----------------------------------------------
+    // Pagination
+    // -----------------------------------------------
+    const total = result.length;
+    const totalPages = Math.ceil(total / perPage);
+
+    // Sort again globally by latest updated flat
+    result.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+
+    const paginated = result.slice(
+      (currentPage - 1) * perPage,
+      currentPage * perPage
+    );
+
+    return res.status(200).json(
+      ApiResponse.success(
+        paginated,
+        paginated.length
+          ? "Available flats fetched successfully"
+          : "No matching flats found",
+        {
+          page: currentPage,
+          limit: perPage,
+          total,
+          totalPages,
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error in getAvailableFlatsTolet:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flats", error.message));
+  }
+});
+
+const getFlatsListTolet = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { search = "", page = 1, limit = 10, flatType, state, city, amenities } = req.query;
+
+    const currentPage = parseInt(page);
+    const perPage = parseInt(limit);
+    const searchTrimmed = search.trim();
+
+    // Valid flat types from schema
+    const validFlatTypes = [
+      "1RK", "1 BHK", "2 BHK", "3 BHK", "4 BHK", "5 BHK", "6 BHK", "7 BHK", "8 BHK", "9 BHK", "10 BHK",
+      "BHK", "Flat", "Office", "Shop", "Stall", "Restaurant",
+      "Warehouse", "Hospital", "Factory", "Company", "Showroom",
+      "Garage", "Basement", "Cabin", "Villa", "Other"
+    ];
+
+    // Valid amenities from schema
+    const validAmenities = [
+      "gatedSecurity", "lift", "powerBackup", "carParking", "bikeParking",
+      "water24x7", "cctv", "wasteDisposal", "maintenanceStaff", "solarHeater",
+      "solarPanel", "rainWaterHarvesting", "kidsPlayArea", "petFriendly",
+      "gym", "garden", "communityHall", "visitorParking", "hospitalNearby",
+      "marketNearby", "schoolNearby"
+    ];
+
+    // Validate flatType if provided
+    if (flatType && !validFlatTypes.includes(flatType)) {
+      return res.status(400).json(ApiResponse.error("Invalid flat type"));
+    }
+
+    // ✅ Only Owner can access this API
+    if (!user || user.role !== "Owner") {
+      return res.status(403).json(ApiResponse.error("Access denied. Only owners can view this."));
+    }
+
+    const ownerId = user._id;
+
+    // -----------------------------------------------
+    // 1️⃣ SEARCH buildings by buildingName with filters
+    // -----------------------------------------------
+    const buildingQuery = {};
+
+    // Search by building name
+    if (searchTrimmed) {
+      buildingQuery.buildingName = { $regex: searchTrimmed, $options: "i" };
+    }
+
+    // Only filter by owner if ownerId is set (Owner/Manager or linked Tenant)
+    if (ownerId) {
+      buildingQuery.owner = ownerId;
+    }
+
+    // Filter by state
+    if (state && state.trim()) {
+      buildingQuery.buildingState = { $regex: state.trim(), $options: "i" };
+    }
+
+    // Filter by city
+    if (city && city.trim()) {
+      buildingQuery.buildingCity = { $regex: city.trim(), $options: "i" };
+    }
+
+    // Filter by amenities (comma-separated, e.g., "lift,cctv,gym")
+    if (amenities && amenities.trim()) {
+      const amenitiesList = amenities.split(",").map(a => a.trim()).filter(a => validAmenities.includes(a));
+      amenitiesList.forEach(amenity => {
+        buildingQuery[`amenities.${amenity}`] = true;
+      });
+    }
+
+    const matchedBuildings = await Building.find(buildingQuery)
+      .select(
+        "_id buildingOwnerName buildingName buildingAddress buildingCity buildingState buildingImage amenities createdAt updatedAt"
+      )
+      .lean();
+
+    let result = [];
+
+    if (matchedBuildings.length > 0) {
+      // Fetch flats for each building
+      for (const building of matchedBuildings) {
+        const flatQuery = {
+          building: building._id,
+          isAvailable: true,
         };
         if (flatType) {
           flatQuery.flatType = flatType;
@@ -1891,5 +2113,6 @@ export const buildingController = {
   getOwnerBuildingsList,
   getOwnerEmptyflats,
   getBuildingFloorsWithFlats,
-  getBuildingDetailById
+  getBuildingDetailById,
+  getFlatsListTolet
 };

@@ -228,7 +228,10 @@ const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Invalid flat ID"));
     }
 
-    const flat = await Flat.findOne({ _id: flatId, tolet: true })
+    // Find flat - only check if it's available (empty) now i comment it 
+    const flat = await Flat.findOne({ _id: flatId,
+      //  isAvailable: true 
+      })
       .populate({
         path: "building",
         populate: {
@@ -2384,7 +2387,10 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
     // Build query for flats with isAvailable: true (empty flats)
     // NOTE: tolet: true requirement commented out to show ALL empty flats
     // let flatQuery = { tolet: true, isAvailable: true };
-    let flatQuery = { isAvailable: true };
+    let flatQuery = {
+      isAvailable: true
+      , tolet: true
+    };
     const orConditions = [];
 
     // Alphabet letter filter (A-Z)

@@ -943,6 +943,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         select: "fullName phone rentAmount rentDueDay totalMembers",
       })
       .populate({
+        path: "manager",
+        select: "_id fullName",
+      })
+      .populate({
         path: "previousTenants.tenant",
         select: "fullName",
       })
@@ -974,6 +978,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDate: latestRent ? latestRent.rentDueDate : "",
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
+          managerId: flat.manager?._id || "",
+          managerName: flat.manager?.fullName || "",
         });
       }
 
@@ -991,6 +997,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
+            managerId: flat.manager?._id || "",
+            managerName: flat.manager?.fullName || "",
           });
         } else {
           emptyFlats.push({
@@ -1001,6 +1009,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
+            managerId: flat.manager?._id || "",
+            managerName: flat.manager?.fullName || "",
           });
         }
       }

@@ -17,6 +17,7 @@ router.get("/ownersearch", verifyJWT, buildingController.searchBuildings);
 router.get("/floors/:buildingId", verifyJWT, buildingController.getBuildingFloors);
 // router.get("/:buildingId/flats",verifyJWT,buildingController.getallflatbybuilding);
 router.get("/flats/availabletolet", verifyJWT, buildingController.getAvailableFlatsTolet);
+router.get("/flats/toletlist", verifyJWT, buildingController.getFlatsListTolet);
 
 // Get complete building info with floor-wise flats
 router.get("/detail/:buildingId", verifyJWT, buildingController.getBuildingDetailById);

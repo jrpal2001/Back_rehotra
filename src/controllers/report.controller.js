@@ -133,9 +133,27 @@ const getalltenants = asyncHandler(async (req, res) => {
         .json(ApiResponse.success([], "No tenants found in this building"));
     }
 
+    // 5️⃣ Fetch latest rent for each tenant to get dueDate
+    const Rent = mongoose.model("Rent");
+    const tenantsWithDueDate = await Promise.all(
+      tenants.map(async (tenant) => {
+        const latestRent = await Rent.findOne({ tenant: tenant._id })
+          .sort({ createdAt: -1 })
+          .select("rentDueDate paymentStatus remainingBalance")
+          .lean();
+
+        return {
+          ...tenant,
+          rentDueDate: latestRent?.rentDueDate || null,
+          paymentStatus: latestRent?.paymentStatus || "N/A",
+          remainingBalance: latestRent?.remainingBalance || 0,
+        };
+      })
+    );
+
     return res
       .status(200)
-      .json(ApiResponse.success(tenants, "Tenants fetched successfully"));
+      .json(ApiResponse.success(tenantsWithDueDate, "Tenants fetched successfully"));
 
   } catch (error) {
     console.error("❌ Error fetching tenants:", error);
