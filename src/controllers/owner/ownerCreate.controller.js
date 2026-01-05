@@ -514,6 +514,9 @@ const createTenant = asyncHandler(async (req, res) => {
       ? { totalMembers: 1 }
       : (totalMembers && { totalMembers })),
     ...(bankDetails && { bankDetails }),
+    // 📝 Track who created this tenant
+    createdBy: req.user._id,
+    createdByRole: userRole === "Owner" || userRole === "owner" ? "Owner" : "Manager",
   };
 
   // File uploads

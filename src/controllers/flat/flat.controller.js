@@ -944,7 +944,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "manager",
-        select: "_id fullName",
+        select: "_id fullName phone email profilePhoto",
       })
       .populate({
         path: "previousTenants.tenant",
@@ -978,8 +978,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDate: latestRent ? latestRent.rentDueDate : "",
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
-          managerId: flat.manager?._id || "",
-          managerName: flat.manager?.fullName || "",
+          manager: flat.manager ? {
+            managerId: flat.manager._id || "",
+            fullName: flat.manager.fullName || "",
+            phone: flat.manager.phone || "",
+            email: flat.manager.email || "",
+            profilePhoto: flat.manager.profilePhoto || "",
+          } : null,
         });
       }
 
@@ -997,8 +1002,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
-            managerId: flat.manager?._id || "",
-            managerName: flat.manager?.fullName || "",
+            manager: flat.manager ? {
+              managerId: flat.manager._id || "",
+              fullName: flat.manager.fullName || "",
+              phone: flat.manager.phone || "",
+              email: flat.manager.email || "",
+              profilePhoto: flat.manager.profilePhoto || "",
+            } : null,
           });
         } else {
           emptyFlats.push({
@@ -1009,8 +1019,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
-            managerId: flat.manager?._id || "",
-            managerName: flat.manager?.fullName || "",
+            manager: flat.manager ? {
+              managerId: flat.manager._id || "",
+              fullName: flat.manager.fullName || "",
+              phone: flat.manager.phone || "",
+              email: flat.manager.email || "",
+              profilePhoto: flat.manager.profilePhoto || "",
+            } : null,
           });
         }
       }

@@ -14,6 +14,7 @@ import { commonController } from '../../controllers/common.controller.js';
 import { rentController } from '../../controllers/rent.controller.js';
 import { reportController } from '../../controllers/report.controller.js';
 import { download } from '../../controllers/download.controller.js';
+import { securityDepositController } from '../../controllers/securityDeposit.controller.js';
 // import { currencyController } from '../../controllers/currency.controller.js';
 
 
@@ -93,6 +94,10 @@ router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat
 router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
 router.patch('/owner/notifications/toggle', ownerAuthController.toggleOwnerNotification);
 
+// 💵 Security Deposit Routes
+router.get('/owner/tenant/:tenantId/security-deposit', securityDepositController.getSecurityDepositDetails);
+router.post('/owner/tenant/:tenantId/security-deposit/payment', upload.any(), securityDepositController.addSecurityDepositPayment);
+
 // 💰 Owner Flat Expense Routes
 router.get('/owner/flat/service-types', commonController.getServiceTypes);
 router.post('/owner/flat/expense', commonController.addFlatExpense);
@@ -151,6 +156,9 @@ router.get("/current/:tenantId", rentController.getCurrentRent);
 
 // 🧪 Test: Trigger Pending Rent Reminder (for testing)
 router.get("/test/trigger-rent-reminder", rentController.triggerPendingRentReminder);
+
+// 📋 Get Shared Flat Rent History (for bachelor roommates)
+router.get("/rent/shared-flat-history/:tenantId", rentController.getSharedFlatRentHistory);
 
 // ==============================
 // 📍 LOCATION & NEARBY SERVICE PROVIDER ROUTES

@@ -591,11 +591,114 @@ const triggerPendingRentReminder = async (req, res) => {
   }
 };
 
+/**
+ * GET /rent/shared-flat-history/:tenantId
+ * Get flat's rent history during a tenant's stay period
+ * Useful for bachelor roommates who don't pay directly but want to see flat's payment history
+ */
+const getSharedFlatRentHistory = async (req, res) => {
+  try {
+    const user = req.user;
+    const { tenantId } = req.params;
+
+    if (!user) {
+      return res.status(401).json(ApiResponse.error("Unauthorized"));
+    }
+
+    // Find the tenant
+    const tenant = await Tenant.findById(tenantId)
+      .select("fullName flat building leaseStart conditions isActiveTenant createdAt")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    if (!tenant.flat) {
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+    }
+
+    // Determine tenant's stay period
+    const stayStartDate = tenant.conditions?.moveInDate || tenant.leaseStart || tenant.createdAt;
+    const stayEndDate = tenant.isActiveTenant ? new Date() : (tenant.conditions?.moveOutDate || new Date());
+
+    // Find all rent records for this flat during tenant's stay period
+    const rentRecords = await Rent.find({
+      flat: tenant.flat._id,
+      $or: [
+        // Rent period overlaps with tenant's stay
+        { periodStart: { $lte: stayEndDate }, periodEnd: { $gte: stayStartDate } },
+        // Rent created during tenant's stay
+        { createdAt: { $gte: stayStartDate, $lte: stayEndDate } }
+      ]
+    })
+      .populate("tenant", "fullName phone")
+      .populate({
+        path: "payments",
+        select: "paymentDate amount paymentMethod receivedBy",
+      })
+      .sort({ periodStart: 1 })
+      .lean();
+
+    // Format response
+    const rentHistory = rentRecords.map(rent => ({
+      rentId: rent._id,
+      periodStart: rent.periodStart,
+      periodEnd: rent.periodEnd,
+      rentDueDate: rent.rentDueDate,
+      totalPayable: rent.totalPayable,
+      totalPaid: rent.totalPaid,
+      remainingBalance: rent.remainingBalance,
+      paymentStatus: rent.paymentStatus,
+      paidBy: {
+        tenantId: rent.tenant?._id,
+        tenantName: rent.tenant?.fullName || "Unknown",
+        tenantPhone: rent.tenant?.phone || "",
+      },
+      payments: rent.payments || [],
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          tenant: {
+            tenantId: tenant._id,
+            tenantName: tenant.fullName,
+            stayStartDate,
+            stayEndDate,
+            isCurrentlyActive: tenant.isActiveTenant,
+          },
+          flat: {
+            flatId: tenant.flat._id,
+            flatNumber: tenant.flat.flatNumber,
+            floorLabel: tenant.flat.floorLabel,
+          },
+          building: {
+            buildingId: tenant.building?._id,
+            buildingName: tenant.building?.buildingName,
+          },
+          rentHistory,
+          totalRentRecords: rentHistory.length,
+        },
+        "Shared flat rent history fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ getSharedFlatRentHistory error:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to fetch shared flat rent history", error.message)
+    );
+  }
+};
+
 export const rentController = {
   ensureCurrentRentHttp,
   addPayment,
   generateNextMonthRent,
   getCurrentRent,
   getPaymentMethods,
-  triggerPendingRentReminder
+  triggerPendingRentReminder,
+  getSharedFlatRentHistory,
 };

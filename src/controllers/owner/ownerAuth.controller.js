@@ -1056,47 +1056,87 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     }
 
     // ---------------------------------------------------------
-    //  OWNER → tenants belonging to that owner
+    //  OWNER → show own/manager-created tenants first, then ALL unassigned
     // ---------------------------------------------------------
     if (role === "owner") {
-      query.owner = user._id;
+      // Get owner's managers
+      const ownerManagers = await Manager.find({ owner: user._id }).select("_id");
+      const managerIds = ownerManagers.map(m => m._id);
 
-      // Add search filter - search by name, religion, gender, rehotraID
-      if (search) {
-        query.$or = [
+      // Search filter for both queries
+      const searchFilter = search ? {
+        $or: [
           { fullName: { $regex: search, $options: "i" } },
           { religion: { $regex: search, $options: "i" } },
           { gender: { $regex: search, $options: "i" } },
           { rehotraID: { $regex: search, $options: "i" } },
-        ];
-      }
+        ]
+      } : {};
 
-      const total = await Tenant.countDocuments(query);
+      // Query 1: Tenants created by owner OR their managers (PRIORITY)
+      const priorityQuery = {
+        isActiveTenant: false,
+        $or: [
+          { createdBy: user._id },
+          { createdBy: { $in: managerIds } },
+        ],
+        ...searchFilter,
+      };
 
-      const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdAt")
+      // Query 2: ALL other unassigned tenants (not created by owner/managers)
+      const otherQuery = {
+        isActiveTenant: false,
+        createdBy: { $nin: [user._id, ...managerIds] },
+        ...searchFilter,
+      };
+
+      // Get counts
+      const priorityCount = await Tenant.countDocuments(priorityQuery);
+      const otherCount = await Tenant.countDocuments(otherQuery);
+      const total = priorityCount + otherCount;
+
+      // Fetch priority tenants (own/manager created)
+      const priorityTenants = await Tenant.find(priorityQuery)
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
+        .populate("createdBy", "fullName phone role")
         .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
+        .lean();
+
+      // Fetch other unassigned tenants
+      const otherTenants = await Tenant.find(otherQuery)
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
+        .populate("flat", "flatNumber floorNumber")
+        .populate("building", "buildingName")
+        .populate("createdBy", "fullName phone role")
+        .sort({ createdAt: -1 })
+        .lean();
+
+      // Merge: priority first, then others
+      const allTenants = [...priorityTenants, ...otherTenants];
+
+      // Apply pagination to merged result
+      const paginatedTenants = allTenants.slice(skip, skip + limit);
 
       return res.status(200).json(
         ApiResponse.success(
-          tenants,
+          paginatedTenants,
           "Tenants fetched successfully",
           {
             page,
             limit,
             total,
             totalPages: Math.ceil(total / limit),
+            priorityCount,  // How many are own/manager-created
+            otherCount,     // How many are from other owners
           }
         )
       );
     }
 
     // ---------------------------------------------------------
-    //  MANAGER → only tenants under the same owner
+    //  MANAGER → show own-created first, then owner's, then ALL unassigned
     // ---------------------------------------------------------
     if (role === "manager") {
       const managerRecord = await Manager.findById(user._id).select("owner");
@@ -1107,37 +1147,72 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
           .json(ApiResponse.error("Manager record not found"));
       }
 
-      query.owner = managerRecord.owner;
+      const ownerId = managerRecord.owner;
 
-      // Add search filter - search by name, religion, gender, rehotraID
-      if (search) {
-        query.$or = [
+      // Search filter for all queries
+      const searchFilter = search ? {
+        $or: [
           { fullName: { $regex: search, $options: "i" } },
           { religion: { $regex: search, $options: "i" } },
           { gender: { $regex: search, $options: "i" } },
           { rehotraID: { $regex: search, $options: "i" } },
-        ];
-      }
+        ]
+      } : {};
 
-      const total = await Tenant.countDocuments(query);
+      // Query 1: Tenants created by this manager (HIGHEST PRIORITY)
+      const myTenantsQuery = {
+        isActiveTenant: false,
+        createdBy: user._id,
+        ...searchFilter,
+      };
 
-      const tenants = await Tenant.find(query)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdAt")
+      // Query 2: ALL other unassigned tenants
+      const otherQuery = {
+        isActiveTenant: false,
+        createdBy: { $ne: user._id },
+        ...searchFilter,
+      };
+
+      // Get counts
+      const myCount = await Tenant.countDocuments(myTenantsQuery);
+      const otherCount = await Tenant.countDocuments(otherQuery);
+      const total = myCount + otherCount;
+
+      // Fetch manager's own created tenants
+      const myTenants = await Tenant.find(myTenantsQuery)
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
+        .populate("createdBy", "fullName phone role")
         .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit);
+        .lean();
+
+      // Fetch all other unassigned tenants
+      const otherTenants = await Tenant.find(otherQuery)
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
+        .populate("flat", "flatNumber floorNumber")
+        .populate("building", "buildingName")
+        .populate("createdBy", "fullName phone role")
+        .sort({ createdAt: -1 })
+        .lean();
+
+      // Merge: own first, then others
+      const allTenants = [...myTenants, ...otherTenants];
+
+      // Apply pagination
+      const paginatedTenants = allTenants.slice(skip, skip + limit);
 
       return res.status(200).json(
         ApiResponse.success(
-          tenants,
+          paginatedTenants,
           "Tenants fetched successfully",
           {
             page,
             limit,
             total,
             totalPages: Math.ceil(total / limit),
+            myCreatedCount: myCount,
+            otherCount,
           }
         )
       );

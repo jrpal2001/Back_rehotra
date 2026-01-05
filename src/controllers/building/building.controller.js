@@ -736,23 +736,53 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
     // Search
     const search = req.query.search ? req.query.search.trim() : "";
 
-    // 🔍 Match conditions
-    let matchStage = { owner: new mongoose.Types.ObjectId(user._id) };
-
-    if (search) {
-      matchStage.$or = [
-        { buildingName: { $regex: search, $options: "i" } },
-        { buildingCity: { $regex: search, $options: "i" } },
-        { buildingAddress: { $regex: search, $options: "i" } }
-      ];
-    }
+    // 🔍 Initial match - only owner filter (search applied after lookups)
+    let initialMatch = { owner: new mongoose.Types.ObjectId(user._id) };
 
     // ============================
     // 🔥 AGGREGATION PIPELINE
     // ============================
 
     const pipeline = [
-      { $match: matchStage },
+      { $match: initialMatch },
+
+      // Lookup flats for each building (needed for flat search)
+      {
+        $lookup: {
+          from: "flats",
+          localField: "_id",
+          foreignField: "building",
+          as: "flats"
+        }
+      },
+
+      // Lookup tenants (needed for tenant search)
+      {
+        $lookup: {
+          from: "tenants",
+          localField: "_id",
+          foreignField: "building",
+          as: "tenants"
+        }
+      },
+
+      // Apply search filter AFTER lookups (so we can search flats and tenants)
+      ...(search ? [{
+        $match: {
+          $or: [
+            // Building fields
+            { buildingName: { $regex: search, $options: "i" } },
+            { buildingCity: { $regex: search, $options: "i" } },
+            { buildingAddress: { $regex: search, $options: "i" } },
+            // Flat number search
+            { "flats.flatNumber": { $regex: search, $options: "i" } },
+            // Tenant search
+            { "tenants.fullName": { $regex: search, $options: "i" } },
+            { "tenants.phone": { $regex: search, $options: "i" } },
+            { "tenants.rehotraID": { $regex: search, $options: "i" } },
+          ]
+        }
+      }] : []),
 
       // Populate manager basic info
       {
@@ -770,27 +800,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
         }
       },
 
-      // Count flats for each building
-      {
-        $lookup: {
-          from: "flats",
-          localField: "_id",
-          foreignField: "building",
-          as: "flats"
-        }
-      },
-
-      // Count tenants
-      {
-        $lookup: {
-          from: "tenants",
-          localField: "_id",
-          foreignField: "building",
-          as: "tenants"
-        }
-      },
-
-      // Add computed fields
+      // Add computed fields (flats and tenants already looked up above)
       {
         $addFields: {
           totalFlats: { $size: "$flats" },
@@ -821,7 +831,8 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
                 }
               }
             }
-          }
+          },
+          totalTenants: { $size: "$tenants" }
         }
       },
 
@@ -863,7 +874,8 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           updatedAt: 1,
           totalFlats: 1,
           occupiedFlats: 1,
-          vacantFlats: 1
+          vacantFlats: 1,
+          totalTenants: 1
         }
       }
     ];
@@ -871,8 +883,28 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
     // Execute aggregation
     const buildings = await Building.aggregate(pipeline);
 
-    // Count total documents separately for pagination
-    const total = await Building.countDocuments(matchStage);
+    // Count total with search filter (use aggregation for accurate count)
+    const countPipeline = [
+      { $match: initialMatch },
+      { $lookup: { from: "flats", localField: "_id", foreignField: "building", as: "flats" } },
+      { $lookup: { from: "tenants", localField: "_id", foreignField: "building", as: "tenants" } },
+      ...(search ? [{
+        $match: {
+          $or: [
+            { buildingName: { $regex: search, $options: "i" } },
+            { buildingCity: { $regex: search, $options: "i" } },
+            { buildingAddress: { $regex: search, $options: "i" } },
+            { "flats.flatNumber": { $regex: search, $options: "i" } },
+            { "tenants.fullName": { $regex: search, $options: "i" } },
+            { "tenants.phone": { $regex: search, $options: "i" } },
+            { "tenants.rehotraID": { $regex: search, $options: "i" } },
+          ]
+        }
+      }] : []),
+      { $count: "total" }
+    ];
+    const countResult = await Building.aggregate(countPipeline);
+    const total = countResult.length > 0 ? countResult[0].total : 0;
 
     return res.status(200).json(
       ApiResponse.success(
@@ -883,6 +915,8 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           limit,
           total,
           totalPages: Math.ceil(total / limit),
+          searchApplied: Boolean(search),
+          searchTerm: search || null,
         }
       )
     );

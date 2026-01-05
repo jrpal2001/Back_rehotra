@@ -42,14 +42,25 @@ const TenantSchema = new mongoose.Schema(
     manager: { type: mongoose.Schema.Types.ObjectId, ref: "Manager", default: null },
     building: { type: mongoose.Schema.Types.ObjectId, ref: "Building", default: null },
     flat: { type: mongoose.Schema.Types.ObjectId, ref: "Flat", default: null },
-    
+
+    // 📝 Creator tracking (who originally created this tenant)
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    createdByRole: { type: String, enum: ["Owner", "Manager"], default: null },
+
+    // 🏷️ Tenant type (Primary = first tenant, Roommate = added via bachelor sharing)
+    tenantType: {
+      type: String,
+      enum: ["Primary", "Roommate"],
+      default: "Primary"
+    },
+
     // 👤 Marital Status (used for bachelor-sharing rules)
     maritalStatus: {
       type: String,
       enum: ["Bachelor", "Family"],
       default: null,
     },
-    
+
     // 🧾 Work Info
     workAddress: { type: String, trim: true, default: null },
 
@@ -79,8 +90,14 @@ const TenantSchema = new mongoose.Schema(
     // 💵 Security Deposit (auto from Flat when assigned)
     securityDeposit: {
       totalDeposit: { type: Number },
-      paidDeposit: { type: Number },
+      paidDeposit: { type: Number, default: 0 },
       remainingDeposit: { type: Number },
+      paymentStatus: {
+        type: String,
+        enum: ["Pending", "Partially Paid", "Paid"],
+        default: "Pending"
+      },
+      payments: [{ type: mongoose.Schema.Types.ObjectId, ref: "SecurityDepositPayment" }],
     },
 
     // 🧾 Rent Payment Tracking
@@ -109,32 +126,32 @@ const TenantSchema = new mongoose.Schema(
     },
 
     conditions: {
-    rentIncreaseAfterMonths: { type: Number },
-    rentIncreaseType: { type: String, enum: ["Flat", "Percent"] },
-    rentIncreaseValue: { type: Number }, // e.g., 500 or 5%
-    paymentMode: { type: String, enum: ["Prepaid", "Postpaid"] },
-    securityDepositAmount: { type: Number }, // Security deposit amount (from flat)
-    securityDepositDate: { type: Date }, // Date when security deposit was paid
-    moveInDate: { type: Date },
-    rentStartDate: { type: Date },
-    leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
-    lastIncreaseDate: { type: Date }, // track last rent hike date
-    agreement: String,
+      rentIncreaseAfterMonths: { type: Number },
+      rentIncreaseType: { type: String, enum: ["Flat", "Percent"] },
+      rentIncreaseValue: { type: Number }, // e.g., 500 or 5%
+      paymentMode: { type: String, enum: ["Prepaid", "Postpaid"] },
+      securityDepositAmount: { type: Number }, // Security deposit amount (from flat)
+      securityDepositDate: { type: Date }, // Date when security deposit was paid
+      moveInDate: { type: Date },
+      rentStartDate: { type: Date },
+      leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
+      lastIncreaseDate: { type: Date }, // track last rent hike date
+      agreement: String,
     },
 
     rentIncreaseHistory: [
-    {
-    previousRent: { type: Number },
-    newRent: { type: Number },
-    increaseType: { type: String, enum: ["Percent", "Flat"] },
-    increaseValue: { type: Number },
-    increasedOn: { type: Date, default: Date.now },
-    },
-   ],
+      {
+        previousRent: { type: Number },
+        newRent: { type: Number },
+        increaseType: { type: String, enum: ["Percent", "Flat"] },
+        increaseValue: { type: Number },
+        increasedOn: { type: Date, default: Date.now },
+      },
+    ],
 
   },
 
-  
+
   { timestamps: true }
 );
 
