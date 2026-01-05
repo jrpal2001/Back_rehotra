@@ -878,6 +878,47 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     }
 
     // ------------------------------------
+    // ROOMMATES & CAPACITY INFO
+    // ------------------------------------
+    // Get all active tenants assigned to this flat (for shared flats)
+    const allFlatTenants = await Tenant.find({
+      flat: flatId,
+      isActiveTenant: true,
+    })
+      .select("_id fullName phone rehotraID profilePhoto maritalStatus tenantType conditions.moveInDate")
+      .lean();
+
+    // Separate primary tenant and roommates
+    const primaryTenant = allFlatTenants.find(t => t.tenantType === "Primary" || !t.tenantType);
+    const roommates = allFlatTenants.filter(t => t.tenantType === "Roommate");
+
+    // Format roommates list
+    const roommatesList = roommates.map(r => ({
+      id: r._id || "",
+      name: r.fullName || "",
+      phone: r.phone || "",
+      rehotraID: r.rehotraID || "",
+      profilePhoto: r.profilePhoto || "",
+      maritalStatus: r.maritalStatus || "",
+      tenantType: r.tenantType || "Roommate",
+      moveInDate: r.conditions?.moveInDate || "",
+    }));
+
+    // Calculate capacity info
+    const maxMembers = flat.membersAllowed || 1;
+    const currentMembers = allFlatTenants.length;
+    const availableSlots = Math.max(0, maxMembers - currentMembers);
+
+    const capacityInfo = {
+      maxMembers: maxMembers,
+      currentMembers: currentMembers,
+      availableSlots: availableSlots,
+      isFull: availableSlots === 0,
+      hasVacancy: availableSlots > 0,
+      isSharedFlat: maxMembers > 1,
+    };
+
+    // ------------------------------------
     // FINAL RESPONSE - Clean structure
     // ------------------------------------
     const responseData = {
@@ -890,9 +931,22 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rehotraID: flat.tenant.rehotraID || "",
         phone: flat.tenant.phone || "",
         profilePhoto: flat.tenant.profilePhoto || "",
+        tenantType: flat.tenant.tenantType || "Primary",
       } : null,
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,
+      // NEW: Roommates and capacity info
+      roommates: roommatesList,
+      totalRoommates: roommatesList.length,
+      capacityInfo: capacityInfo,
+      allCurrentTenants: allFlatTenants.map(t => ({
+        id: t._id || "",
+        name: t.fullName || "",
+        phone: t.phone || "",
+        rehotraID: t.rehotraID || "",
+        profilePhoto: t.profilePhoto || "",
+        tenantType: t.tenantType || "Primary",
+      })),
     };
 
     return res.status(200).json(

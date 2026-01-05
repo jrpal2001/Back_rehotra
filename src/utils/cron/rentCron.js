@@ -81,17 +81,27 @@ export function startRentCron() {
 
       for (const rent of rentsDueSoon) {
         try {
-          // Get flat details for flat number
-          const flat = await FlatModel.findById(rent.flat).select("flatNumber").lean();
+          // Get flat and building details
+          const flat = await FlatModel.findById(rent.flat)
+            .populate("building", "buildingName")
+            .select("flatNumber floorLabel building")
+            .lean();
           const flatNumber = flat?.flatNumber || "Unknown";
+          const dueDate = moment(rent.rentDueDate).format("DD MMM YYYY");
 
           // Send notification to owner, manager, and tenant
           await notifyPendingRentReminder(
             rent.owner,
             rent.manager,
             rent.tenant?._id,
-            flatNumber,
-            2 // days until due
+            {
+              tenantName: rent.tenant?.fullName || "Tenant",
+              buildingName: flat?.building?.buildingName || "",
+              floorLabel: flat?.floorLabel || "",
+              flatNumber: flatNumber,
+              daysUntilDue: 2,
+              dueDate: dueDate,
+            }
           );
 
           successCount++;
@@ -130,7 +140,11 @@ export function startRentCron() {
           $lte: thirtyDaysFromNowEnd.toDate(),
         },
       })
-        .populate("flat", "flatNumber")
+        .populate({
+          path: "flat",
+          select: "flatNumber floorLabel",
+          populate: { path: "building", select: "buildingName" }
+        })
         .populate("owner", "_id")
         .populate("manager", "_id")
         .lean();
@@ -154,8 +168,13 @@ export function startRentCron() {
             tenant.owner?._id,
             tenant.manager?._id,
             tenant._id,
-            flatNumber,
-            renewalDate
+            {
+              tenantName: tenant.fullName || "Tenant",
+              buildingName: tenant.flat?.building?.buildingName || "",
+              floorLabel: tenant.flat?.floorLabel || "",
+              flatNumber: flatNumber,
+              renewalDate: renewalDate,
+            }
           );
 
           successCount++;
@@ -220,8 +239,14 @@ export function startRentCron() {
             rent.owner?._id,
             rent.manager?._id,
             rent.tenant?._id,
-            flatNumber,
-            dueMonth
+            {
+              tenantName: rent.tenant?.fullName || "Tenant",
+              buildingName: rent.flat?.building?.buildingName || "",
+              floorLabel: rent.flat?.floorLabel || "",
+              flatNumber: flatNumber,
+              dueMonth: dueMonth,
+              rentAmount: rent.totalPayable || 0,
+            }
           );
 
           successCount++;

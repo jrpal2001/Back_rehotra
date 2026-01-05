@@ -547,9 +547,14 @@ const sendMessageToOwnerAndManager = asyncHandler(async (req, res) => {
       await notifyMaintenanceRequest(
         flat.owner._id,
         flat.manager?._id,
-        tenant.fullName,
-        flat.flatNumber,
-        subject
+        {
+          tenantName: tenant.fullName,
+          buildingName: flat.building?.buildingName || "",
+          floorLabel: flat.floorLabel || "",
+          flatNumber: flat.flatNumber,
+          subject,
+          message,
+        }
       );
     } catch (notifyErr) {
       console.error("⚠️ Push notification failed (continuing):", notifyErr.message);

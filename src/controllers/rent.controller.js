@@ -311,14 +311,22 @@ const addPayment = async (req, res) => {
 
     // 📱 Send push notification for rent payment received
     try {
-      const flatNumber = updatedRent.flatNumber ||
-        (await FlatModel.findById(rent.flat).select("flatNumber").lean())?.flatNumber || "Unknown";
+      const flat = await FlatModel.findById(rent.flat)
+        .populate("building", "buildingName")
+        .select("flatNumber floorLabel building")
+        .lean();
+      const tenantInfo = await Tenant.findById(tenantId).select("fullName").lean();
 
       await notifyRentPaymentReceived(
         rent.owner,
         rent.manager,
-        flatNumber,
-        Number(amount)
+        {
+          tenantName: tenantInfo?.fullName || "Tenant",
+          buildingName: flat?.building?.buildingName || "",
+          floorLabel: flat?.floorLabel || "",
+          flatNumber: flat?.flatNumber || "Unknown",
+          amount: Number(amount),
+        }
       );
     } catch (notifyErr) {
       console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
@@ -560,15 +568,25 @@ const triggerPendingRentReminder = async (req, res) => {
     const results = [];
     for (const rent of rentsDueSoon) {
       try {
-        const flat = await FlatModel.findById(rent.flat).select("flatNumber").lean();
+        const flat = await FlatModel.findById(rent.flat)
+          .populate("building", "buildingName")
+          .select("flatNumber floorLabel building")
+          .lean();
         const flatNumber = flat?.flatNumber || "Unknown";
+        const dueDate = moment(rent.rentDueDate).format("DD MMM YYYY");
 
         await notifyPendingRentReminder(
           rent.owner,
           rent.manager,
           rent.tenant?._id,
-          flatNumber,
-          Number(daysAhead)
+          {
+            tenantName: rent.tenant?.fullName || "Tenant",
+            buildingName: flat?.building?.buildingName || "",
+            floorLabel: flat?.floorLabel || "",
+            flatNumber: flatNumber,
+            daysUntilDue: Number(daysAhead),
+            dueDate: dueDate,
+          }
         );
 
         results.push({ flatNumber, tenantName: rent.tenant?.fullName, status: "sent" });

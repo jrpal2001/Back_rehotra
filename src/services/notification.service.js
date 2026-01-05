@@ -182,10 +182,23 @@ export async function sendNotificationToUsers(userIds, title, body, data = {}) {
  * 💰 Notify owner/manager when rent payment is received
  * Setting key: rentBalance
  */
-export async function notifyRentPaymentReceived(ownerId, managerId, flatNumber, amount) {
-    const title = `Rent Payment Received for Flat ${flatNumber}`;
-    const body = `₹${amount} received`;
-    const data = { type: "RENT_PAYMENT_RECEIVED", flatNumber, amount: String(amount) };
+export async function notifyRentPaymentReceived(ownerId, managerId, details) {
+    const { tenantName, buildingName, floorLabel, flatNumber, amount } = details;
+
+    const title = `💰 Rent Payment Received - ₹${amount}`;
+    let body = `📍 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    body += `\n👤 ${tenantName || 'Tenant'} paid ₹${amount}`;
+
+    const data = {
+        type: "RENT_PAYMENT_RECEIVED",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        amount: String(amount)
+    };
 
     const userIds = [ownerId, managerId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
@@ -195,10 +208,24 @@ export async function notifyRentPaymentReceived(ownerId, managerId, flatNumber, 
  * ⏰ Notify about pending rent reminder
  * Setting key: rentPendingReminder
  */
-export async function notifyPendingRentReminder(ownerId, managerId, tenantId, flatNumber, daysUntilDue) {
-    const title = `Pending Rent: Flat ${flatNumber} due in ${daysUntilDue} days`;
-    const body = `Rent payment reminder for Flat ${flatNumber}`;
-    const data = { type: "PENDING_RENT_REMINDER", flatNumber, daysUntilDue: String(daysUntilDue) };
+export async function notifyPendingRentReminder(ownerId, managerId, tenantId, details) {
+    const { tenantName, buildingName, floorLabel, flatNumber, daysUntilDue, dueDate } = details;
+
+    const title = `⏰ Rent Due in ${daysUntilDue} days`;
+    let body = `📍 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    body += `\n👤 ${tenantName || 'Tenant'}`;
+    if (dueDate) body += `\n📅 Due: ${dueDate}`;
+
+    const data = {
+        type: "PENDING_RENT_REMINDER",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        daysUntilDue: String(daysUntilDue)
+    };
 
     const userIds = [ownerId, managerId, tenantId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
@@ -208,10 +235,24 @@ export async function notifyPendingRentReminder(ownerId, managerId, tenantId, fl
  * 📅 Notify about upcoming rent due in 5 days
  * Setting key: upcomingMonthRent
  */
-export async function notifyUpcomingMonthRent(ownerId, managerId, tenantId, flatNumber, dueMonth) {
-    const title = `Rent Due Soon: Flat ${flatNumber}`;
-    const body = `Rent for ${dueMonth} is due in 5 days`;
-    const data = { type: "UPCOMING_MONTH_RENT", flatNumber, dueMonth };
+export async function notifyUpcomingMonthRent(ownerId, managerId, tenantId, details) {
+    const { tenantName, buildingName, floorLabel, flatNumber, dueMonth, rentAmount } = details;
+
+    const title = `📅 Rent Due Soon - ${dueMonth}`;
+    let body = `📍 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    body += `\n👤 ${tenantName || 'Tenant'}`;
+    if (rentAmount) body += ` | ₹${rentAmount}`;
+
+    const data = {
+        type: "UPCOMING_MONTH_RENT",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        dueMonth: dueMonth || ""
+    };
 
     const userIds = [ownerId, managerId, tenantId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
@@ -221,10 +262,25 @@ export async function notifyUpcomingMonthRent(ownerId, managerId, tenantId, flat
  * 📈 Notify about yearly rent increase
  * Setting key: yearlyRentIncrease
  */
-export async function notifyYearlyRentIncrease(ownerId, managerId, tenantId, flatNumber, newRent) {
-    const title = `Yearly Rent Increase for Flat ${flatNumber}`;
-    const body = `New rent amount: ₹${newRent}`;
-    const data = { type: "YEARLY_RENT_INCREASE", flatNumber, newRent: String(newRent) };
+export async function notifyYearlyRentIncrease(ownerId, managerId, tenantId, details) {
+    const { tenantName, buildingName, floorLabel, flatNumber, oldRent, newRent } = details;
+
+    const title = `📈 Rent Increased - Flat ${flatNumber}`;
+    let body = `📍 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    body += `\n👤 ${tenantName || 'Tenant'}`;
+    if (oldRent) body += `\n💰 ₹${oldRent} → ₹${newRent}`;
+    else body += `\n💰 New Rent: ₹${newRent}`;
+
+    const data = {
+        type: "YEARLY_RENT_INCREASE",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        newRent: String(newRent)
+    };
 
     const userIds = [ownerId, managerId, tenantId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
@@ -234,23 +290,56 @@ export async function notifyYearlyRentIncrease(ownerId, managerId, tenantId, fla
  * 📝 Notify about agreement renewal
  * Setting key: agreementRenewal
  */
-export async function notifyAgreementRenewal(ownerId, managerId, tenantId, flatNumber, renewalDate) {
-    const title = `Agreement Renewal for Flat ${flatNumber}`;
-    const body = `Agreement renewal is due on ${renewalDate}`;
-    const data = { type: "AGREEMENT_RENEWAL", flatNumber, renewalDate };
+export async function notifyAgreementRenewal(ownerId, managerId, tenantId, details) {
+    const { tenantName, buildingName, floorLabel, flatNumber, renewalDate } = details;
+
+    const title = `📝 Agreement Renewal Due`;
+    let body = `📍 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    body += `\n👤 ${tenantName || 'Tenant'}`;
+    body += `\n📅 Renewal Date: ${renewalDate}`;
+
+    const data = {
+        type: "AGREEMENT_RENEWAL",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        renewalDate: renewalDate || ""
+    };
 
     const userIds = [ownerId, managerId, tenantId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
 }
 
 /**
- * 🔧 Notify owner/manager about maintenance request from tenant
+ * 🔧 Notify owner/manager about maintenance/complaint request from tenant
+ * Includes full details: tenant, building, floor, flat, subject, message
  * No setting key - always sends
  */
-export async function notifyMaintenanceRequest(ownerId, managerId, tenantName, flatNumber, subject) {
-    const title = `Maintenance Request: ${subject}`;
-    const body = `${tenantName} from Flat ${flatNumber} has submitted a maintenance request`;
-    const data = { type: "MAINTENANCE_REQUEST", flatNumber, subject };
+export async function notifyMaintenanceRequest(ownerId, managerId, details) {
+    const { tenantName, buildingName, floorLabel, flatNumber, subject, message } = details;
+
+    // Title with tenant name and subject
+    const title = `Complaint: ${tenantName} - ${subject}`;
+
+    // Full body with all details
+    let body = `📍 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    body += `\n📝 ${message || subject}`;
+
+    // Data for app navigation
+    const data = {
+        type: "MAINTENANCE_REQUEST",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        subject: subject || "",
+        message: message || ""
+    };
 
     const userIds = [ownerId, managerId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
