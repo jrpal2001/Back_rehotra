@@ -7,6 +7,7 @@ import Building from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import { Tenant } from "../../models/users/Tenant.model.js";
 
 // 🧹 Helper: Remove empty string fields recursively
 const sanitizePayload = (obj) => {
