@@ -1097,7 +1097,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
 
       // Fetch priority tenants (own/manager created)
       const priorityTenants = await Tenant.find(priorityQuery)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant maritalStatus tenantType education occupation flat building createdBy createdByRole createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .populate("createdBy", "fullName phone role")
@@ -1106,7 +1106,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
 
       // Fetch other unassigned tenants
       const otherTenants = await Tenant.find(otherQuery)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant maritalStatus tenantType education occupation flat building createdBy createdByRole createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .populate("createdBy", "fullName phone role")
@@ -1180,7 +1180,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
 
       // Fetch manager's own created tenants
       const myTenants = await Tenant.find(myTenantsQuery)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant maritalStatus tenantType education occupation flat building createdBy createdByRole createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .populate("createdBy", "fullName phone role")
@@ -1189,7 +1189,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
 
       // Fetch all other unassigned tenants
       const otherTenants = await Tenant.find(otherQuery)
-        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant education occupation flat building createdBy createdByRole createdAt")
+        .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant maritalStatus tenantType education occupation flat building createdBy createdByRole createdAt")
         .populate("flat", "flatNumber floorNumber")
         .populate("building", "buildingName")
         .populate("createdBy", "fullName phone role")
