@@ -128,7 +128,7 @@ const flatSchema = new Schema(
     // 🛠️ Optional Service Providers
     serviceProviders: [{ type: Schema.Types.ObjectId, ref: "ServiceProvider" }],
 
-    flatImage: { type: String, default: null },
+    flatImage: [{ type: String, default: null }],
 
     // 💰 Rent & Deposit
     rent: { type: Number, required: true },

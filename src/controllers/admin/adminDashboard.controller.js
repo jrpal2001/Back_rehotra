@@ -229,9 +229,10 @@ const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     }
 
     // Find flat - only check if it's available (empty) now i comment it 
-    const flat = await Flat.findOne({ _id: flatId,
+    const flat = await Flat.findOne({
+      _id: flatId,
       //  isAvailable: true 
-      })
+    })
       .populate({
         path: "building",
         populate: {
@@ -2166,7 +2167,7 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     // FIXED: FLAT INFO WITH CORRECT BUILDING FIELDS
     // ------------------------------------------
     const flatInfo = {
-      flatImage: flat.flatImage || null,
+      flatImage: flat.flatImage || [],
       flatNumber: flat.flatNumber || "",
       flatType: flat.flatType || "",
       floorLabel: flat.floorLabel || "",

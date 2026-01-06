@@ -756,12 +756,20 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
         }
       },
 
-      // Lookup tenants (needed for tenant search)
+      // Lookup tenants (from 'users' collection since Tenant is User discriminator)
       {
         $lookup: {
-          from: "tenants",
-          localField: "_id",
-          foreignField: "building",
+          from: "users",
+          let: { buildingId: "$_id" },
+          pipeline: [
+            {
+              $match: {
+                $expr: { $eq: ["$building", "$$buildingId"] },
+                role: "Tenant",
+                isActiveTenant: true
+              }
+            }
+          ],
           as: "tenants"
         }
       },
@@ -887,7 +895,16 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
     const countPipeline = [
       { $match: initialMatch },
       { $lookup: { from: "flats", localField: "_id", foreignField: "building", as: "flats" } },
-      { $lookup: { from: "tenants", localField: "_id", foreignField: "building", as: "tenants" } },
+      {
+        $lookup: {
+          from: "users",
+          let: { buildingId: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$building", "$$buildingId"] }, role: "Tenant", isActiveTenant: true } }
+          ],
+          as: "tenants"
+        }
+      },
       ...(search ? [{
         $match: {
           $or: [
@@ -1276,7 +1293,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
         const flats = await FlatModel.find(flatQuery)
           .select(
-            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt"
+            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt"
           )
           .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
           .lean();
@@ -1334,7 +1351,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
           select:
             "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
         })
-        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt")
+        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
         .lean();
 
@@ -1497,7 +1514,7 @@ const getFlatsListTolet = asyncHandler(async (req, res) => {
 
         const flats = await FlatModel.find(flatQuery)
           .select(
-            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt"
+            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt"
           )
           .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
           .lean();
@@ -1554,7 +1571,7 @@ const getFlatsListTolet = asyncHandler(async (req, res) => {
           select:
             "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
         })
-        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent createdAt updatedAt")
+        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
         .lean();
 

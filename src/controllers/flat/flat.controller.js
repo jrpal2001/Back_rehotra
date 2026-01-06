@@ -149,12 +149,12 @@ const createFlat = asyncHandler(async (req, res) => {
       throw new ApiError(400, "Flat already exists on this floor.");
     }
 
-    // 6️⃣ Handle S3 flatImage
-    let flatImage = null;
+    // 6️⃣ Handle S3 flatImage (now an array)
+    let flatImage = [];
     if (req.s3Uploads?.flatImage) {
       flatImage = Array.isArray(req.s3Uploads.flatImage)
-        ? req.s3Uploads.flatImage[0].url
-        : req.s3Uploads.flatImage.url;
+        ? req.s3Uploads.flatImage.map(img => img.url)
+        : [req.s3Uploads.flatImage.url];
     }
 
     // 7️⃣ Create Flat
@@ -430,12 +430,12 @@ const updateFlat = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied. You cannot update this flat."));
     }
 
-    // ✅ Handle image update if new one uploaded
-    let flatImage = flat.flatImage;
+    // ✅ Handle image update if new one uploaded (now an array)
+    let flatImage = flat.flatImage || [];
     if (req.s3Uploads && req.s3Uploads.flatImage) {
       flatImage = Array.isArray(req.s3Uploads.flatImage)
-        ? req.s3Uploads.flatImage[0].url
-        : req.s3Uploads.flatImage.url;
+        ? req.s3Uploads.flatImage.map(img => img.url)
+        : [req.s3Uploads.flatImage.url];
     }
 
     // ✅ Parse JSON fields if they come from form-data
@@ -619,8 +619,38 @@ const toletFlat = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied. You do not own this flat."));
     }
 
-    // Update only the 'tolet' field
-    flat.tolet = (tolet === true || tolet === "true");
+    // Determine boolean value
+    const isTolet = (tolet === true || tolet === "true");
+
+    // Update 'tolet' field
+    flat.tolet = isTolet;
+
+    // Handle flatImage based on tolet status
+    if (isTolet) {
+      // 🔥 tolet = true: Save images if provided
+      // Check for images from S3 upload middleware
+      if (req.s3Uploads && req.s3Uploads.flatImage) {
+        const uploadedImages = Array.isArray(req.s3Uploads.flatImage)
+          ? req.s3Uploads.flatImage.map(img => img.url)
+          : [req.s3Uploads.flatImage.url];
+        flat.flatImage = uploadedImages;
+      }
+      // Also check if images are passed in body (as URLs array)
+      else if (req.body.flatImage) {
+        const images = Array.isArray(req.body.flatImage)
+          ? req.body.flatImage
+          : [req.body.flatImage];
+        flat.flatImage = images.filter(img => img && img.trim());
+      }
+      // Set toletSince if not already set
+      if (!flat.toletSince) {
+        flat.toletSince = new Date();
+      }
+    } else {
+      // 🔥 tolet = false: Clear images and toletSince
+      flat.flatImage = [];
+      flat.toletSince = null;
+    }
 
     await flat.save();
 
@@ -628,9 +658,13 @@ const toletFlat = asyncHandler(async (req, res) => {
       ApiResponse.success(
         {
           flatId: flat._id,
-          tolet: flat.tolet
+          tolet: flat.tolet,
+          flatImage: flat.flatImage,
+          toletSince: flat.toletSince,
         },
-        "Flat tolet status updated successfully"
+        isTolet
+          ? "Flat marked for to-let successfully"
+          : "Flat removed from to-let listing"
       )
     );
 

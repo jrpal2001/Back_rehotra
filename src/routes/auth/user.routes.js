@@ -93,6 +93,7 @@ router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
 router.patch('/owner/notifications/toggle', ownerAuthController.toggleOwnerNotification);
+router.get('/owner/my-tenants', ownerAuthController.getMyCreatedTenants);  // Get ONLY own created tenants
 
 // 💵 Security Deposit Routes
 router.get('/owner/tenant/:tenantId/security-deposit', securityDepositController.getSecurityDepositDetails);
@@ -121,6 +122,7 @@ router.post('/manager/flat/assignTenant', upload.any(), uploadManagerDocsToS3, c
 router.patch('/manager/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
 router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
+router.get('/manager/my-tenants', ownerAuthController.getMyCreatedTenants);  // Get ONLY own created tenants
 
 // Shared building flats lookup (keep after specific /owner /manager routes)
 router.get("/:buildingId/flats", verifyJWT, ownerAuthController.getallflatbybuilding);

@@ -1048,6 +1048,11 @@ const assignTenant = asyncHandler(async (req, res) => {
       flat.hasVacancy = false;
     }
 
+    // 🔥 Clear flatImage and tolet when tenant is assigned
+    flat.tolet = false;
+    flat.flatImage = [];
+    flat.toletSince = null;
+
     flat.tenant = tenant._id;
     await flat.save();
 
@@ -1338,6 +1343,7 @@ const unassignTenant = asyncHandler(async (req, res) => {
     tenant.rentAmount = 0;
     tenant.leaseStart = null;
     tenant.leaseEnd = null;
+    tenant.tenantType = null;  // ✅ Reset so they can be re-assigned as Primary
 
     await tenant.save();
 
@@ -1521,6 +1527,14 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     } else {
       flat.hasVacancy = false;
     }
+
+    // 🔥 Clear flatImage when flat becomes unavailable (no vacancy)
+    if (!flat.hasVacancy) {
+      flat.tolet = false;
+      flat.flatImage = [];
+      flat.toletSince = null;
+    }
+
     await flat.save();
 
     // ✅ Update building stats
@@ -1581,7 +1595,8 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       serviceType,
       amount,
       remark,
-      addEveryMonth
+      addEveryMonth,
+      expenseDate  // NEW: Optional date for the expense
     } = req.body;
 
     // Validate required fields
@@ -1632,6 +1647,86 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     }
 
     // ----------------------------------------------------------------------
+    // ⭐ Check current rent status and validate expense date
+    // ----------------------------------------------------------------------
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+    const nextMonth = currentMonth === 11 ? 0 : currentMonth + 1;
+    const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
+
+    // Parse expense date if provided
+    let parsedExpenseDate = null;
+    if (expenseDate) {
+      parsedExpenseDate = new Date(expenseDate);
+      if (isNaN(parsedExpenseDate.getTime())) {
+        return res.status(400).json(
+          ApiResponse.success({}, "Invalid expenseDate format.")
+        );
+      }
+    }
+
+    // Check current month rent status
+    const currentRent = await Rent.findOne({
+      flat: flatId,
+      tenant: tenantId,
+    }).sort({ createdAt: -1 });
+
+    let allowedMonths = [];
+    let rentStatus = "No rent record";
+
+    if (currentRent) {
+      if (currentRent.paymentStatus === "Paid") {
+        // Current month rent is paid - allow ONLY next month
+        rentStatus = "Paid";
+        allowedMonths = [
+          { month: nextMonth, year: nextYear }
+        ];
+      } else {
+        // Current month rent is Pending/Partially Paid - only current month
+        rentStatus = currentRent.paymentStatus;
+        allowedMonths = [
+          { month: currentMonth, year: currentYear }
+        ];
+      }
+    } else {
+      // No rent record - allow current month only
+      allowedMonths = [
+        { month: currentMonth, year: currentYear }
+      ];
+    }
+
+    // Validate expense date if provided
+    if (parsedExpenseDate) {
+      const expMonth = parsedExpenseDate.getMonth();
+      const expYear = parsedExpenseDate.getFullYear();
+
+      const isAllowed = allowedMonths.some(
+        m => m.month === expMonth && m.year === expYear
+      );
+
+      if (!isAllowed) {
+        const allowedMonthNames = allowedMonths.map(m => {
+          const date = new Date(m.year, m.month, 1);
+          return date.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+        }).join(' or ');
+
+        return res.status(400).json(
+          ApiResponse.success(
+            {
+              currentRentStatus: rentStatus,
+              allowedMonths: allowedMonthNames
+            },
+            `Expense date must be in ${allowedMonthNames}. Current month rent is ${rentStatus}.`
+          )
+        );
+      }
+    }
+
+    // Use provided date or current date
+    const finalExpenseDate = parsedExpenseDate || now;
+
+    // ----------------------------------------------------------------------
     // ⭐ Create flat expense (DB MUST store null, NOT empty string)
     // ----------------------------------------------------------------------
     const flatExpense = await FlatExpense.create({
@@ -1645,28 +1740,29 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       includeInRent: true,
       addEveryMonth: addEveryMonth || false,
       remark: remark || "",
+      expenseDate: finalExpenseDate,  // NEW: Store expense date
       createdBy: user.role === "Owner" ? "Owner" : "Manager"
     });
 
     // ----------------------------------------------------------------------
-    // ⭐ Add expense inside current rent if pending or partial
-    // If current rent is PAID, add to next month's rent instead
+    // ⭐ Add expense to appropriate rent based on expense date
+    // If expense date is in current month - add to current rent
+    // If expense date is in next month - add to next month rent
     // ----------------------------------------------------------------------
     let addedToRentMonth = null;
     let rentWasPaid = false;
 
-    // Check current month rent
-    const currentRent = await Rent.findOne({
-      flat: flatId,
-      tenant: tenantId,
-    }).sort({ createdAt: -1 });
-
     if (currentRent) {
-      if (currentRent.paymentStatus === "Paid") {
-        // Current month is paid - find or create next month's rent
-        rentWasPaid = true;
+      const expMonth = finalExpenseDate.getMonth();
+      const expYear = finalExpenseDate.getFullYear();
 
-        // Find next month's rent
+      // Check if expense is for next month
+      const isNextMonth = (expMonth === nextMonth && expYear === nextYear);
+
+      if (isNextMonth || currentRent.paymentStatus === "Paid") {
+        // Add to next month's rent
+        rentWasPaid = currentRent.paymentStatus === "Paid";
+
         let nextMonthRent = await Rent.findOne({
           flat: flatId,
           tenant: tenantId,
@@ -1801,17 +1897,48 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
     // Get current rent period for context
     const currentRent = await Rent.findOne({ flat: flatId })
       .sort({ createdAt: -1 })
-      .select("periodStart periodEnd")
+      .select("periodStart periodEnd paymentStatus")
       .lean();
 
+    // Get all rent records to check which months are paid
+    const allRents = await Rent.find({ flat: flatId })
+      .select("periodStart periodEnd paymentStatus")
+      .lean();
+
+    // Create a map of paid months (month-year -> isPaid)
+    const paidMonths = new Map();
+    allRents.forEach(rent => {
+      if (rent.paymentStatus === "Paid") {
+        const monthYear = new Date(rent.periodStart).toISOString().slice(0, 7); // "2026-01"
+        paidMonths.set(monthYear, true);
+      }
+    });
+
+    // Filter expenses: 
+    // - Keep all recurring expenses
+    // - Keep one-time expenses only if their month is NOT fully paid
+    const filteredExpenses = expenses.filter(exp => {
+      // Always show recurring expenses
+      if (exp.addEveryMonth) {
+        return true;
+      }
+
+      // For one-time expenses, check if that month's rent is paid
+      const expenseDate = new Date(exp.expenseDate || exp.createdAt);
+      const expenseMonthYear = expenseDate.toISOString().slice(0, 7);
+
+      // If this month is paid, don't show one-time expense
+      return !paidMonths.has(expenseMonthYear);
+    });
+
     // Format expenses with date/month information
-    const formattedExpenses = expenses.map(exp => {
+    const formattedExpenses = filteredExpenses.map(exp => {
       const expenseObj = exp.toObject();
-      const addedDate = new Date(exp.createdAt);
+      const addedDate = new Date(exp.expenseDate || exp.createdAt);
 
       // Format date info
       const dateInfo = {
-        addedDate: exp.createdAt,
+        addedDate: exp.expenseDate || exp.createdAt,
         addedDay: addedDate.getDate(),
         addedMonth: addedDate.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
       };
@@ -1846,13 +1973,16 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       }
     });
 
-    // Totals
-    const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
-    const includedInRent = expenses
+    // Totals (based on filtered expenses)
+    const totalExpenses = filteredExpenses.reduce((sum, exp) => sum + exp.amount, 0);
+    const includedInRent = filteredExpenses
       .filter((exp) => exp.includeInRent)
       .reduce((sum, exp) => sum + exp.amount, 0);
-    const recurringExpenses = expenses.filter((exp) => exp.addEveryMonth);
-    const oneTimeExpenses = expenses.filter((exp) => !exp.addEveryMonth);
+    const recurringExpenses = filteredExpenses.filter((exp) => exp.addEveryMonth);
+    const oneTimeExpenses = filteredExpenses.filter((exp) => !exp.addEveryMonth);
+
+    // Count of hidden expenses (one-time from paid months)
+    const hiddenExpensesCount = expenses.length - filteredExpenses.length;
 
     // Correct API response format
     return res.status(200).json(
@@ -1862,6 +1992,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
           currentRentPeriod: currentRent ? {
             periodStart: currentRent.periodStart,
             periodEnd: currentRent.periodEnd,
+            paymentStatus: currentRent.paymentStatus,
           } : null,
           summary: {
             totalExpenses,
@@ -1869,7 +2000,8 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
             excludedFromRent: totalExpenses - includedInRent,
             recurringCount: recurringExpenses.length,
             oneTimeCount: oneTimeExpenses.length,
-            totalCount: expenses.length,
+            totalCount: filteredExpenses.length,
+            hiddenPaidExpenses: hiddenExpensesCount, // One-time expenses hidden because rent was paid
           },
         },
         "Flat expenses retrieved successfully"

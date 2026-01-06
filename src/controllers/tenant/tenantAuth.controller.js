@@ -150,7 +150,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           maintenanceCharges: f.maintenanceCharges || 0,
           membersAllowed: f.membersAllowed || 0,
           rentNegotiable: f.rentNegotiable || false,
-          flatImage: f.flatImage || "",
+          flatImage: f.flatImage || [],
           isAvailable: f.isAvailable ?? true,
           tolet: f.tolet ?? true,
           layoutDetails: sanitize(f.layoutDetails),

@@ -31,7 +31,7 @@ router.get("/manager/dashboard/flats/:buildingId", flatController.getManagerDash
 router.get('/getFlatsByBuilding/:buildingId', commonController.getFlatsByBuilding);
 router.get('/getVacantFlats/:buildingId', commonController.getVacantFlats);
 router.get('/details/:flatId', flatController.getFlatDetailsWithHistory);
-router.patch("/tolet/:id", verifyJWT, flatController.toletFlat);
+router.patch("/tolet/:id", verifyJWT, upload.any(), uploadManagerDocsToS3, flatController.toletFlat);
 router.get("/dashboard/tolet", verifyJWT, flatController.getdashboardtolet);
 router.get("/:id", verifyJWT, flatController.getFlatById);
 

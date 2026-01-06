@@ -142,6 +142,7 @@ const flatExpenseSchema = new Schema(
 
     // 📝 Additional Details
     remark: { type: String, trim: true, default: "" },
+    expenseDate: { type: Date, default: Date.now },  // Date of the expense
     createdBy: {
       type: String,
       enum: ["Owner", "Manager"],

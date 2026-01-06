@@ -1226,6 +1226,117 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 📋 GET MY CREATED TENANTS (Only show tenants created by owner/manager)
+ * - Owner,manager: Shows tenants created by owner OR their managers (no other unassigned)
+ * Supports: search, pagination
+ */
+const getMyCreatedTenants = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const role = req.userType || user.role;
+
+    if (!["owner", "manager"].includes(role.toLowerCase())) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only Owner or Manager can access."));
+    }
+
+    // Pagination
+    let { page = 1, limit = 10, search = "" } = req.query;
+    page = parseInt(page);
+    limit = parseInt(limit);
+    const skip = (page - 1) * limit;
+    search = search.trim();
+
+    // Search filter
+    const searchFilter = search ? {
+      $or: [
+        { fullName: { $regex: search, $options: "i" } },
+        { phone: { $regex: search, $options: "i" } },
+        { rehotraID: { $regex: search, $options: "i" } },
+        { religion: { $regex: search, $options: "i" } },
+      ]
+    } : {};
+
+    let query = {};
+
+    // ---------------------------------------------------------
+    //  OWNER → show tenants created by owner OR their managers OR linked to owner
+    // ---------------------------------------------------------
+    if (role.toLowerCase() === "owner") {
+      // Get owner's managers
+      const ownerManagers = await Manager.find({ owner: user._id }).select("_id");
+      const managerIds = ownerManagers.map(m => m._id);
+
+      query = {
+        $or: [
+          { createdBy: user._id },
+          { createdBy: { $in: managerIds } },
+          { owner: user._id },  // ✅ Fallback: tenants linked to this owner
+        ],
+        ...searchFilter,
+      };
+    }
+
+    // ---------------------------------------------------------
+    //  MANAGER → show tenants created by manager OR their owner OR linked to owner
+    // ---------------------------------------------------------
+    if (role.toLowerCase() === "manager") {
+      const managerRecord = await Manager.findById(user._id).select("owner");
+      const ownerId = managerRecord?.owner;
+
+      query = {
+        $or: [
+          { createdBy: user._id },          // Manager's own created
+          ...(ownerId ? [{ createdBy: ownerId }] : []),  // Owner's created
+          ...(ownerId ? [{ owner: ownerId }] : []),      // ✅ Fallback: tenants linked to owner
+        ],
+        ...searchFilter,
+      };
+    }
+
+    // ✅ Only show unassigned tenants (exclude already assigned)
+    query.isActiveTenant = false;
+    // ✅ Exclude tenants who were assigned as Roommates (they should be assigned via addBachelorToSharedFlat)
+    // query.tenantType = { $ne: "Roommate" };  // Not needed after unassignTenant fix
+
+    // Get total count
+    const total = await Tenant.countDocuments(query);
+
+    // Fetch tenants
+    const tenants = await Tenant.find(query)
+      .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant maritalStatus tenantType education occupation flat building createdBy createdByRole createdAt")
+      .populate("flat", "flatNumber floorNumber")
+      .populate("building", "buildingName")
+      .populate("createdBy", "fullName phone role")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    return res.status(200).json(
+      ApiResponse.success(
+        tenants,
+        "My created tenants fetched successfully",
+        {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+          searchApplied: Boolean(search),
+        }
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching my created tenants:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tenants", error.message));
+  }
+});
+
 const getOwnerNotificationSettings = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -3041,4 +3152,5 @@ export const ownerAuthController = {
   getLatePayments,
   getOnTimePayments,
   getLastMonthBalance,
+  getMyCreatedTenants,
 };
