@@ -736,6 +736,211 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
     // Search
     const search = req.query.search ? req.query.search.trim() : "";
 
+    // 🆕 Search Type: building (default), flat, tenant
+    const searchType = (req.query.searchType || "building").toLowerCase();
+
+    // ============================================================
+    // 🏢 SEARCH TYPE: FLAT - Return flat-level details
+    // ============================================================
+    if (searchType === "flat" && search) {
+      const flatQuery = {
+        owner: user._id,
+        flatNumber: { $regex: search, $options: "i" }
+      };
+
+      const total = await FlatModel.countDocuments(flatQuery);
+
+      const flats = await FlatModel.find(flatQuery)
+        .populate("building", "buildingName buildingImage buildingAddress buildingCity")
+        .populate("tenant", "fullName phone rehotraID profilePhoto")
+        .populate({
+          path: "previousTenants.tenant",
+          select: "fullName phone"
+        })
+        .select("_id flatNumber flatType floorLabel rent isAvailable hasVacancy tenant flatImage previousTenants createdAt")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean();
+
+      // Get rent info for each flat with tenant
+      const flatIds = flats.filter(f => f.tenant).map(f => f._id);
+      const rentRecords = await Rent.find({
+        flat: { $in: flatIds },
+      }).sort({ createdAt: -1 }).lean();
+
+      // Create rent lookup map
+      const rentMap = new Map();
+      rentRecords.forEach(rent => {
+        const flatId = rent.flat.toString();
+        if (!rentMap.has(flatId)) {
+          rentMap.set(flatId, rent);
+        }
+      });
+
+      const formattedFlats = flats.map(flat => {
+        const rentInfo = rentMap.get(flat._id.toString());
+        const lastPreviousTenant = flat.previousTenants?.length > 0
+          ? flat.previousTenants[flat.previousTenants.length - 1]
+          : null;
+
+        return {
+          flatId: flat._id,
+          flatNumber: flat.flatNumber,
+          flatType: flat.flatType,
+          floorLabel: flat.floorLabel,
+          rent: flat.rent,
+          isAvailable: flat.isAvailable,
+          hasVacancy: flat.hasVacancy,
+          flatImage: flat.flatImage || [],
+          // Rent & Payment info
+          rentInfo: rentInfo ? {
+            dueDate: rentInfo.rentDueDate || null,
+            paymentStatus: rentInfo.paymentStatus || "Pending",
+            totalPayable: rentInfo.totalPayable || 0,
+            totalPaid: rentInfo.totalPaid || 0,
+            remainingBalance: rentInfo.remainingBalance || 0,
+          } : null,
+          // Last tenant for empty flats
+          lastTenant: lastPreviousTenant ? {
+            name: lastPreviousTenant.tenant?.fullName || "",
+            vacatedDate: lastPreviousTenant.moveOutDate || null,
+          } : null,
+          building: flat.building ? {
+            buildingId: flat.building._id,
+            buildingName: flat.building.buildingName,
+            buildingImage: flat.building.buildingImage,
+            buildingAddress: flat.building.buildingAddress,
+            buildingCity: flat.building.buildingCity,
+          } : null,
+          tenant: flat.tenant ? {
+            tenantId: flat.tenant._id,
+            fullName: flat.tenant.fullName,
+            phone: flat.tenant.phone,
+            rehotraID: flat.tenant.rehotraID,
+            profilePhoto: flat.tenant.profilePhoto,
+          } : null,
+        };
+      });
+
+      return res.status(200).json(
+        ApiResponse.success(
+          formattedFlats,
+          "Flats fetched successfully",
+          {
+            responseType: "flats",
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+            searchApplied: true,
+            searchTerm: search,
+            searchType: "flat",
+          }
+        )
+      );
+    }
+
+    // ============================================================
+    // 👤 SEARCH TYPE: TENANT - Return tenant-level details
+    // ============================================================
+    if (searchType === "tenant" && search) {
+      const tenantQuery = {
+        owner: user._id,
+        role: "Tenant",
+        isActiveTenant: true,
+        $or: [
+          { fullName: { $regex: search, $options: "i" } },
+          { phone: { $regex: search, $options: "i" } },
+          { rehotraID: { $regex: search, $options: "i" } },
+        ]
+      };
+
+      const total = await Tenant.countDocuments(tenantQuery);
+
+      const tenants = await Tenant.find(tenantQuery)
+        .populate("flat", "flatNumber flatType floorLabel rent flatImage")
+        .populate("building", "buildingName buildingImage buildingAddress buildingCity")
+        .select("_id fullName phone rehotraID profilePhoto maritalStatus rentAmount flat building createdAt")
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean();
+
+      // Get rent info for each tenant
+      const tenantIds = tenants.map(t => t._id);
+      const rentRecords = await Rent.find({
+        tenant: { $in: tenantIds },
+      }).sort({ createdAt: -1 }).lean();
+
+      // Create rent lookup map by tenant
+      const rentMap = new Map();
+      rentRecords.forEach(rent => {
+        const tenantId = rent.tenant.toString();
+        if (!rentMap.has(tenantId)) {
+          rentMap.set(tenantId, rent);
+        }
+      });
+
+      const formattedTenants = tenants.map(tenant => {
+        const rentInfo = rentMap.get(tenant._id.toString());
+
+        return {
+          tenantId: tenant._id,
+          fullName: tenant.fullName,
+          phone: tenant.phone,
+          rehotraID: tenant.rehotraID,
+          profilePhoto: tenant.profilePhoto,
+          maritalStatus: tenant.maritalStatus,
+          rentAmount: tenant.rentAmount,
+          // Rent & Payment info
+          rentInfo: rentInfo ? {
+            dueDate: rentInfo.rentDueDate || null,
+            paymentStatus: rentInfo.paymentStatus || "Pending",
+            totalPayable: rentInfo.totalPayable || 0,
+            totalPaid: rentInfo.totalPaid || 0,
+            remainingBalance: rentInfo.remainingBalance || 0,
+          } : null,
+          flat: tenant.flat ? {
+            flatId: tenant.flat._id,
+            flatNumber: tenant.flat.flatNumber,
+            flatType: tenant.flat.flatType,
+            floorLabel: tenant.flat.floorLabel,
+            rent: tenant.flat.rent || 0,
+            flatImage: tenant.flat.flatImage || [],
+          } : null,
+          building: tenant.building ? {
+            buildingId: tenant.building._id,
+            buildingName: tenant.building.buildingName,
+            buildingImage: tenant.building.buildingImage,
+            buildingAddress: tenant.building.buildingAddress,
+            buildingCity: tenant.building.buildingCity,
+          } : null,
+        };
+      });
+
+      return res.status(200).json(
+        ApiResponse.success(
+          formattedTenants,
+          "Tenants fetched successfully",
+          {
+            responseType: "tenants",
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+            searchApplied: true,
+            searchTerm: search,
+            searchType: "tenant",
+          }
+        )
+      );
+    }
+
+    // ============================================================
+    // 🏠 SEARCH TYPE: BUILDING (Default) - Original aggregation
+    // ============================================================
+
     // 🔍 Initial match - only owner filter (search applied after lookups)
     let initialMatch = { owner: new mongoose.Types.ObjectId(user._id) };
 
@@ -816,13 +1021,8 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             $size: {
               $filter: {
                 input: "$flats",
-                as: "f",
-                cond: {
-                  $or: [
-                    { $eq: ["$$f.isAvailable", false] },
-                    { $ne: ["$$f.tenant", null] }
-                  ]
-                }
+                as: "flat",
+                cond: { $eq: ["$$flat.isAvailable", false] }
               }
             }
           },
@@ -830,13 +1030,8 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             $size: {
               $filter: {
                 input: "$flats",
-                as: "f",
-                cond: {
-                  $and: [
-                    { $eq: ["$$f.isAvailable", true] },
-                    { $eq: ["$$f.tenant", null] }
-                  ]
-                }
+                as: "flat",
+                cond: { $eq: ["$$flat.isAvailable", true] }
               }
             }
           },
@@ -858,10 +1053,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           manager: {
             _id: 1,
             fullName: 1,
-            phone: 1,
-            email: 1,
-            gender: 1,
-            role: 1
+            phone: 1
           },
           buildingName: 1,
           phoneNumber: 1,
@@ -928,12 +1120,14 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
         buildings,
         "Owner buildings fetched successfully",
         {
+          responseType: "buildings",
           page,
           limit,
           total,
           totalPages: Math.ceil(total / limit),
           searchApplied: Boolean(search),
           searchTerm: search || null,
+          searchType: "building",
         }
       )
     );

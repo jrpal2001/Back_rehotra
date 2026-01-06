@@ -627,20 +627,32 @@ const toletFlat = asyncHandler(async (req, res) => {
 
     // Handle flatImage based on tolet status
     if (isTolet) {
-      // 🔥 tolet = true: Save images if provided
+      // 🔥 Check if user wants to clear images
+      const clearImages = req.body.clearImages === true || req.body.clearImages === "true";
+
+      if (clearImages) {
+        // 🔥 Clear all images (delete functionality)
+        flat.flatImage = [];
+      }
       // Check for images from S3 upload middleware
-      if (req.s3Uploads && req.s3Uploads.flatImage) {
+      else if (req.s3Uploads && req.s3Uploads.flatImage) {
         const uploadedImages = Array.isArray(req.s3Uploads.flatImage)
           ? req.s3Uploads.flatImage.map(img => img.url)
           : [req.s3Uploads.flatImage.url];
         flat.flatImage = uploadedImages;
       }
       // Also check if images are passed in body (as URLs array)
-      else if (req.body.flatImage) {
-        const images = Array.isArray(req.body.flatImage)
-          ? req.body.flatImage
-          : [req.body.flatImage];
-        flat.flatImage = images.filter(img => img && img.trim());
+      else if (req.body.flatImage !== undefined) {
+        // If empty array or empty string sent, clear images
+        if (req.body.flatImage === "" ||
+          (Array.isArray(req.body.flatImage) && req.body.flatImage.length === 0)) {
+          flat.flatImage = [];
+        } else {
+          const images = Array.isArray(req.body.flatImage)
+            ? req.body.flatImage
+            : [req.body.flatImage];
+          flat.flatImage = images.filter(img => img && img.trim());
+        }
       }
       // Set toletSince if not already set
       if (!flat.toletSince) {
