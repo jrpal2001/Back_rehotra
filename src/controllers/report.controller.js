@@ -16,6 +16,9 @@ import Building from "../models/Building.model.js";
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import Payment from "../models/payment.model.js";
+import SecurityDepositPayment from "../models/securityDepositPayment.model.js";
+import { BuildingSale } from "../models/PropertySale.model.js";
+import { LandSell } from "../models/landsell.model.js";
 
 
 // owner's buildings report
@@ -546,8 +549,8 @@ const rentdetails = asyncHandler(async (req, res) => {
       ownerPromise,
       managerPromise,
       Rent.find(rentFilter)
-        .populate("tenant", "fullName profilePhoto rehotraID phone")
-        .populate("flat", "flatNumber floorLabel")
+        .populate("tenant", "fullName profilePhoto rehotraID phone securityDeposit")
+        .populate("flat", "flatNumber floorLabel securityDeposit")
         .populate("owner", "fullName rehotraID")
         .populate("manager", "fullName rehotraID")
         .sort({ createdAt: -1 })
@@ -564,6 +567,36 @@ const rentdetails = asyncHandler(async (req, res) => {
       managerName: managerInfo?.fullName || null,
       managerRehotraId: managerInfo?.rehotraID || null,
     };
+
+    // Get all tenant IDs to fetch their security deposit payment history
+    const tenantIds = rentRecords.map(r => r.tenant?._id).filter(Boolean);
+
+    // Fetch security deposit payment history for all tenants
+    const depositPayments = await SecurityDepositPayment.find({
+      tenant: { $in: tenantIds },
+      building: building._id,
+    })
+      .select("tenant amount paymentDate paymentMethod transactionId remarks receivedBy")
+      .sort({ paymentDate: -1 })
+      .lean();
+
+    // Group payments by tenant
+    const paymentsByTenant = {};
+    depositPayments.forEach(payment => {
+      const tenantId = payment.tenant.toString();
+      if (!paymentsByTenant[tenantId]) {
+        paymentsByTenant[tenantId] = [];
+      }
+      paymentsByTenant[tenantId].push({
+        paymentId: payment._id,
+        amount: payment.amount,
+        paymentDate: payment.paymentDate,
+        paymentMethod: payment.paymentMethod,
+        transactionId: payment.transactionId || null,
+        remarks: payment.remarks || null,
+        receivedBy: payment.receivedBy,
+      });
+    });
 
     const rentDetails = rentRecords.map((rent) => ({
       rentId: rent._id,
@@ -584,6 +617,15 @@ const rentdetails = asyncHandler(async (req, res) => {
       paymentStatus: rent.paymentStatus,
       paidDate: rent.lastPaymentDate,
       finalDate: rent.rentDueDate || rent.rentEndDate || null,
+      // Security Deposit (Advance) Details with History
+      securityDeposit: {
+        totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
+        paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
+        remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
+        depositStatus: rent.tenant?.securityDeposit?.paymentStatus || "Pending",
+        // Payment History
+        paymentHistory: paymentsByTenant[rent.tenant?._id?.toString()] || [],
+      },
     }));
 
     return res
@@ -609,6 +651,196 @@ const rentdetails = asyncHandler(async (req, res) => {
       );
   } catch (error) {
     console.error("❌ Error fetching rent details:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch rent details", error.message));
+  }
+});
+
+/**
+ * 📊 ALL BUILDINGS RENT DETAILS
+ * Shows rent details for ALL buildings of an owner (not just one particular building)
+ * Combines buildingrentdashboard summary with individual building rent details
+ */
+const allBuildingsRentDetails = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    // 1️⃣ Only owners can access
+    if (!user || user.role !== "Owner") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners can view this report"));
+    }
+
+    const {
+      month: monthQuery,
+      year: yearQuery,
+      paymentStatus,
+    } = req.query;
+
+    const currentDate = new Date();
+    const requestedMonth = monthQuery || currentDate.toLocaleString("en-US", { month: "long" });
+    const requestedYear = yearQuery ? parseInt(yearQuery, 10) : currentDate.getFullYear();
+
+    // Validate month
+    const validMonths = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December", "All"
+    ];
+
+    if (!validMonths.includes(requestedMonth)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Invalid month. Please provide a valid month name or 'All'"));
+    }
+
+    const isAllMonths = requestedMonth === "All";
+
+    // Validate payment status
+    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Overdue"];
+    if (paymentStatus && !allowedStatuses.includes(paymentStatus)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Invalid paymentStatus value"));
+    }
+
+    // 2️⃣ Get all buildings of this owner
+    const buildings = await Building.find({ owner: user._id })
+      .select("_id buildingName buildingCity buildingAddress")
+      .sort({ buildingName: 1 })
+      .lean();
+
+    if (!buildings.length) {
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            month: requestedMonth,
+            year: requestedYear,
+            summary: {
+              totalBuildings: 0,
+              totalRentThisMonth: 0,
+              totalPaid: 0,
+              totalPending: 0,
+              collectionPercentage: "0%",
+              totalTenants: 0,
+            },
+            buildings: []
+          },
+          "No buildings found"
+        )
+      );
+    }
+
+    // 3️⃣ Process each building with rent details
+    const buildingReports = await Promise.all(
+      buildings.map(async (building) => {
+        // Build rent query
+        const rentFilter = {
+          building: building._id,
+          owner: user._id,
+          year: requestedYear
+        };
+
+        if (!isAllMonths) {
+          rentFilter.month = requestedMonth;
+        }
+
+        if (paymentStatus) {
+          rentFilter.paymentStatus = paymentStatus;
+        }
+
+        // Get rent records with tenant and flat details
+        const rentRecords = await Rent.find(rentFilter)
+          .populate("tenant", "fullName profilePhoto rehotraID phone")
+          .populate("flat", "flatNumber floorLabel flatType rent")
+          .sort({ createdAt: -1 })
+          .lean();
+
+        // Calculate building totals
+        const totalRentThisMonth = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
+        const totalPaid = rentRecords.reduce((sum, rent) => sum + (rent.totalPaid || 0), 0);
+        const totalPending = totalRentThisMonth - totalPaid;
+
+        const paidCount = rentRecords.filter(r => r.paymentStatus === "Paid").length;
+        const partialCount = rentRecords.filter(r => r.paymentStatus === "Partially Paid").length;
+        const pendingCount = rentRecords.filter(r => r.paymentStatus === "Pending" || r.paymentStatus === "Overdue").length;
+
+        const collectionPercentage = totalRentThisMonth > 0
+          ? Math.min(100, Math.round((totalPaid / totalRentThisMonth) * 100))
+          : 0;
+
+        // Format rent details for each tenant
+        const rentDetails = rentRecords.map((rent) => ({
+          rentId: rent._id,
+          tenantId: rent.tenant?._id,
+          tenantName: rent.tenant?.fullName || "Unknown",
+          tenantPhone: rent.tenant?.phone || null,
+          tenantPhoto: rent.tenant?.profilePhoto || null,
+          tenantRehotraId: rent.tenant?.rehotraID || null,
+          flatNumber: rent.flat?.flatNumber || null,
+          floorLabel: rent.flat?.floorLabel || null,
+          flatType: rent.flat?.flatType || null,
+          baseRent: rent.baseRent || rent.rentAmount || 0,
+          expenses: rent.expenses || 0,
+          totalAmount: rent.totalPayable || 0,
+          totalPaid: rent.totalPaid || 0,
+          remainingAmount: rent.remainingBalance || 0,
+          paymentStatus: rent.paymentStatus,
+          dueDate: rent.rentDueDate || null,
+          lastPaymentDate: rent.lastPaymentDate || null,
+        }));
+
+        return {
+          buildingId: building._id,
+          buildingName: building.buildingName,
+          buildingCity: building.buildingCity || null,
+          buildingAddress: building.buildingAddress || null,
+          summary: {
+            totalTenants: rentRecords.length,
+            paidCount,
+            partialCount,
+            pendingCount,
+            totalRentThisMonth,
+            totalPaid,
+            totalPending,
+            collectionPercentage: `${collectionPercentage}%`,
+          },
+          rentDetails,
+        };
+      })
+    );
+
+    // 4️⃣ Calculate overall summary
+    const overallSummary = {
+      totalBuildings: buildingReports.length,
+      totalTenants: buildingReports.reduce((sum, b) => sum + b.summary.totalTenants, 0),
+      totalRentThisMonth: buildingReports.reduce((sum, b) => sum + b.summary.totalRentThisMonth, 0),
+      totalPaid: buildingReports.reduce((sum, b) => sum + b.summary.totalPaid, 0),
+      totalPending: buildingReports.reduce((sum, b) => sum + b.summary.totalPending, 0),
+      totalPaidTenants: buildingReports.reduce((sum, b) => sum + b.summary.paidCount, 0),
+      totalPartialTenants: buildingReports.reduce((sum, b) => sum + b.summary.partialCount, 0),
+      totalPendingTenants: buildingReports.reduce((sum, b) => sum + b.summary.pendingCount, 0),
+    };
+
+    overallSummary.collectionPercentage = overallSummary.totalRentThisMonth > 0
+      ? `${Math.min(100, Math.round((overallSummary.totalPaid / overallSummary.totalRentThisMonth) * 100))}%`
+      : "0%";
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          month: requestedMonth,
+          year: requestedYear,
+          summary: overallSummary,
+          buildings: buildingReports,
+        },
+        "All buildings rent details fetched successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching all buildings rent details:", error);
     return res
       .status(500)
       .json(ApiResponse.error("Failed to fetch rent details", error.message));
@@ -1647,6 +1879,7 @@ export const reportController = {
   getsecurityDeposit,
   buildingrentdashboard,
   rentdetails,
+  allBuildingsRentDetails,
   managerbuildings,
   managerbuildingslist,
   managertenants,

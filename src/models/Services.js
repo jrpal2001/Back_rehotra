@@ -3,6 +3,13 @@ const { Schema } = mongoose;
 
 const serviceSchema = new Schema(
   {
+    // 🧍 Who created this service provider?
+    createdBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
     // 👤 Basic Details
     fullName: {
       type: String,

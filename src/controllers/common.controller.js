@@ -19,6 +19,8 @@ import FlatExpense from "../models/flatExpense.model.js";
 import moment from "moment";
 import { notifyNewTenantAdded } from "../services/notification.service.js";
 import { makePeriod } from "./rent.controller.js";
+import { BuildingSale } from "../models/PropertySale.model.js";
+import { LandSell } from "../models/landsell.model.js";
 
 
 
@@ -2774,6 +2776,246 @@ const validateSession = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🧰 GET MY SERVICE PROVIDERS login user
+ */
+const getMyServiceProviders = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || !["Owner", "Manager", "Tenant"].includes(user.role)) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied."));
+    }
+
+    // Pagination
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    // Search filter
+    const search = req.query.search ? req.query.search.trim() : "";
+    const serviceType = req.query.serviceType || null;
+
+    // Build query
+    const query = { createdBy: user._id };
+
+    if (search) {
+      query.$or = [
+        { fullName: { $regex: search, $options: "i" } },
+        { serviceProvided: { $regex: search, $options: "i" } },
+        { serviceAreaAvailability: { $regex: search, $options: "i" } },
+        { phoneNumber: { $regex: search, $options: "i" } },
+      ];
+    }
+
+    if (serviceType) {
+      query.serviceProvided = serviceType;
+    }
+
+    // Get total count
+    const totalProviders = await Service.countDocuments(query);
+
+    // Fetch service providers
+    const serviceProviders = await Service.find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Format response like getNearbyServiceProviders
+    const providers = serviceProviders.map(provider => ({
+      _id: provider._id,
+      fullName: provider.fullName,
+      phoneNumber: provider.phoneNumber,
+      serviceProvided: provider.serviceProvided,
+      serviceType: provider.serviceType,
+      serviceCharges: provider.serviceCharges,
+      workingHours: provider.workingHours,
+      serviceAreaAvailability: provider.serviceAreaAvailability,
+      serviceRangeKm: provider.serviceRangeKm,
+      profileImage: provider.profileImage,
+      isVerified: provider.isVerified,
+      isAvailable: provider.isAvailable,
+      experience: provider.experience,
+      gender: provider.gender,
+      location: provider.location ? {
+        latitude: provider.location.coordinates?.[1] || null,
+        longitude: provider.location.coordinates?.[0] || null,
+      } : null,
+      createdAt: provider.createdAt,
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          totalProviders,
+          providers,
+        },
+        "Your service providers retrieved successfully",
+        {
+          pagination: {
+            page,
+            limit,
+            totalProviders,
+            totalPages: Math.ceil(totalProviders / limit),
+          },
+        }
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching my service providers:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch service providers", error.message));
+  }
+});
+
+/**
+ * 🏠 GET MY LISTED PROPERTIES (Buildings & Land for Sale) login user
+ */
+const getMyListedProperties = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user || !["Owner", "Manager", "Tenant"].includes(user.role)) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied."));
+    }
+
+    // Pagination
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    // Search filter
+    const search = req.query.search ? req.query.search.trim() : "";
+    const propertyType = req.query.propertyType || null; // building or land
+    const status = req.query.status || null; // Available, Under Offer, Sold
+
+    // Build building query
+    const buildingQuery = { listedBy: user._id };
+    const landQuery = { listedBy: user._id };
+
+    if (search) {
+      buildingQuery.$or = [
+        { buildingName: { $regex: search, $options: "i" } },
+        { city: { $regex: search, $options: "i" } },
+        { address: { $regex: search, $options: "i" } },
+      ];
+      landQuery.$or = [
+        { propertyName: { $regex: search, $options: "i" } },
+        { city: { $regex: search, $options: "i" } },
+        { address: { $regex: search, $options: "i" } },
+      ];
+    }
+
+    if (status) {
+      buildingQuery.propertyStatus = status;
+      landQuery.propertyStatus = status;
+    }
+
+    // Get counts
+    const totalBuildings = propertyType === "land" ? 0 : await BuildingSale.countDocuments(buildingQuery);
+    const totalLands = propertyType === "building" ? 0 : await LandSell.countDocuments(landQuery);
+
+    // Fetch building sales
+    const buildingSales = propertyType === "land" ? [] : await BuildingSale.find(buildingQuery)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Fetch land sales
+    const landSales = propertyType === "building" ? [] : await LandSell.find(landQuery)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Format building sales
+    const formattedBuildings = buildingSales.map(building => ({
+      _id: building._id,
+      type: "building",
+      propertyName: building.buildingName,
+      propertyType: building.propertyType,
+      expectedPrice: building.expectedPrice,
+      pricePerSqft: building.pricePerSqft,
+      totalFloors: building.totalFloors,
+      address: building.address,
+      city: building.city,
+      state: building.state,
+      pinCode: building.pinCode,
+      location: building.location,
+      furnishing: building.furnishing,
+      amenities: building.amenities,
+      propertyImages: building.propertyImages || [],
+      propertyStatus: building.propertyStatus,
+      listedDate: building.listedDate,
+      lastUpdated: building.lastUpdated,
+      createdAt: building.createdAt,
+    }));
+
+    // Format land sales
+    const formattedLands = landSales.map(land => ({
+      _id: land._id,
+      type: "land",
+      propertyName: land.propertyName,
+      propertyType: land.propertyType,
+      totalPrice: land.totalPrice,
+      pricePerSqft: land.pricePerSqft,
+      totalAreaSqft: land.totalAreaSqft,
+      propertyLength: land.propertyLength,
+      propertyWidth: land.propertyWidth,
+      address: land.address,
+      city: land.city,
+      state: land.state,
+      pinCode: land.pinCode,
+      location: land.location,
+      propertyDirection: land.propertyDirection,
+      propertyImages: land.propertyImages || [],
+      propertyStatus: land.propertyStatus,
+      listedDate: land.listedDate,
+      lastUpdated: land.lastUpdated,
+      createdAt: land.createdAt,
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          summary: {
+            totalBuildings,
+            totalLands,
+            totalProperties: totalBuildings + totalLands,
+          },
+          buildings: formattedBuildings,
+          lands: formattedLands,
+        },
+        "Your listed properties retrieved successfully",
+        {
+          pagination: {
+            page,
+            limit,
+            totalBuildings,
+            totalLands,
+            totalBuildingPages: Math.ceil(totalBuildings / limit),
+            totalLandPages: Math.ceil(totalLands / limit),
+          },
+        }
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching my listed properties:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch listed properties", error.message));
+  }
+});
+
 export const commonController = {
   sendOtp,
   verifyOtp,
@@ -2801,4 +3043,6 @@ export const commonController = {
   getServiceDays,
   getTenantById,
   getVacantFlats,
+  getMyServiceProviders,
+  getMyListedProperties,
 };

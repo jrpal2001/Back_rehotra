@@ -987,8 +987,10 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             { buildingName: { $regex: search, $options: "i" } },
             { buildingCity: { $regex: search, $options: "i" } },
             { buildingAddress: { $regex: search, $options: "i" } },
-            // Flat number search
+            // Flat search
             { "flats.flatNumber": { $regex: search, $options: "i" } },
+            { "flats.floorLabel": { $regex: search, $options: "i" } },  // Floor wise search
+            { "flats.flatType": { $regex: search, $options: "i" } },    // Bedroom wise search (1BHK, 2BHK, etc.)
             // Tenant search
             { "tenants.fullName": { $regex: search, $options: "i" } },
             { "tenants.phone": { $regex: search, $options: "i" } },
@@ -1104,6 +1106,8 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             { buildingCity: { $regex: search, $options: "i" } },
             { buildingAddress: { $regex: search, $options: "i" } },
             { "flats.flatNumber": { $regex: search, $options: "i" } },
+            { "flats.floorLabel": { $regex: search, $options: "i" } },
+            { "flats.flatType": { $regex: search, $options: "i" } },
             { "tenants.fullName": { $regex: search, $options: "i" } },
             { "tenants.phone": { $regex: search, $options: "i" } },
             { "tenants.rehotraID": { $regex: search, $options: "i" } },

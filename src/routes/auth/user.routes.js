@@ -184,6 +184,7 @@ router.get("/report/tenants/:buildingId", reportController.getalltenants);
 router.get("/report/security-deposits/:buildingId", reportController.getsecurityDeposit);
 router.get("/report/building-rent-dashboard", reportController.buildingrentdashboard);
 router.get("/report/rent-details/:buildingId", reportController.rentdetails);
+router.get("/report/all-buildings-rent-details", reportController.allBuildingsRentDetails);  // NEW: All buildings rent
 router.get("/report/manager/buildings", reportController.managerbuildings);
 router.get("/report/manager/buildings-list", reportController.managerbuildingslist);
 router.get("/report/manager/tenants/:buildingId", reportController.managertenants);
@@ -191,6 +192,8 @@ router.get("/report/manager/rent-dashboard", reportController.managerrentdashboa
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
 router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
 router.get("/report/tenant/agreement", reportController.tenantagreement);
+router.get("/report/my-service-providers", commonController.getMyServiceProviders);  // Owner/Manager/Tenant: created service providers
+router.get("/report/my-listed-properties", commonController.getMyListedProperties);  // Owner/Manager/Tenant: sale listings
 
 router.get("/owner/late-payments", ownerAuthController.getLatePayments);
 router.get("/manager/late-payments", ownerAuthController.getLatePayments);
