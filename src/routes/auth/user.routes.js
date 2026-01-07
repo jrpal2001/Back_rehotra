@@ -193,7 +193,6 @@ router.get("/report/manager/rent-details/:buildingId", reportController.managert
 router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
 router.get("/report/tenant/agreement", reportController.tenantagreement);
 router.get("/my-service-providers", commonController.getMyServiceProviders);  // Owner/Manager/Tenant: created service providers
-router.get("/my-listed-properties", commonController.getMyListedProperties);  // Owner/Manager/Tenant: sale listings
 
 router.get("/owner/late-payments", ownerAuthController.getLatePayments);
 router.get("/manager/late-payments", ownerAuthController.getLatePayments);

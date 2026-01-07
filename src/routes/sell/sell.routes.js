@@ -53,9 +53,10 @@ router.get("/all", verifyJWT, sell.all);
 router.get("/all-nearby", verifyJWT, sell.allWithDistance);
 
 router.get(
-  "/details/:id",verifyJWT,sell.getPropertyById);
+  "/details/:id", verifyJWT, sell.getPropertyById);
 
-
+// GET my listed properties (buildings & lands)
+router.get("/my-listings", verifyJWT, sell.getMyListedProperties);
 
 
 export default router;
