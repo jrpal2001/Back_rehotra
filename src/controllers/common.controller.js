@@ -2282,6 +2282,7 @@ const createServices = asyncHandler(async (req, res) => {
     // Create Service Provider
     // --------------------------------------------
     const newService = await Service.create({
+      createdBy: user._id,  // ✅ Added to track who created this service provider
       fullName,
       phoneNumber,
       dateOfBirth,
