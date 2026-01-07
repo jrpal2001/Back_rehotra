@@ -768,7 +768,11 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
     if (searchType === "flat" && search) {
       const flatQuery = {
         owner: user._id,
-        flatNumber: { $regex: search, $options: "i" }
+        $or: [
+          { flatNumber: { $regex: search, $options: "i" } },
+          { flatType: { $regex: flatTypeSearchRegex, $options: "i" } },  // Also search by flatType (1BHK, 2BHK, etc.)
+          { floorLabel: { $regex: search, $options: "i" } },
+        ]
       };
 
       const total = await FlatModel.countDocuments(flatQuery);
