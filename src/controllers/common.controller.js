@@ -2874,6 +2874,35 @@ const getMyServiceProviders = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🧰 GET SERVICE PROVIDER BY ID
+ */
+const getServiceProviderById = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!id) {
+      return res.status(400).json(ApiResponse.error("Service provider ID is required"));
+    }
+
+    const serviceProvider = await Service.findById(id).lean();
+
+    if (!serviceProvider) {
+      return res.status(404).json(ApiResponse.error("Service provider not found"));
+    }
+
+    return res.status(200).json(
+      ApiResponse.success(serviceProvider, "Service provider details fetched successfully")
+    );
+
+  } catch (error) {
+    console.error("❌ Error fetching service provider:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch service provider", error.message));
+  }
+});
+
 export const commonController = {
   sendOtp,
   verifyOtp,
@@ -2902,4 +2931,5 @@ export const commonController = {
   getTenantById,
   getVacantFlats,
   getMyServiceProviders,
+  getServiceProviderById,
 };

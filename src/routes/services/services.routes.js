@@ -13,6 +13,8 @@ router.get("/working-days", commonController.getServiceDays);
 // ✅ All service routes now require authentication
 router.use(verifyJWT);
 
+router.get("/:id", commonController.getServiceProviderById);  // Get service provider by ID
+
 router
   .route("/")
   .post(upload.any(), uploadManagerDocsToS3, commonController.createServices)
