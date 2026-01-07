@@ -740,6 +740,28 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
     // 🆕 Search Type: building (default), flat, tenant
     const searchType = (req.query.searchType || "building").toLowerCase();
 
+    // 🏠 Helper: Normalize flatType search (1bhk, 1Bhk, 1 Bhk, 1BHK -> "1 BHK")
+    const normalizeFlatTypeSearch = (searchTerm) => {
+      if (!searchTerm) return searchTerm;
+
+      // Remove all spaces and convert to uppercase
+      const normalized = searchTerm.replace(/\s+/g, "").toUpperCase();
+
+      // Match patterns like 1BHK, 2BHK, 10BHK, 1RK
+      const bhkMatch = normalized.match(/^(\d+)(BHK|RK)$/i);
+      if (bhkMatch) {
+        const number = bhkMatch[1];
+        const type = bhkMatch[2].toUpperCase();
+        // Return regex that matches with or without space: "1BHK" or "1 BHK"
+        return `${number}\\s*${type}`;
+      }
+
+      return searchTerm; // Return original if not a BHK/RK pattern
+    };
+
+    // Create normalized regex for flatType search
+    const flatTypeSearchRegex = normalizeFlatTypeSearch(search);
+
     // ============================================================
     // 🏢 SEARCH TYPE: FLAT - Return flat-level details
     // ============================================================
@@ -991,7 +1013,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             // Flat search
             { "flats.flatNumber": { $regex: search, $options: "i" } },
             { "flats.floorLabel": { $regex: search, $options: "i" } },  // Floor wise search
-            { "flats.flatType": { $regex: search, $options: "i" } },    // Bedroom wise search (1BHK, 2BHK, etc.)
+            { "flats.flatType": { $regex: flatTypeSearchRegex, $options: "i" } },    // Bedroom wise search (1BHK, 2BHK, etc.) - normalized
             // Tenant search
             { "tenants.fullName": { $regex: search, $options: "i" } },
             { "tenants.phone": { $regex: search, $options: "i" } },
@@ -1108,7 +1130,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             { buildingAddress: { $regex: search, $options: "i" } },
             { "flats.flatNumber": { $regex: search, $options: "i" } },
             { "flats.floorLabel": { $regex: search, $options: "i" } },
-            { "flats.flatType": { $regex: search, $options: "i" } },
+            { "flats.flatType": { $regex: flatTypeSearchRegex, $options: "i" } },
             { "tenants.fullName": { $regex: search, $options: "i" } },
             { "tenants.phone": { $regex: search, $options: "i" } },
             { "tenants.rehotraID": { $regex: search, $options: "i" } },
