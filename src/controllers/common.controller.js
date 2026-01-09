@@ -947,13 +947,15 @@ const assignTenant = asyncHandler(async (req, res) => {
         return res.status(400).json(ApiResponse.error("Only Bachelor tenants can be assigned to a shared flat."));
       }
     } else {
+      // Empty flat - allow any valid assignment
       if (tenant.maritalStatus === "Family") {
         if (incomingMembers > flat.membersAllowed) {
           return res.status(400).json(ApiResponse.error(`Members allowed exceeded. Capacity: ${flat.membersAllowed}, requested: ${incomingMembers}`));
         }
-      } else if (tenant.maritalStatus === "Bachelor" && !allowsBachelorShare) {
-        return res.status(400).json(ApiResponse.error("Bachelor sharing is not enabled for this flat."));
       }
+      // ✅ FIX: Single bachelor can always be assigned to an empty flat
+      // The allowsBachelorShare preference is ONLY for allowing MULTIPLE bachelors to share
+      // It should NOT block a single bachelor from being the first/only tenant
     }
 
     if (newTotalMembers > flat.membersAllowed) {
