@@ -152,12 +152,40 @@ const updateLand = asyncHandler(async (req, res) => {
       }
     }
 
-    // Images update
-    if (req.s3Uploads?.propertyImages) {
+    // Images update (same pattern as toletFlat)
+    // Get existing images
+    const clearImages = req.body.clearImages === true || req.body.clearImages === "true";
+
+    if (clearImages) {
+      updateData.propertyImages = [];
+    }
+    // Check for images from S3 upload middleware (add new images)
+    else if (req.s3Uploads?.propertyImages) {
       const imgs = req.s3Uploads.propertyImages;
-      updateData.propertyImages = Array.isArray(imgs)
+      const uploadedImages = Array.isArray(imgs)
         ? imgs.map((i) => i.url)
         : [imgs.url];
+      // Append new images to existing (or replace if body has propertyImages)
+      if (req.body.propertyImages !== undefined) {
+        const keptImages = Array.isArray(req.body.propertyImages)
+          ? req.body.propertyImages.filter(img => img && img.trim())
+          : (req.body.propertyImages ? [req.body.propertyImages] : []);
+        updateData.propertyImages = [...keptImages, ...uploadedImages];
+      } else {
+        updateData.propertyImages = uploadedImages;
+      }
+    }
+    // Check if images are passed in body (as URLs array for delete/reorder)
+    else if (req.body.propertyImages !== undefined) {
+      if (req.body.propertyImages === "" ||
+        (Array.isArray(req.body.propertyImages) && req.body.propertyImages.length === 0)) {
+        updateData.propertyImages = [];
+      } else {
+        const images = Array.isArray(req.body.propertyImages)
+          ? req.body.propertyImages
+          : [req.body.propertyImages];
+        updateData.propertyImages = images.filter(img => img && img.trim());
+      }
     }
 
     land = await LandSell.findByIdAndUpdate(id, updateData, {
@@ -332,12 +360,39 @@ const updateBuildingSale = asyncHandler(async (req, res) => {
       if (data[f]) data[f] = Number(data[f]);
     });
 
-    // Image update
-    if (req.s3Uploads?.propertyImages) {
+    // Image update (same pattern as toletFlat)
+    const clearImages = req.body.clearImages === true || req.body.clearImages === "true";
+
+    if (clearImages) {
+      data.propertyImages = [];
+    }
+    // Check for images from S3 upload middleware (add new images)
+    else if (req.s3Uploads?.propertyImages) {
       const imgs = req.s3Uploads.propertyImages;
-      data.propertyImages = Array.isArray(imgs)
+      const uploadedImages = Array.isArray(imgs)
         ? imgs.map((i) => i.url)
         : [imgs.url];
+      // Append new images to existing (or replace if body has propertyImages)
+      if (req.body.propertyImages !== undefined) {
+        const keptImages = Array.isArray(req.body.propertyImages)
+          ? req.body.propertyImages.filter(img => img && img.trim())
+          : (req.body.propertyImages ? [req.body.propertyImages] : []);
+        data.propertyImages = [...keptImages, ...uploadedImages];
+      } else {
+        data.propertyImages = uploadedImages;
+      }
+    }
+    // Check if images are passed in body (as URLs array for delete/reorder)
+    else if (req.body.propertyImages !== undefined) {
+      if (req.body.propertyImages === "" ||
+        (Array.isArray(req.body.propertyImages) && req.body.propertyImages.length === 0)) {
+        data.propertyImages = [];
+      } else {
+        const images = Array.isArray(req.body.propertyImages)
+          ? req.body.propertyImages
+          : [req.body.propertyImages];
+        data.propertyImages = images.filter(img => img && img.trim());
+      }
     }
 
     const updated = await BuildingSale.findByIdAndUpdate(id, data, {

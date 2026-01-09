@@ -430,12 +430,42 @@ const updateFlat = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied. You cannot update this flat."));
     }
 
-    // ✅ Handle image update if new one uploaded (now an array)
+    // ✅ Handle image update (same pattern as toletFlat)
     let flatImage = flat.flatImage || [];
-    if (req.s3Uploads && req.s3Uploads.flatImage) {
-      flatImage = Array.isArray(req.s3Uploads.flatImage)
+
+    // Check if user wants to clear all images
+    const clearImages = req.body.clearImages === true || req.body.clearImages === "true";
+
+    if (clearImages) {
+      flatImage = [];
+    }
+    // Check for images from S3 upload middleware (add new images)
+    else if (req.s3Uploads && req.s3Uploads.flatImage) {
+      const uploadedImages = Array.isArray(req.s3Uploads.flatImage)
         ? req.s3Uploads.flatImage.map(img => img.url)
         : [req.s3Uploads.flatImage.url];
+      // Append new images to existing (or replace if body has flatImage)
+      if (req.body.flatImage !== undefined) {
+        // User sent URLs to keep, append new uploads
+        const keptImages = Array.isArray(req.body.flatImage)
+          ? req.body.flatImage.filter(img => img && img.trim())
+          : (req.body.flatImage ? [req.body.flatImage] : []);
+        flatImage = [...keptImages, ...uploadedImages];
+      } else {
+        flatImage = uploadedImages;
+      }
+    }
+    // Check if images are passed in body (as URLs array for delete/reorder)
+    else if (req.body.flatImage !== undefined) {
+      if (req.body.flatImage === "" ||
+        (Array.isArray(req.body.flatImage) && req.body.flatImage.length === 0)) {
+        flatImage = [];
+      } else {
+        const images = Array.isArray(req.body.flatImage)
+          ? req.body.flatImage
+          : [req.body.flatImage];
+        flatImage = images.filter(img => img && img.trim());
+      }
     }
 
     // ✅ Parse JSON fields if they come from form-data

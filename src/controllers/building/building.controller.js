@@ -492,11 +492,43 @@ const updateBuilding = asyncHandler(async (req, res) => {
       }, `${floorsToRemove.length} floor(s) and associated flats removed successfully`));
     }
 
-    // 🪣 3️⃣ Handle new S3 image upload if provided
-    if (req.s3Uploads && req.s3Uploads.buildingImage) {
-      req.body.buildingImage = Array.isArray(req.s3Uploads.buildingImage)
-        ? req.s3Uploads.buildingImage[0].url
-        : req.s3Uploads.buildingImage.url;
+    // 🪣 3️⃣ Handle S3 image upload (same pattern as toletFlat)
+    // Get existing building images
+    let buildingImage = building.buildingImage || [];
+
+    // Check if user wants to clear all images
+    const clearImages = req.body.clearImages === true || req.body.clearImages === "true";
+
+    if (clearImages) {
+      req.body.buildingImage = [];
+    }
+    // Check for images from S3 upload middleware (add new images)
+    else if (req.s3Uploads && req.s3Uploads.buildingImage) {
+      const uploadedImages = Array.isArray(req.s3Uploads.buildingImage)
+        ? req.s3Uploads.buildingImage.map(img => img.url)
+        : [req.s3Uploads.buildingImage.url];
+      // Append new images to existing (or replace if body has buildingImage)
+      if (req.body.buildingImage !== undefined) {
+        // User sent URLs to keep, append new uploads
+        const keptImages = Array.isArray(req.body.buildingImage)
+          ? req.body.buildingImage.filter(img => img && img.trim())
+          : (req.body.buildingImage ? [req.body.buildingImage] : []);
+        req.body.buildingImage = [...keptImages, ...uploadedImages];
+      } else {
+        req.body.buildingImage = uploadedImages;
+      }
+    }
+    // Check if images are passed in body (as URLs array for delete/reorder)
+    else if (req.body.buildingImage !== undefined) {
+      if (req.body.buildingImage === "" ||
+        (Array.isArray(req.body.buildingImage) && req.body.buildingImage.length === 0)) {
+        req.body.buildingImage = [];
+      } else {
+        const images = Array.isArray(req.body.buildingImage)
+          ? req.body.buildingImage
+          : [req.body.buildingImage];
+        req.body.buildingImage = images.filter(img => img && img.trim());
+      }
     }
 
     // 🧩 Parse amenities, electricity and water if they're JSON strings (from form-data)
