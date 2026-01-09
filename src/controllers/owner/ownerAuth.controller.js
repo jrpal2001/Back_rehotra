@@ -1116,8 +1116,17 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       // Merge: priority first, then others
       const allTenants = [...priorityTenants, ...otherTenants];
 
-      // Apply pagination to merged result
-      const paginatedTenants = allTenants.slice(skip, skip + limit);
+      // ✅ Deduplicate by _id to prevent duplicate tenants
+      const seen = new Set();
+      const uniqueTenants = allTenants.filter(tenant => {
+        const id = tenant._id.toString();
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+
+      // Apply pagination to deduplicated result
+      const paginatedTenants = uniqueTenants.slice(skip, skip + limit);
 
       return res.status(200).json(
         ApiResponse.success(
@@ -1199,8 +1208,17 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       // Merge: own first, then others
       const allTenants = [...myTenants, ...otherTenants];
 
-      // Apply pagination
-      const paginatedTenants = allTenants.slice(skip, skip + limit);
+      // ✅ Deduplicate by _id to prevent duplicate tenants
+      const seen = new Set();
+      const uniqueTenants = allTenants.filter(tenant => {
+        const id = tenant._id.toString();
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+
+      // Apply pagination to deduplicated result
+      const paginatedTenants = uniqueTenants.slice(skip, skip + limit);
 
       return res.status(200).json(
         ApiResponse.success(
