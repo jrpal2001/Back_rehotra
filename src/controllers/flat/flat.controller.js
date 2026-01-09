@@ -776,6 +776,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       rehotraID: "",
       phone: "",
       profilePhoto: "",
+      maritalStatus: "",  // ✅ Added marital status
       familyMembers: "",
       idProofs: "",
       otherBachelorMembers: "",
@@ -869,6 +870,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rehotraID: flat.tenant.rehotraID || "",
         phone: flat.tenant.phone || "",
         profilePhoto: flat.tenant.profilePhoto || "",
+        maritalStatus: flat.tenant.maritalStatus || "",  // ✅ Added marital status
         familyMembers: flat.tenant.totalMembers || "",
         idProofs: flat.tenant.idProof || "",
         addressProof: flat.tenant.addressProof || "",
