@@ -2422,16 +2422,22 @@ const updateServices = asyncHandler(async (req, res) => {
     // Handle files
     const uploads = req.s3Uploads || {};
 
+    // ✅ Helper to extract URL from uploads (handles both array and object formats)
+    const getUploadUrl = (upload) => {
+      if (!upload) return null;
+      if (Array.isArray(upload)) return upload[0]?.url || null;
+      return upload.url || null;
+    };
+
     const updatedData = {
       ...req.body,
       workingHours: formattedWorkingHours,
       experience: req.body.experience || existingService.experience,
-      profileImage: uploads.profileImage?.[0]?.url || existingService.profileImage,
-      idProof: uploads.idProof?.[0]?.url || existingService.idProof,
-      addressProof: uploads.addressProof?.[0]?.url || existingService.addressProof,
-      licenseNumberImage:
-        uploads.licenseNumberImage?.[0]?.url || existingService.licenseNumberImage,
-      panCard: uploads.panCard?.[0]?.url || existingService.panCard,
+      profileImage: getUploadUrl(uploads.profileImage) || existingService.profileImage,
+      idProof: getUploadUrl(uploads.idProof) || existingService.idProof,
+      addressProof: getUploadUrl(uploads.addressProof) || existingService.addressProof,
+      licenseNumberImage: getUploadUrl(uploads.licenseNumberImage) || existingService.licenseNumberImage,
+      panCard: getUploadUrl(uploads.panCard) || existingService.panCard,
     };
 
     const updatedService = await Service.findByIdAndUpdate(id, updatedData, {
