@@ -560,7 +560,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
     if (tenantIds.length) {
       const rentRecords = await Rent.find({ tenant: { $in: tenantIds } })
         .sort({ createdAt: -1 })
-        .select("tenant rentDueDate flat")
+        .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year")
         .lean();
 
       rentRecords.forEach((record) => {
@@ -574,19 +574,38 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
 
     const list = flats.map((flat) => {
       const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
+      const rentInfo = rentMap.get(flat.tenant?._id?.toString() || "");
 
       const tenantInfo = isOccupied
         ? {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
-          rentDueDate: safe(
-            rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate,
-            ""
-          ),
+          rentDueDate: safe(rentInfo?.rentDueDate, ""),
         }
         : {
           tenantId: "",
           tenantName: "",
+          rentDueDate: "",
+        };
+
+      // ✅ Added rent details object
+      const rentDetails = isOccupied && rentInfo
+        ? {
+          totalPayable: safe(rentInfo.totalPayable, 0),
+          totalPaid: safe(rentInfo.totalPaid, 0),
+          remainingBalance: safe(rentInfo.remainingBalance, 0),
+          paymentStatus: safe(rentInfo.paymentStatus, "Pending"),
+          month: safe(rentInfo.month, ""),
+          year: safe(rentInfo.year, ""),
+          rentDueDate: safe(rentInfo.rentDueDate, ""),
+        }
+        : {
+          totalPayable: 0,
+          totalPaid: 0,
+          remainingBalance: 0,
+          paymentStatus: "",
+          month: "",
+          year: "",
           rentDueDate: "",
         };
 
@@ -609,6 +628,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         floorLabel: safe(flat.floorLabel),
         building: buildingInfo,
         tenant: tenantInfo,
+        rent: rentDetails,  // ✅ Added rent details
       };
     });
 
