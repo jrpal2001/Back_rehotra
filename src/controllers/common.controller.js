@@ -620,7 +620,8 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     );
   } catch (error) {
     console.error("❌ Error in verifyRehotraid:", error);
-    return res.status(500).json(ApiResponse.error("Failed to verify Rehotra ID"));
+    console.error("❌ Error Stack:", error.stack);
+    return res.status(500).json(ApiResponse.error("Failed to verify Rehotra ID", error.message));
   }
 });
 

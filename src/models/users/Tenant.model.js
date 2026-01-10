@@ -122,7 +122,7 @@ const TenantSchema = new mongoose.Schema(
     isActiveTenant: { type: Boolean, default: false }, // false until assigned to flat
     rentStatus: {
       type: String,
-      enum: ["Pending", "Paid", "Overdue", "Late Paid"],
+      enum: ["Pending", "Paid", "Partially Paid", "Overdue", "Late Paid"],
     },
 
     conditions: {
