@@ -2542,7 +2542,7 @@ const getLatePayments = asyncHandler(async (req, res) => {
     const allRents = await Rent.find(rentFilter)
       .populate("tenant", "fullName phone rehotraID profilePhoto")
       .populate("flat", "flatNumber floorLabel rent flatType layoutDetails")
-      .populate("building", "buildingName buildingCity buildingAddress")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("manager", "fullName phone rehotraID")
       .populate("owner", "fullName phone rehotraID")
       .lean();
@@ -2935,7 +2935,7 @@ const getManagerDetailsById = asyncHandler(async (req, res) => {
     }
 
     const manager = await Manager.findOne({ _id: managerId, owner: user._id })
-      .populate("managedBuildings", "buildingName buildingAddress buildingCity")
+      .populate("managedBuildings", "buildingName buildingAddress buildingCity propertyDirection")
       .populate("managedFlats", "flatNumber floorLabel building")
       .lean();
 

@@ -400,7 +400,7 @@ const getFlat = asyncHandler(async (req, res) => {
     if (user.role.toLowerCase() === "manager") query.manager = user._id;
 
     const flats = await Flat.find(query)
-      .populate("building", "buildingName buildingAddress buildingCity")
+      .populate("building", "buildingName buildingAddress buildingCity propertyDirection")
       .populate("tenant", "fullName phone")
       .sort({ createdAt: -1 });
 

@@ -375,7 +375,7 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
         })
         .populate({
           path: "building",
-          select: "_id buildingName buildingAddress buildingCity buildingState buildingPinCode buildingImage amenities",
+          select: "_id buildingName buildingAddress buildingCity buildingState buildingPinCode buildingImage amenities propertyDirection",
         })
         .populate({
           path: "flat",

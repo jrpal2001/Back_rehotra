@@ -39,11 +39,11 @@ const managerProfile = asyncHandler(async (req, res) => {
 
     const manager = await Manager.findById(user._id)
       .populate("owner", "fullName phone email")
-      .populate("managedBuildings", "buildingName buildingCity totalFlats")
+      .populate("managedBuildings", "buildingName buildingCity totalFlats propertyDirection")
       .populate("managedFlats", "flatNumber floorLabel isAvailable")
       .populate({
         path: "assignedProperties.building",
-        select: "buildingName buildingCity buildingAddress totalFlats"
+        select: "buildingName buildingCity buildingAddress totalFlats propertyDirection"
       })
       .populate({
         path: "assignedProperties.flats",

@@ -35,7 +35,7 @@ const getbuildings = asyncHandler(async (req, res) => {
 
     // Fetch all buildings of this owner
     const buildings = await Building.find({ owner: user._id })
-      .select("_id buildingName buildingCity buildingAddress totalFlats occupiedFlats vacantFlats")
+      .select("_id buildingName buildingCity buildingAddress propertyDirection totalFlats occupiedFlats vacantFlats")
       .lean();
 
     // If no buildings
@@ -125,7 +125,7 @@ const getalltenants = asyncHandler(async (req, res) => {
     })
       .populate("owner", "fullName phone email")
       .populate("manager", "fullName phone email")
-      .populate("building", "buildingName buildingCity buildingAddress")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("flat", "flatNumber floorLabel rent securityDeposit")
       .populate("rentHistory") // full history
       .lean();
@@ -707,7 +707,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
 
     // 2️⃣ Get all buildings of this owner
     const buildings = await Building.find({ owner: user._id })
-      .select("_id buildingName buildingCity buildingAddress")
+      .select("_id buildingName buildingCity buildingAddress propertyDirection")
       .sort({ buildingName: 1 })
       .lean();
 
@@ -873,7 +873,7 @@ const managerbuildings = asyncHandler(async (req, res) => {
     });
 
     const buildings = await Building.find({ managers: user._id })
-      .select("_id buildingName buildingCity buildingAddress owner manager")
+      .select("_id buildingName buildingCity buildingAddress propertyDirection owner manager")
       .lean();
 
     if (!buildings.length) {
@@ -1013,7 +1013,7 @@ const managertenants = asyncHandler(async (req, res) => {
       _id: buildingId,
       managers: user._id,
     })
-      .select("_id buildingName buildingCity buildingAddress")
+      .select("_id buildingName buildingCity buildingAddress propertyDirection")
       .lean();
 
     if (!building) {
@@ -1092,7 +1092,7 @@ const managertenants = asyncHandler(async (req, res) => {
       .select("-refreshTokens -FcmTokens -password -__v")
       .populate("owner", "fullName phone email rehotraID")
       .populate("manager", "fullName phone email rehotraID")
-      .populate("building", "buildingName buildingCity buildingAddress")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("flat", "flatNumber floorLabel rent securityDeposit")
       .populate("rentHistory")
       .lean();
@@ -1586,7 +1586,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     // 3️⃣ Get tenant details with populated references
     const tenant = await Tenant.findById(user._id)
       .populate("flat", "flatNumber floorLabel rent securityDeposit")
-      .populate("building", "buildingName buildingCity buildingAddress")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("owner", "fullName phone rehotraID")
       .populate("manager", "fullName phone rehotraID")
       .lean();

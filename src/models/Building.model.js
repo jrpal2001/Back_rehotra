@@ -77,6 +77,19 @@ const buildingSchema = new Schema(
       rrNumber: { type: String, default: null },
       customerId: { type: String, default: null },
     },
+    propertyDirection: {
+      type: String,
+      enum: [
+        "East",
+        "West",
+        "North",
+        "South",
+        "North-East",
+        "North-West",
+        "South-East",
+        "South-West",
+      ],
+    },
 
     // 🔗 Linked Collections
     flats: [{ type: Schema.Types.ObjectId, ref: "Flat" }],

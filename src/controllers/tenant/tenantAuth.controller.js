@@ -24,7 +24,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(user._id)
       .populate("owner", "_id fullName phone email role profilePhoto")
       .populate("manager", "_id fullName phone email role profilePhoto")
-      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities totalFlats occupiedFlats vacantFlats")
+      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
       .populate("flat")
       .select("-refreshToken")
       .lean();

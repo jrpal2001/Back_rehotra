@@ -53,6 +53,7 @@ const createBuilding = asyncHandler(async (req, res) => {
       amenities,
       electricity,
       water,
+      propertyDirection,
     } = sanitizePayload(req.body);
 
     // Parse amenities, electricity & water if JSON string (from form-data)
@@ -132,6 +133,7 @@ const createBuilding = asyncHandler(async (req, res) => {
       amenities: parsedAmenities,
       electricity: parsedElectricity,
       water: parsedWater,
+      propertyDirection: propertyDirection || null,
     });
 
     // Save to DB
@@ -157,6 +159,7 @@ const createBuilding = asyncHandler(async (req, res) => {
           buildingState: newBuilding.buildingState,
           buildingPinCode: newBuilding.buildingPinCode,
           buildingLocation: newBuilding.buildingLocation, // now optional
+          propertyDirection: newBuilding.propertyDirection,
           numberOfFloors: newBuilding.numberOfFloors, // Only numbered floors (1st, 2nd, etc.)
           totalFloorsWithBasementGround: newBuilding.floors?.length || 0, // All floors including Basement & Ground
           flatsPerFloor: newBuilding.flatsPerFloor,
@@ -810,7 +813,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
       const total = await FlatModel.countDocuments(flatQuery);
 
       const flats = await FlatModel.find(flatQuery)
-        .populate("building", "buildingName buildingImage buildingAddress buildingCity")
+        .populate("building", "buildingName buildingImage buildingAddress buildingCity propertyDirection")
         .populate("tenant", "fullName phone rehotraID profilePhoto")
         .populate({
           path: "previousTenants.tenant",
@@ -919,7 +922,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
 
       const tenants = await Tenant.find(tenantQuery)
         .populate("flat", "flatNumber flatType floorLabel rent flatImage")
-        .populate("building", "buildingName buildingImage buildingAddress buildingCity")
+        .populate("building", "buildingName buildingImage buildingAddress buildingCity propertyDirection")
         .select("_id fullName phone rehotraID profilePhoto maritalStatus rentAmount flat building createdAt")
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -1125,6 +1128,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           buildingState: 1,
           buildingPinCode: 1,
           buildingLocation: 1,
+          propertyDirection: 1,
           numberOfFloors: 1,
           flatsPerFloor: 1,
           floors: 1,
@@ -1530,7 +1534,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
     const matchedBuildings = await Building.find(buildingQuery)
       .select(
-        "_id buildingOwnerName buildingName buildingAddress buildingCity buildingState buildingImage amenities createdAt updatedAt"
+        "_id buildingOwnerName buildingName buildingAddress buildingCity buildingState buildingImage amenities propertyDirection createdAt updatedAt"
       )
       .lean();
 
@@ -1606,7 +1610,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
         .populate({
           path: "building",
           select:
-            "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
+            "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState propertyDirection createdAt updatedAt",
         })
         .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
@@ -1752,7 +1756,7 @@ const getFlatsListTolet = asyncHandler(async (req, res) => {
 
     const matchedBuildings = await Building.find(buildingQuery)
       .select(
-        "_id buildingOwnerName buildingName buildingAddress buildingCity buildingState buildingImage amenities createdAt updatedAt"
+        "_id buildingOwnerName buildingName buildingAddress buildingCity buildingState buildingImage amenities propertyDirection createdAt updatedAt"
       )
       .lean();
 
@@ -1826,7 +1830,7 @@ const getFlatsListTolet = asyncHandler(async (req, res) => {
         .populate({
           path: "building",
           select:
-            "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState createdAt updatedAt",
+            "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState propertyDirection createdAt updatedAt",
         })
         .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE

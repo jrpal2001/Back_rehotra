@@ -2003,7 +2003,7 @@ const getTenantInfoById = asyncHandler(async (req, res) => {
       .populate("manager", "fullName rehotraID phone")
       .populate(
         "building",
-        "buildingName buildingAddress buildingCity buildingState buildingPinCode"
+        "buildingName buildingAddress buildingCity buildingState buildingPinCode propertyDirection"
       )
       .populate(
         "flat",
@@ -2451,7 +2451,7 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
     const flats = await Flat.find(flatQuery)
       .populate({
         path: "building",
-        select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode createdAt updatedAt owner",
+        select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode propertyDirection createdAt updatedAt owner",
         populate: {
           path: "owner",
           select: "fullName phone email rehotraID"
