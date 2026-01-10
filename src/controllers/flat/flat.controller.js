@@ -1108,6 +1108,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
           roomType: flat.flatType || "",
+          ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: latestRent ? latestRent.rentDueDate : "",
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
@@ -1135,6 +1136,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
+            ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
             manager: flat.manager ? {
               managerId: flat.manager._id || "",
               fullName: flat.manager.fullName || "",
@@ -1152,6 +1154,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
+            ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
             manager: flat.manager ? {
               managerId: flat.manager._id || "",
               fullName: flat.manager.fullName || "",
@@ -1293,6 +1296,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
           roomType: flat.flatType || "",
+          ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: latestRent ? latestRent.rentDueDate : "",
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
@@ -1313,6 +1317,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
+            ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           });
         } else {
           emptyFlats.push({
@@ -1323,6 +1328,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
             roomType: flat.flatType || "",
+            ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           });
         }
       }

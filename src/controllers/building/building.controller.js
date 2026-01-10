@@ -2066,6 +2066,7 @@ const getOwnerEmptyflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         floorId: floorMeta?._id || "",

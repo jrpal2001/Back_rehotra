@@ -1615,7 +1615,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
     if (tenantIds.length) {
       const rentRecords = await Rent.find({ tenant: { $in: tenantIds } })
         .sort({ createdAt: -1 })
-        .select("tenant rentDueDate flat")
+        .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year")
         .lean();
 
       rentRecords.forEach((record) => {
@@ -1655,15 +1655,41 @@ const gettotalflats = asyncHandler(async (req, res) => {
           buildingName: "",
         };
 
+      // Get rent info for this flat
+      const rentInfo = rentMap.get(flat.tenant?._id?.toString() || "");
+
+      // Rent details object (only for occupied flats with rent records)
+      const rentDetails = isOccupied && rentInfo
+        ? {
+          totalPayable: rentInfo.totalPayable || 0,
+          totalPaid: rentInfo.totalPaid || 0,
+          remainingBalance: rentInfo.remainingBalance || 0,
+          paymentStatus: rentInfo.paymentStatus || "Pending",
+          month: rentInfo.month || "",
+          year: rentInfo.year || "",
+          rentDueDate: rentInfo.rentDueDate || "",
+        }
+        : {
+          totalPayable: 0,
+          totalPaid: 0,
+          remainingBalance: 0,
+          paymentStatus: "",
+          month: "",
+          year: "",
+          rentDueDate: "",
+        };
+
       return {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         status: isOccupied ? "Occupied" : "Vacant",
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(flat.floorLabel),
         building: buildingInfo,
         tenant: tenantInfo,
+        rent: rentDetails,
       };
     });
 
@@ -1788,6 +1814,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         floorId: floorMeta?._id || "",
@@ -1946,6 +1973,7 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         building: {
@@ -2100,6 +2128,7 @@ const getOwnerReceivedflatrents = asyncHandler(async (req, res) => {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
         floorNumber: safe(flat?.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
@@ -2283,6 +2312,7 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
         floorNumber: safe(flat?.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
@@ -2452,6 +2482,7 @@ const getFlatsForManagerAssignment = asyncHandler(async (req, res) => {
 });
 
 // Get late/overdue payments for owner's or manager's flats
+// Definition: Payments that were made AFTER the due date (lastPaymentDate > rentDueDate)
 const getLatePayments = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
@@ -2464,14 +2495,35 @@ const getLatePayments = asyncHandler(async (req, res) => {
     }
 
     // Query parameters
-    const { buildingId, month, year, status } = req.query;
+    const { buildingId } = req.query;
+    let { month, year } = req.query;
+    const now = new Date();
+
+    const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+
+    let monthName;
+    if (!month) {
+      monthName = MONTH_NAMES[now.getMonth()];
+    } else {
+      const monthNum = parseInt(month, 10);
+      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        monthName = MONTH_NAMES[monthNum - 1];
+      } else {
+        const m = month.toString().toLowerCase();
+        monthName = MONTH_NAMES.find((n) => n.toLowerCase() === m) || MONTH_NAMES[now.getMonth()];
+      }
+    }
+
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const limit = Math.max(1, parseInt(req.query.limit) || 10);
     const skip = (page - 1) * limit;
 
-    // Build filter based on role
+    // Build filter - payments that have been paid
     const rentFilter = {
-      paymentStatus: { $in: ["Pending", "Partially Paid", "Overdue"] },
+      month: monthName,
+      year: yearInt,
+      totalPaid: { $gt: 0 },
+      lastPaymentDate: { $exists: true, $ne: null },
     };
 
     // Role-based filtering
@@ -2481,52 +2533,41 @@ const getLatePayments = asyncHandler(async (req, res) => {
       rentFilter.manager = user._id;
     }
 
-    // Optional filters
+    // Optional building filter
     if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
       rentFilter.building = buildingId;
     }
 
-    if (month) {
-      rentFilter.month = month;
-    }
-
-    if (year) {
-      rentFilter.year = parseInt(year);
-    }
-
-    // Filter by specific status
-    if (status && ["Pending", "Partially Paid", "Overdue"].includes(status)) {
-      rentFilter.paymentStatus = status;
-    }
-
-    // Count total matching records
-    const totalRecords = await Rent.countDocuments(rentFilter);
-
-    // Fetch late payments with all details
-    const latePayments = await Rent.find(rentFilter)
+    // Fetch all rents matching filter
+    const allRents = await Rent.find(rentFilter)
       .populate("tenant", "fullName phone rehotraID profilePhoto")
-      .populate("flat", "flatNumber floorLabel rent")
+      .populate("flat", "flatNumber floorLabel rent flatType layoutDetails")
       .populate("building", "buildingName buildingCity buildingAddress")
       .populate("manager", "fullName phone rehotraID")
       .populate("owner", "fullName phone rehotraID")
-      .sort({ rentDueDate: 1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
       .lean();
 
-    // Calculate summary statistics
-    const allLatePayments = await Rent.find(rentFilter).lean();
-    const totalOutstanding = allLatePayments.reduce((sum, r) => sum + r.remainingBalance, 0);
-    const totalBaseRent = allLatePayments.reduce((sum, r) => sum + r.totalPayable, 0);
-    const totalPaid = allLatePayments.reduce((sum, r) => sum + r.totalPaid, 0);
+    // Filter only LATE payments (lastPaymentDate > rentDueDate)
+    const latePayments = allRents.filter(r =>
+      r.lastPaymentDate && r.rentDueDate && new Date(r.lastPaymentDate) > new Date(r.rentDueDate)
+    );
 
-    // Count by status
-    const pendingCount = allLatePayments.filter(r => r.paymentStatus === "Pending").length;
-    const partiallyPaidCount = allLatePayments.filter(r => r.paymentStatus === "Partially Paid").length;
-    const overdueCount = allLatePayments.filter(r => r.paymentStatus === "Overdue").length;
+    const totalRecords = latePayments.length;
+    const paginatedPayments = latePayments.slice(skip, skip + limit);
+
+    // Calculate summary statistics
+    const totalLateAmount = latePayments.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
+    const totalBaseRent = latePayments.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
+
+    // Calculate days late for each payment
+    const calculateDaysLate = (lastPaymentDate, rentDueDate) => {
+      if (!lastPaymentDate || !rentDueDate) return 0;
+      const diff = new Date(lastPaymentDate) - new Date(rentDueDate);
+      return Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24)));
+    };
 
     // Format response
-    const payments = latePayments.map((rent) => ({
+    const payments = paginatedPayments.map((rent) => ({
       rentId: rent._id,
       month: rent.month,
       year: rent.year,
@@ -2541,6 +2582,8 @@ const getLatePayments = asyncHandler(async (req, res) => {
         id: rent.flat?._id,
         flatNumber: rent.flat?.flatNumber || "Unknown",
         floorLabel: rent.flat?.floorLabel || null,
+        roomType: rent.flat?.flatType || null,
+        ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
       },
       building: {
         id: rent.building?._id,
@@ -2565,21 +2608,18 @@ const getLatePayments = asyncHandler(async (req, res) => {
       remainingBalance: rent.remainingBalance,
       paymentStatus: rent.paymentStatus,
       dueDate: rent.rentDueDate,
-      isOverdue: new Date() > new Date(rent.rentDueDate),
-      daysOverdue: Math.max(0, Math.floor((new Date() - new Date(rent.rentDueDate)) / (1000 * 60 * 60 * 24))),
+      paidDate: rent.lastPaymentDate,
+      daysLate: calculateDaysLate(rent.lastPaymentDate, rent.rentDueDate),
     }));
 
     return res.status(200).json(
       ApiResponse.success(
         {
+          period: { month: monthName, year: yearInt },
           summary: {
-            totalRecords,
-            totalOutstanding,
+            totalLatePayments: totalRecords,
+            totalLateAmount,
             totalBaseRent,
-            totalPaid,
-            pendingCount,
-            partiallyPaidCount,
-            overdueCount,
           },
           payments,
         },
@@ -2660,7 +2700,7 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
     // Find rents where payment was on time (lastPaymentDate <= rentDueDate)
     const allRents = await Rent.find(rentFilter)
       .populate("tenant", "fullName phone rehotraID profilePhoto")
-      .populate("flat", "flatNumber floorLabel")
+      .populate("flat", "flatNumber floorLabel flatType layoutDetails")
       .populate("building", "buildingName")
       .lean();
 
@@ -2691,6 +2731,8 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
         id: rent.flat?._id,
         flatNumber: rent.flat?.flatNumber || "Unknown",
         floorLabel: rent.flat?.floorLabel || null,
+        roomType: rent.flat?.flatType || null,
+        ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
       },
       building: {
         id: rent.building?._id,
@@ -2800,7 +2842,7 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
     // Fetch rents where tenants have paid
     const rents = await Rent.find(rentFilter)
       .populate("tenant", "fullName phone rehotraID profilePhoto")
-      .populate("flat", "flatNumber floorLabel")
+      .populate("flat", "flatNumber floorLabel flatType layoutDetails")
       .populate("building", "buildingName")
       .sort({ totalPaid: -1 })
       .skip(skip)
@@ -2828,6 +2870,8 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
         id: rent.flat?._id,
         flatNumber: rent.flat?.flatNumber || "Unknown",
         floorLabel: rent.flat?.floorLabel || null,
+        roomType: rent.flat?.flatType || null,
+        ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
       },
       building: {
         id: rent.building?._id,

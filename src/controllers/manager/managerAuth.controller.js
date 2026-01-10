@@ -623,6 +623,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         status: isOccupied ? "Occupied" : "Vacant",
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(flat.floorLabel),
@@ -758,6 +759,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         floorId: floorMeta?._id || "",
@@ -920,6 +922,7 @@ const getManagerEmptyflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         floorId: floorMeta?._id || "",
@@ -1111,6 +1114,7 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         building: {
@@ -1298,6 +1302,7 @@ const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
         floorNumber: safe(flat?.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
@@ -1529,6 +1534,7 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
         floorNumber: safe(flat?.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
