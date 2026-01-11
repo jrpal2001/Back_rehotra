@@ -1083,17 +1083,17 @@ const managertenants = asyncHandler(async (req, res) => {
     const occupiedFlats = assignedFlats.filter(f => !f.isAvailable).length;
     const vacantFlats = totalFlats - occupiedFlats;
 
-    // Get tenants from assigned flats only
+    // Get tenants from assigned flats only with full profile details
     const tenants = await Tenant.find({
       flat: { $in: assignedFlatIds },
       building: buildingId,
       isActiveTenant: true,
     })
       .select("-refreshTokens -FcmTokens -password -__v")
-      .populate("owner", "fullName phone email rehotraID")
-      .populate("manager", "fullName phone email rehotraID")
+      .populate("owner", "fullName phone email rehotraID profilePhoto")
+      .populate("manager", "fullName phone email rehotraID profilePhoto")
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
-      .populate("flat", "flatNumber floorLabel rent securityDeposit")
+      .populate("flat", "flatNumber floorLabel flatType floorNumber rent securityDeposit maintenanceCharges areaInSqFt membersAllowed flatImage isAvailable layoutDetails")
       .populate("rentHistory")
       .lean();
 
