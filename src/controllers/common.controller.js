@@ -1681,23 +1681,25 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     let rentStatus = "No rent record";
 
     if (currentRent) {
+      rentStatus = currentRent.paymentStatus;
+
       if (currentRent.paymentStatus === "Paid") {
-        // Current month rent is paid - allow ONLY next month
-        rentStatus = "Paid";
+        // ✅ Paid: Allow ONLY next month (original behavior)
         allowedMonths = [
           { month: nextMonth, year: nextYear }
         ];
       } else {
-        // Current month rent is Pending/Partially Paid - only current month
-        rentStatus = currentRent.paymentStatus;
+        // ✅ Pending or Partially Paid: Allow BOTH current and next month
         allowedMonths = [
-          { month: currentMonth, year: currentYear }
+          { month: currentMonth, year: currentYear },
+          { month: nextMonth, year: nextYear }
         ];
       }
     } else {
-      // No rent record - allow current month only
+      // No rent record - allow current and next month
       allowedMonths = [
-        { month: currentMonth, year: currentYear }
+        { month: currentMonth, year: currentYear },
+        { month: nextMonth, year: nextYear }
       ];
     }
 
@@ -1722,7 +1724,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
               currentRentStatus: rentStatus,
               allowedMonths: allowedMonthNames
             },
-            `Expense date must be in ${allowedMonthNames}. Current month rent is ${rentStatus}.`
+            `Expense date must be in ${allowedMonthNames}.`
           )
         );
       }
