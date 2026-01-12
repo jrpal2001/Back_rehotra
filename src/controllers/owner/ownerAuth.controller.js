@@ -930,6 +930,19 @@ const unassignProperty = asyncHandler(async (req, res) => {
         manager.assignedProperties[propertyIndex].flats = manager.assignedProperties[propertyIndex].flats.filter(
           (flatId) => !flatIds.includes(flatId.toString())
         );
+
+        // ✅ FIX: If manager has no assigned flats left for this building, remove building entirely
+        if (manager.assignedProperties[propertyIndex].flats.length === 0) {
+          manager.assignedProperties.splice(propertyIndex, 1);
+
+          manager.managedBuildings = manager.managedBuildings.filter(
+            (b) => b.toString() !== buildingId.toString()
+          );
+
+          // Force remove manager from building managers list
+          building.managers = building.managers?.filter(m => m.toString() !== managerId.toString()) || [];
+          await building.save();
+        }
       }
     }
 
