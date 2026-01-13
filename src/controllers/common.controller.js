@@ -1660,13 +1660,27 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     const nextMonth = currentMonth === 11 ? 0 : currentMonth + 1;
     const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
 
-    // Parse expense date if provided
+    // Parse expense date if provided (supports multiple formats)
     let parsedExpenseDate = null;
     if (expenseDate) {
+      // Try ISO format first
       parsedExpenseDate = new Date(expenseDate);
+
+      // If invalid, try DD-MM-YYYY format
+      if (isNaN(parsedExpenseDate.getTime())) {
+        const parts = expenseDate.split(/[-/]/); // Split by - or /
+        if (parts.length === 3) {
+          // Assume DD-MM-YYYY format
+          const day = parseInt(parts[0], 10);
+          const month = parseInt(parts[1], 10) - 1; // Month is 0-indexed
+          const year = parseInt(parts[2], 10);
+          parsedExpenseDate = new Date(year, month, day);
+        }
+      }
+
       if (isNaN(parsedExpenseDate.getTime())) {
         return res.status(400).json(
-          ApiResponse.success({}, "Invalid expenseDate format.")
+          ApiResponse.success({}, "Invalid expenseDate format. Use DD-MM-YYYY or YYYY-MM-DD.")
         );
       }
     }

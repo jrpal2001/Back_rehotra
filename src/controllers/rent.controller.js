@@ -498,9 +498,46 @@ const getCurrentRent = async (req, res) => {
     const rent = await ensureCurrentRent(tenantId, new Date());
     const populated = await Rent.findById(rent._id).populate("payments");
 
+    // ✅ Get tenant to check payment mode
+    const tenant = await Tenant.findById(tenantId).select("conditions").lean();
+    const paymentMode = tenant?.conditions?.paymentMode || "Postpaid";
+
+    // ✅ For Postpaid: Check if due date has arrived
+    const now = new Date();
+    const dueDate = new Date(populated.rentDueDate);
+    const isDueDateReached = now >= dueDate;
+
+    // Convert to plain object for modification
+    const rentData = populated.toObject();
+
+    // ✅ If Postpaid AND due date NOT reached yet, modify original fields
+    if (paymentMode === "Postpaid" && !isDueDateReached) {
+      // Postpaid before due date: Hide rent amount, but show expenses
+      const expenseAmount = populated.expenses || 0;
+      const expensesPaid = Math.min(populated.totalPaid || 0, expenseAmount);
+      const expensesRemaining = Math.max(0, expenseAmount - expensesPaid);
+
+      // Modify original fields directly (no Flutter changes needed)
+      rentData.baseRent = 0;                    // Hide base rent until due date
+      rentData.totalPayable = expenseAmount;    // Only expenses payable before due
+      rentData.remainingBalance = expensesRemaining;
+
+      // Add helpful info fields
+      rentData.paymentMode = paymentMode;
+      rentData.isDueDateReached = false;
+      rentData.actualBaseRent = populated.baseRent;  // Store actual for reference
+      rentData.rentDueMessage = "Rent (₹" + populated.baseRent + ") will be due on " + dueDate.toLocaleDateString('en-IN');
+    } else {
+      // Prepaid OR Postpaid after due date: Show all amounts
+      rentData.paymentMode = paymentMode;
+      rentData.isDueDateReached = true;
+      rentData.actualBaseRent = populated.baseRent;
+      rentData.rentDueMessage = null;
+    }
+
     return res.status(200).json(
       ApiResponse.success(
-        populated,
+        rentData,
         "Current rent fetched successfully"
       )
     );
