@@ -5,6 +5,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import MessageModel from "../../models/Message.model.js";
+import Rent from "../../models/rent.model.js";
 import { notifyMaintenanceRequest } from "../../services/notification.service.js";
 
 
@@ -43,6 +44,75 @@ const tenantProfile = asyncHandler(async (req, res) => {
     };
 
     const totalLeaseMonths = calculateLeaseMonths(tenant.leaseStart, tenant.leaseEnd);
+
+    // Fetch all rent records for this tenant
+    const rentRecords = await Rent.find({ tenant: tenant._id })
+      .populate("flat", "flatNumber floorLabel flatType")
+      .populate("building", "buildingName buildingAddress")
+      .populate("owner", "fullName phone email")
+      .populate("manager", "fullName phone email")
+      .populate("payments", "paymentDate amount paymentMethod transactionId receivedBy carryForwardAmount remarks createdAt")
+      .sort({ year: -1, createdAt: -1 }) // Most recent first
+      .lean();
+
+    // Format rent records for response
+    const formattedRentRecords = rentRecords.map((rent) => ({
+      rentId: rent._id || "",
+      month: rent.month || "",
+      year: rent.year || 0,
+      rentStartDate: rent.rentStartDate || "",
+      rentEndDate: rent.rentEndDate || "",
+      rentDueDate: rent.rentDueDate || "",
+      baseRent: rent.baseRent || 0,
+      previousBalance: rent.previousBalance || 0,
+      expenses: rent.expenses || 0,
+      totalPayable: rent.totalPayable || 0,
+      totalPaid: rent.totalPaid || 0,
+      remainingBalance: rent.remainingBalance || 0,
+      paymentStatus: rent.paymentStatus || "Pending",
+      status: rent.status || "Active",
+      lastPaymentDate: rent.lastPaymentDate || null,
+      delayDays: rent.delayDays || 0,
+      remarks: rent.remarks || "",
+      flatNumber: rent.flatNumber || rent.flat?.flatNumber || "",
+      buildingName: rent.buildingName || rent.building?.buildingName || "",
+      flat: rent.flat ? {
+        flatId: rent.flat._id || "",
+        flatNumber: rent.flat.flatNumber || "",
+        floorLabel: rent.flat.floorLabel || "",
+        flatType: rent.flat.flatType || "",
+      } : null,
+      building: rent.building ? {
+        buildingId: rent.building._id || "",
+        buildingName: rent.building.buildingName || "",
+        buildingAddress: rent.building.buildingAddress || "",
+      } : null,
+      owner: rent.owner ? {
+        ownerId: rent.owner._id || "",
+        fullName: rent.owner.fullName || "",
+        phone: rent.owner.phone || "",
+        email: rent.owner.email || "",
+      } : null,
+      manager: rent.manager ? {
+        managerId: rent.manager._id || "",
+        fullName: rent.manager.fullName || "",
+        phone: rent.manager.phone || "",
+        email: rent.manager.email || "",
+      } : null,
+      payments: rent.payments ? rent.payments.map((payment) => ({
+        paymentId: payment._id || "",
+        paymentDate: payment.paymentDate || "",
+        amount: payment.amount || 0,
+        paymentMethod: payment.paymentMethod || "",
+        transactionId: payment.transactionId || "",
+        receivedBy: payment.receivedBy || "",
+        carryForwardAmount: payment.carryForwardAmount || 0,
+        remarks: payment.remarks || "",
+        createdAt: payment.createdAt || "",
+      })) : [],
+      createdAt: rent.createdAt || "",
+      updatedAt: rent.updatedAt || "",
+    }));
 
     // Structure the response
     const profileData = {
@@ -168,7 +238,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         };
       })() : {},
 
-      // Rent Details - Enhanced with totalLeaseMonths
+      // Rent Details - Enhanced with totalLeaseMonths and full rent history
       rentDetails: {
         rentAmount: tenant.rentAmount || 0,
         rentDueDay: tenant.rentDueDay || 0,
@@ -181,6 +251,19 @@ const tenantProfile = asyncHandler(async (req, res) => {
           totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
           paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
           remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
+        },
+        // Full rent history with all records
+        rentHistory: formattedRentRecords,
+        // Summary statistics
+        rentSummary: {
+          totalRecords: formattedRentRecords.length,
+          totalPaid: formattedRentRecords.reduce((sum, r) => sum + (r.totalPaid || 0), 0),
+          totalPayable: formattedRentRecords.reduce((sum, r) => sum + (r.totalPayable || 0), 0),
+          totalRemaining: formattedRentRecords.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),
+          paidRecords: formattedRentRecords.filter(r => r.paymentStatus === "Paid").length,
+          pendingRecords: formattedRentRecords.filter(r => r.paymentStatus === "Pending").length,
+          partiallyPaidRecords: formattedRentRecords.filter(r => r.paymentStatus === "Partially Paid").length,
+          overdueRecords: formattedRentRecords.filter(r => r.paymentStatus === "Overdue").length,
         },
       },
 

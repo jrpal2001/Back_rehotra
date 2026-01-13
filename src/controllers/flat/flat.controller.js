@@ -1073,7 +1073,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone rentAmount rentDueDay totalMembers",
+        select: "fullName phone rentAmount rentDueDay totalMembers conditions",
       })
       .populate({
         path: "manager",
@@ -1112,6 +1112,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDate: latestRent ? latestRent.rentDueDate : "",
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
+          paymentMode: flat.tenant?.conditions?.paymentMode || "",
           manager: flat.manager ? {
             managerId: flat.manager._id || "",
             fullName: flat.manager.fullName || "",
@@ -1265,7 +1266,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone rentAmount rentDueDay totalMembers",
+        select: "fullName phone rentAmount rentDueDay totalMembers conditions",
       })
       .populate({
         path: "previousTenants.tenant",
@@ -1300,6 +1301,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           dueDate: latestRent ? latestRent.rentDueDate : "",
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
+          paymentMode: flat.tenant?.conditions?.paymentMode || "",
         });
       }
 
