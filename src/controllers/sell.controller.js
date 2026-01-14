@@ -159,21 +159,13 @@ const updateLand = asyncHandler(async (req, res) => {
     if (clearImages) {
       updateData.propertyImages = [];
     }
-    // Check for images from S3 upload middleware (add new images)
+    // Check for images from S3 upload middleware
     else if (req.s3Uploads?.propertyImages) {
       const imgs = req.s3Uploads.propertyImages;
       const uploadedImages = Array.isArray(imgs)
         ? imgs.map((i) => i.url)
         : [imgs.url];
-      // Append new images to existing (or replace if body has propertyImages)
-      if (req.body.propertyImages !== undefined) {
-        const keptImages = Array.isArray(req.body.propertyImages)
-          ? req.body.propertyImages.filter(img => img && img.trim())
-          : (req.body.propertyImages ? [req.body.propertyImages] : []);
-        updateData.propertyImages = [...keptImages, ...uploadedImages];
-      } else {
-        updateData.propertyImages = uploadedImages;
-      }
+      updateData.propertyImages = uploadedImages;
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
     else if (req.body.propertyImages !== undefined) {
@@ -366,21 +358,13 @@ const updateBuildingSale = asyncHandler(async (req, res) => {
     if (clearImages) {
       data.propertyImages = [];
     }
-    // Check for images from S3 upload middleware (add new images)
+    // Check for images from S3 upload middleware
     else if (req.s3Uploads?.propertyImages) {
       const imgs = req.s3Uploads.propertyImages;
       const uploadedImages = Array.isArray(imgs)
         ? imgs.map((i) => i.url)
         : [imgs.url];
-      // Append new images to existing (or replace if body has propertyImages)
-      if (req.body.propertyImages !== undefined) {
-        const keptImages = Array.isArray(req.body.propertyImages)
-          ? req.body.propertyImages.filter(img => img && img.trim())
-          : (req.body.propertyImages ? [req.body.propertyImages] : []);
-        data.propertyImages = [...keptImages, ...uploadedImages];
-      } else {
-        data.propertyImages = uploadedImages;
-      }
+      data.propertyImages = uploadedImages;
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
     else if (req.body.propertyImages !== undefined) {

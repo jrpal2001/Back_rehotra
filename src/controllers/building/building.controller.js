@@ -505,21 +505,12 @@ const updateBuilding = asyncHandler(async (req, res) => {
     if (clearImages) {
       req.body.buildingImage = [];
     }
-    // Check for images from S3 upload middleware (add new images)
+    // Check for images from S3 upload middleware
     else if (req.s3Uploads && req.s3Uploads.buildingImage) {
       const uploadedImages = Array.isArray(req.s3Uploads.buildingImage)
         ? req.s3Uploads.buildingImage.map(img => img.url)
         : [req.s3Uploads.buildingImage.url];
-      // Append new images to existing (or replace if body has buildingImage)
-      if (req.body.buildingImage !== undefined) {
-        // User sent URLs to keep, append new uploads
-        const keptImages = Array.isArray(req.body.buildingImage)
-          ? req.body.buildingImage.filter(img => img && img.trim())
-          : (req.body.buildingImage ? [req.body.buildingImage] : []);
-        req.body.buildingImage = [...keptImages, ...uploadedImages];
-      } else {
-        req.body.buildingImage = uploadedImages;
-      }
+      req.body.buildingImage = uploadedImages;
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
     else if (req.body.buildingImage !== undefined) {
