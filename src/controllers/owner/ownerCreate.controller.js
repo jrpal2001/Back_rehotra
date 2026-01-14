@@ -54,6 +54,7 @@ const createManager = asyncHandler(async (req, res) => {
     bankDetails,
     aadharCard,
     role,
+    profilePhoto, // Optional - can also come via file upload
   } = req.validatedBody || req.body;
 
   const user = req.user;
@@ -157,6 +158,7 @@ const createManager = asyncHandler(async (req, res) => {
     ...(religion && { religion }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
     ...(bankDetails && { bankDetails }),
+    ...(profilePhoto && { profilePhoto }), // Optional - can be URL or file upload
   };
 
   // ==============================
