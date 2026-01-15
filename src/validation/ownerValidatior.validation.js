@@ -59,6 +59,9 @@ const createManagerSchema = Joi.object({
   aadharCard: Joi.string().trim().length(12).required().label("Aadhar Card"),
   role: Joi.string().valid("Owner", "Manager", "Tenant", "owner", "manager", "tenant").required().label("Role"),
 
+  // 📸 Profile Photo (optional - can be file upload or URL)
+  profilePhoto: Joi.string().uri().optional().allow("", null).label("Profile Photo"),
+
   // 🏦 Bank Details - nested object
   bankDetails: Joi.object({
     bankName: Joi.string().trim().optional().allow("", null).label("Bank Name"),
@@ -75,7 +78,7 @@ const createManagerSchema = Joi.object({
   "bankDetails[ifscCode]": Joi.string().trim().optional().allow("", null),
   "bankDetails[accountHolderName]": Joi.string().trim().optional().allow("", null),
   "bankDetails[upiId]": Joi.string().trim().optional().allow("", null),
-});
+}).unknown(true); // Allow unknown keys for file uploads like idProof, addressProof, panCard, profilePhoto
 export const validateCreateManager = validate(createManagerSchema);
 
 /* --------------------------- CREATE TENANT -------------------------- */

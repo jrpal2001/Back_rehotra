@@ -25,6 +25,11 @@ const getIndianStates = asyncHandler(async (req, res) => {
   }
 });
 const createManager = asyncHandler(async (req, res) => {
+  // 🔍 DEBUG: Log at function entry to confirm request is reaching this code
+  console.log("🚀 createManager called");
+  console.log("📁 req.files:", JSON.stringify(req.files?.map(f => ({ fieldname: f.fieldname, originalname: f.originalname })) || [], null, 2));
+  console.log("📤 req.s3Uploads keys:", Object.keys(req.s3Uploads || {}));
+
   // ✅ Check if user is authenticated
   if (!req.user) {
     throw new ApiError(401, "Unauthorized - Please login first");
@@ -166,6 +171,9 @@ const createManager = asyncHandler(async (req, res) => {
   // ==============================
   const uploads = req.s3Uploads || {};
 
+  // 🔍 Debug: Log all S3 uploads to see what's being received
+  console.log("📤 S3 Uploads received:", JSON.stringify(uploads, null, 2));
+
   if (uploads.idProof?.url) {
     managerData.idProof = uploads.idProof.url;
   }
@@ -177,6 +185,9 @@ const createManager = asyncHandler(async (req, res) => {
   }
   if (uploads.profilePhoto?.url) {
     managerData.profilePhoto = uploads.profilePhoto.url;
+    console.log("✅ profilePhoto URL set:", uploads.profilePhoto.url);
+  } else {
+    console.log("⚠️ profilePhoto NOT found in uploads");
   }
 
   // Handle bankDetails[signature] file upload - merge with text fields

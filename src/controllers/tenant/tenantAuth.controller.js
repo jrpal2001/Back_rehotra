@@ -430,13 +430,15 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
     // Field name format: familyDetails[0][familyPhoto], familyDetails[1][familyPhoto]
     if (familyDetails && Array.isArray(familyDetails)) {
       const newMembers = [];
-      const updateMembers = [];
+      const memberIdsInRequest = new Set(); // ✅ Track which members are in the request
 
       for (let i = 0; i < familyDetails.length; i++) {
         const member = familyDetails[i];
 
         if (member._id) {
-          // This is an update to existing member (text fields only, photos handled above)
+          // This is an update to existing member
+          memberIdsInRequest.add(member._id.toString()); // ✅ Track this ID
+
           const existingIndex = existingFamilyDetails.findIndex(
             (m) => m._id && m._id.toString() === member._id.toString()
           );
@@ -448,7 +450,6 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
               familyPhoto: existingFamilyDetails[existingIndex].familyPhoto, // Preserve existing photo
             };
           }
-          updateMembers.push(member._id.toString());
         } else {
           // This is a new member
           const newMember = { ...member };
@@ -468,8 +469,13 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
         }
       }
 
-      // Combine existing (updated) members with new members
-      req.body.familyDetails = [...existingFamilyDetails, ...newMembers];
+      // ✅ FIX: Only keep existing members that are still in the request (deletion support)
+      const keptExistingMembers = existingFamilyDetails.filter(existing =>
+        existing._id && memberIdsInRequest.has(existing._id.toString())
+      );
+
+      // Combine kept existing members with new members
+      req.body.familyDetails = [...keptExistingMembers, ...newMembers];
     } else if (Object.keys(uploads).some((k) => k.startsWith("familyPhoto_"))) {
       // Only photo updates, no familyDetails in body - use the updated existing array
       req.body.familyDetails = existingFamilyDetails;

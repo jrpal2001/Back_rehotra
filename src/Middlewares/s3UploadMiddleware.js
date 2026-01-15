@@ -10,6 +10,16 @@ export const uploadManagerDocsToS3 = async (req, res, next) => {
   try {
     const uploads = {};
 
+    // 🔍 DEBUG: Log all files received from multer
+    console.log("=== S3 MIDDLEWARE START ===");
+    console.log("📁 Total files received:", req.files?.length || 0);
+    if (req.files && Array.isArray(req.files)) {
+      req.files.forEach((f, i) => {
+        console.log(`📄 File ${i + 1}: fieldname="${f.fieldname}", originalname="${f.originalname}"`);
+      });
+    }
+    console.log("===========================");
+
     // Helper to safely set nested paths like bankDetails.signature or familyDetails[0][familyPhoto]
     const setNestedUpload = (obj, fieldPath, value) => {
       // Convert bracket notation to dot notation: familyDetails[0][familyPhoto] → familyDetails.0.familyPhoto
