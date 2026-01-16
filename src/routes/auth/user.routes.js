@@ -61,6 +61,9 @@ router.use(verifyJWT);
 // 🚪 Logout (Protected)
 router.post('/logout', commonController.logout);
 
+// 🚫 Check Block Status (Protected) - Check if user is blocked/inactive
+router.get('/check-block-status', commonController.checkBlockStatus);
+
 // Owner Routes (Protected)
 router.post("/createRehotraid", commonController.createRehotraid);
 router.get('/owner/profile', ownerAuthController.ownerProfile);

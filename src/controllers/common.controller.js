@@ -1709,7 +1709,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
         // ✅ Rent is paid: Allow expenses for dates in the NEXT rent period
         // If expense date is in current period (which is paid), allow it but it will be added to next period
         // If expense date is in next period, allow it
-        
+
         // Find next rent period
         const nextRent = await Rent.findOne({
           flat: flatId,
@@ -1722,11 +1722,11 @@ const addFlatExpense = asyncHandler(async (req, res) => {
           nextRentStartDate.setHours(0, 0, 0, 0);
           const nextRentEndDate = new Date(nextRent.rentEndDate);
           nextRentEndDate.setHours(23, 59, 59, 999);
-          
+
           // Allow if expense date is in current period (will be added to next) OR in next period
-          expenseDateAllowed = isInCurrentPeriod || 
+          expenseDateAllowed = isInCurrentPeriod ||
             (expenseDateNormalized >= nextRentStartDate && expenseDateNormalized <= nextRentEndDate);
-          
+
           if (expenseDateAllowed) {
             allowedPeriodInfo = {
               currentPeriod: `${rentStartDate.toLocaleDateString('en-IN')} to ${rentEndDate.toLocaleDateString('en-IN')} (Paid)`,
@@ -1756,10 +1756,10 @@ const addFlatExpense = asyncHandler(async (req, res) => {
           nextRentStartDate.setHours(0, 0, 0, 0);
           const nextRentEndDate = new Date(nextRent.rentEndDate);
           nextRentEndDate.setHours(23, 59, 59, 999);
-          
-          expenseDateAllowed = isInCurrentPeriod || 
+
+          expenseDateAllowed = isInCurrentPeriod ||
             (expenseDateNormalized >= nextRentStartDate && expenseDateNormalized <= nextRentEndDate);
-          
+
           if (expenseDateAllowed) {
             allowedPeriodInfo = {
               currentPeriod: `${rentStartDate.toLocaleDateString('en-IN')} to ${rentEndDate.toLocaleDateString('en-IN')}`,
@@ -1784,7 +1784,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
 
     // Validate expense date if provided
     if (parsedExpenseDate && !expenseDateAllowed) {
-      const allowedPeriods = allowedPeriodInfo 
+      const allowedPeriods = allowedPeriodInfo
         ? `${allowedPeriodInfo.currentPeriod} or ${allowedPeriodInfo.nextPeriod}`
         : "current or next rent period";
 
@@ -1836,12 +1836,12 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       rentStartDate.setHours(0, 0, 0, 0);
       const rentEndDate = new Date(currentRent.rentEndDate);
       rentEndDate.setHours(23, 59, 59, 999); // Include entire end date
-      
+
       // Check if expense date falls within current rent period
       const finalExpenseDateNormalized = new Date(finalExpenseDate);
       finalExpenseDateNormalized.setHours(0, 0, 0, 0);
       const isInCurrentPeriod = finalExpenseDateNormalized >= rentStartDate && finalExpenseDateNormalized <= rentEndDate;
-      
+
       // If rent is paid OR expense date is after current period, add to next period
       if (currentRent.paymentStatus === "Paid" || !isInCurrentPeriod) {
         rentWasPaid = currentRent.paymentStatus === "Paid";
@@ -2991,6 +2991,79 @@ const getServiceProviderById = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🚫 Check Block Status API
+ * Checks if the logged-in user is blocked or inactive
+ * If blocked/inactive: Clears all FCM tokens and refresh tokens, returns shouldLogout: true
+ * If active: Returns shouldLogout: false
+ */
+const checkBlockStatus = asyncHandler(async (req, res) => {
+  try {
+    const authUser = req.user;
+
+    if (!authUser) {
+      return res.status(401).json(
+        ApiResponse.error("Unauthorized - Please login first")
+      );
+    }
+
+    // Get fresh user data from database
+    const { User } = await import("../models/users/User.model.js");
+    const user = await User.findById(authUser._id);
+
+    if (!user) {
+      return res.status(404).json(
+        ApiResponse.error("User not found", { shouldLogout: true })
+      );
+    }
+
+    // Check if user is blocked or inactive
+    const isBlocked = user.isBlocked === true;
+    const isInactive = user.isActive === false;
+
+    if (isBlocked || isInactive) {
+      // Clear ALL FCM tokens and refresh tokens
+      await User.findByIdAndUpdate(user._id, {
+        $set: {
+          FcmTokens: [],
+          refreshTokens: [],
+        }
+      });
+
+      const message = isBlocked
+        ? "Your account has been blocked. Please contact support."
+        : "Your account is inactive. Please contact support.";
+
+      console.log(`🚫 User ${user.role} (${user.phone}) is ${isBlocked ? 'blocked' : 'inactive'} - tokens cleared`);
+
+      return res.status(403).json(
+        ApiResponse.error(message, {
+          shouldLogout: true,
+          reason: isBlocked ? "blocked" : "inactive",
+        })
+      );
+    }
+
+    // User is active and not blocked
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          shouldLogout: false,
+          isActive: true,
+          isBlocked: false,
+        },
+        "Account is active"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ Error in checkBlockStatus:", error);
+    return res.status(500).json(
+      ApiResponse.error("Failed to check block status", error.message)
+    );
+  }
+});
+
 export const commonController = {
   sendOtp,
   verifyOtp,
@@ -3000,6 +3073,7 @@ export const commonController = {
   refreshAccessToken,
   validateSession,
   logout,
+  checkBlockStatus, // ✅ Check if user is blocked/inactive
   createServices,
   getServices,
   updateServices,
