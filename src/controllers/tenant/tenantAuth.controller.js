@@ -27,6 +27,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       .populate("manager", "_id fullName phone email role profilePhoto")
       .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
       .populate("flat")
+      .populate("securityDeposit.payments") // ✅ Populate security deposit payment transactions
       .select("-refreshToken")
       .lean();
 
@@ -251,6 +252,18 @@ const tenantProfile = asyncHandler(async (req, res) => {
           totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
           paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
           remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
+          paymentStatus: tenant.securityDeposit?.paymentStatus || "Pending",
+          // ✅ All security deposit payment transactions
+          payments: (tenant.securityDeposit?.payments || []).map(payment => ({
+            paymentId: payment._id || "",
+            paymentDate: payment.paymentDate || "",
+            amount: payment.amount || 0,
+            paymentMethod: payment.paymentMethod || "",
+            transactionId: payment.transactionId || "",
+            receivedBy: payment.receivedBy || "",
+            remarks: payment.remarks || "",
+            createdAt: payment.createdAt || "",
+          })),
         },
         // Full rent history with all records
         rentHistory: formattedRentRecords,

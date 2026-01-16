@@ -725,7 +725,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName",
+        select: "_id fullName phone conditions leaseStart leaseEnd rentAmount totalMembers",
       })
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -736,7 +736,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
 
     const rentRecords = await Rent.find({ flat: { $in: flatIds } })
       .sort({ createdAt: -1 })
-      .select("flat rentDueDate totalPayable paymentStatus")
+      .select("flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year")
       .lean();
 
     const rentMap = new Map();
@@ -759,10 +759,21 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        flatStatus: "Occupied",
+        paymentMode: safe(flat.tenant?.conditions?.paymentMode, "Postpaid"), // ✅ Prepaid/Postpaid
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
         floorId: floorMeta?._id || "",
+        // ✅ Additional flat details
+        flatDetails: {
+          areaInSqFt: safe(flat.areaInSqFt, 0),
+          rentAmount: safe(flat.rent, 0),
+          securityDeposit: safe(flat.securityDeposit, 0),
+          maintenanceCharges: safe(flat.maintenanceCharges, 0),
+          membersAllowed: safe(flat.membersAllowed, 1),
+          flatImages: flat.flatImage || [],
+        },
         building: {
           buildingId: flat.building?._id || "",
           buildingName: safe(flat.building?.buildingName),
@@ -774,11 +785,20 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         tenant: {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
+          tenantPhone: safe(flat.tenant?.phone),
+          leaseStart: safe(flat.tenant?.leaseStart),
+          leaseEnd: safe(flat.tenant?.leaseEnd),
+          rentAmount: safe(flat.tenant?.rentAmount, 0),
+          totalMembers: safe(flat.tenant?.totalMembers, 1),
         },
         rent: {
           dueDate: safe(rentInfo?.rentDueDate),
           amount: safe(rentInfo?.totalPayable, 0),
+          totalPaid: safe(rentInfo?.totalPaid, 0),
+          remainingBalance: safe(rentInfo?.remainingBalance, 0),
           paymentStatus: safe(rentInfo?.paymentStatus),
+          month: safe(rentInfo?.month),
+          year: safe(rentInfo?.year, 0),
         },
       };
     });
