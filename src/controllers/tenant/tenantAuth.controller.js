@@ -242,6 +242,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
       // Rent Details - Enhanced with totalLeaseMonths and full rent history
       rentDetails: {
         rentAmount: tenant.rentAmount || 0,
+        maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service Charge
+        totalAmount: (tenant.rentAmount || 0) + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
         rentDueDay: tenant.rentDueDay || 0,
         rentDueDate: tenant.rentDueDay ? new Date(new Date().getFullYear(), new Date().getDate() > tenant.rentDueDay ? new Date().getMonth() + 1 : new Date().getMonth(), tenant.rentDueDay, 23, 59, 59, 999).toISOString() : "",
         rentStatus: tenant.rentStatus || "",
