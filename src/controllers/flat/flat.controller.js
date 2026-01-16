@@ -1388,162 +1388,280 @@ const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. Only tenants can view tolet flats."));
     }
 
-    // Pagination and search
-    const { search = "", page = 1, limit = 10, letter, city, state, flatType, minRent, maxRent } = req.query;
+    // Pagination and filters
+    const {
+      search = "",
+      page = 1,
+      limit = 10,
+      letter,
+      city,
+      state,
+      address,
+      flatType,
+      flatNo,
+      minRent,
+      maxRent,
+      ownerName,
+      ownerPhone,
+      managerName,
+      managerPhone,
+      buildingName,
+      updatedAfter,
+      updatedBefore,
+      sortBy = "toletSince",
+      sortOrder = "desc"
+    } = req.query;
+
     const currentPage = parseInt(page);
     const perPage = parseInt(limit);
     const searchTrimmed = search.trim();
 
-    // Build query for flats with isAvailable: true and tolet: true
-    let flatQuery = {
-      isAvailable: true,
-      tolet: true
+    // ===== HELPER FUNCTIONS =====
+    const normalizeFlatType = (type) => {
+      if (!type) return null;
+      const normalized = type.trim().toUpperCase().replace(/\s+/g, "");
+      const match = normalized.match(/^(\d+)\s*(BHK|RK)$/i);
+      if (match) {
+        return match[2].toUpperCase() === "RK" ? `${match[1]}RK` : `${match[1]} BHK`;
+      }
+      const directMatches = {
+        "1RK": "1RK", "BHK": "BHK", "FLAT": "Flat", "OFFICE": "Office",
+        "SHOP": "Shop", "STALL": "Stall", "RESTAURANT": "Restaurant",
+        "WAREHOUSE": "Warehouse", "HOSPITAL": "Hospital", "FACTORY": "Factory",
+        "COMPANY": "Company", "SHOWROOM": "Showroom", "GARAGE": "Garage",
+        "BASEMENT": "Basement", "CABIN": "Cabin", "VILLA": "Villa", "OTHER": "Other"
+      };
+      return directMatches[normalized] || type.trim();
     };
-    const orConditions = [];
 
-    // Alphabet letter filter (A-Z) - filter by building name
+    const extractBedroomCount = (type) => {
+      if (!type) return null;
+      const match = type.trim().match(/^(\d+)\s*bhk$/i);
+      return match ? parseInt(match[1]) : null;
+    };
+
+    // ===== BUILD BASE FLAT QUERY =====
+    let flatQuery = { isAvailable: true, tolet: true };
+    let buildingQuery = {};
+
+    // ===== PARALLEL LOOKUP FOR OWNER/MANAGER (if needed) =====
+    const needsOwnerSearch = ownerName?.trim() || ownerPhone?.trim() || searchTrimmed;
+    const needsManagerSearch = managerName?.trim() || managerPhone?.trim() || searchTrimmed;
+
+    // Import Owner model once
+    const { Owner } = await import("../../models/users/Owner.model.js");
+
+    // Run parallel queries for better performance
+    const [ownerResults, managerResults] = await Promise.all([
+      // Owner search (combined name + phone)
+      (needsOwnerSearch && (ownerName?.trim() || ownerPhone?.trim()))
+        ? Owner.find({
+          $or: [
+            ...(ownerName?.trim() ? [{ fullName: { $regex: ownerName.trim(), $options: "i" } }] : []),
+            ...(ownerPhone?.trim() ? [{ phone: { $regex: ownerPhone.trim(), $options: "i" } }] : [])
+          ]
+        }).select("_id").lean()
+        : Promise.resolve(null),
+
+      // Manager search (combined name + phone)
+      (needsManagerSearch && (managerName?.trim() || managerPhone?.trim()))
+        ? Manager.find({
+          $or: [
+            ...(managerName?.trim() ? [{ fullName: { $regex: managerName.trim(), $options: "i" } }] : []),
+            ...(managerPhone?.trim() ? [{ phone: { $regex: managerPhone.trim(), $options: "i" } }] : [])
+          ]
+        }).select("_id").lean()
+        : Promise.resolve(null)
+    ]);
+
+    // ===== BUILDING FILTERS =====
     if (letter?.trim()) {
       const letterChar = letter.trim()[0];
       if (/^[a-z]$/i.test(letterChar)) {
-        const letterRegex = new RegExp(`^${letterChar}`, "i");
-        const letterBuildings = await Building.find({
-          buildingName: { $regex: letterRegex },
-        }).select("_id");
-        const letterBuildingIds = letterBuildings.map((b) => b._id);
-
-        if (!letterBuildingIds.length) {
-          return res.status(200).json(
-            ApiResponse.success(
-              [],
-              "No tolet flats found",
-              {
-                page: currentPage,
-                limit: perPage,
-                total: 0,
-                totalPages: 0,
-              }
-            )
-          );
-        }
-
-        flatQuery.building = { $in: letterBuildingIds };
+        buildingQuery.buildingName = { $regex: new RegExp(`^${letterChar}`, "i") };
       }
     }
+    if (buildingName?.trim()) buildingQuery.buildingName = { $regex: buildingName.trim(), $options: "i" };
+    if (city?.trim()) buildingQuery.buildingCity = { $regex: city.trim(), $options: "i" };
+    if (state?.trim()) buildingQuery.buildingState = { $regex: state.trim(), $options: "i" };
+    if (address?.trim()) buildingQuery.buildingAddress = { $regex: address.trim(), $options: "i" };
+    if (ownerResults?.length) buildingQuery.owner = { $in: ownerResults.map(o => o._id) };
 
-    // City filter
-    if (city?.trim()) {
-      const cityBuildings = await Building.find({
-        buildingCity: { $regex: city.trim(), $options: "i" },
-      }).select("_id");
-      const cityBuildingIds = cityBuildings.map((b) => b._id);
+    // ===== MANAGER FILTER ON FLAT =====
+    if (managerResults?.length) {
+      flatQuery.manager = { $in: managerResults.map(m => m._id) };
+    }
 
-      if (flatQuery.building) {
-        // Combine with letter filter
-        flatQuery.building.$in = flatQuery.building.$in.filter(id =>
-          cityBuildingIds.some(cid => cid.toString() === id.toString())
+    // ===== GET BUILDING IDS IF BUILDING FILTERS EXIST =====
+    if (Object.keys(buildingQuery).length > 0) {
+      const buildings = await Building.find(buildingQuery).select("_id").lean();
+      if (!buildings.length) {
+        return res.status(200).json(
+          ApiResponse.success([], "No tolet flats found", {
+            page: currentPage, limit: perPage, total: 0, totalPages: 0
+          })
         );
-      } else {
-        flatQuery.building = { $in: cityBuildingIds };
       }
+      flatQuery.building = { $in: buildings.map(b => b._id) };
     }
 
-    // State filter
-    if (state?.trim()) {
-      const stateBuildings = await Building.find({
-        buildingState: { $regex: state.trim(), $options: "i" },
-      }).select("_id");
-      const stateBuildingIds = stateBuildings.map((b) => b._id);
+    // ===== FLAT FILTERS =====
+    if (flatNo?.trim()) flatQuery.flatNumber = { $regex: flatNo.trim(), $options: "i" };
 
-      if (flatQuery.building) {
-        flatQuery.building.$in = flatQuery.building.$in.filter(id =>
-          stateBuildingIds.some(sid => sid.toString() === id.toString())
-        );
-      } else {
-        flatQuery.building = { $in: stateBuildingIds };
-      }
-    }
-
-    // Flat type filter
-    if (flatType?.trim()) {
-      flatQuery.flatType = flatType.trim();
-    }
-
-    // Rent range filter
+    // Rent range
     if (minRent || maxRent) {
       flatQuery.rent = {};
       if (minRent) flatQuery.rent.$gte = parseInt(minRent);
       if (maxRent) flatQuery.rent.$lte = parseInt(maxRent);
     }
 
-    // Search in building name or flat number
+    // Date filter
+    if (updatedAfter || updatedBefore) {
+      flatQuery.updatedAt = {};
+      if (updatedAfter) flatQuery.updatedAt.$gte = new Date(updatedAfter);
+      if (updatedBefore) flatQuery.updatedAt.$lte = new Date(updatedBefore);
+    }
+
+    // ===== FLAT TYPE FILTER (with bedroom count matching) =====
+    if (flatType?.trim()) {
+      const normalizedType = normalizeFlatType(flatType);
+      const bedroomCount = extractBedroomCount(flatType);
+
+      if (bedroomCount) {
+        const typeConditions = [
+          { flatType: normalizedType },
+          { flatType: "BHK", "layoutDetails.bedroomCount": bedroomCount }
+        ];
+        flatQuery.$or = flatQuery.$or ? [...flatQuery.$or, ...typeConditions] : typeConditions;
+      } else {
+        flatQuery.flatType = normalizedType;
+      }
+    }
+
+    // ===== SEARCH (if provided) =====
     if (searchTrimmed) {
+      const searchConditions = [];
+
+      // Flat field searches
+      searchConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      searchConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+
+      const normalizedSearch = normalizeFlatType(searchTrimmed);
+      if (normalizedSearch) searchConditions.push({ flatType: normalizedSearch });
+
+      // Bedroom count search
+      const bedroomCount = extractBedroomCount(searchTrimmed);
+      if (bedroomCount) {
+        searchConditions.push({ flatType: "BHK", "layoutDetails.bedroomCount": bedroomCount });
+      }
+
+      // Building search (single query with $or)
       const matchedBuildings = await Building.find({
         $or: [
           { buildingName: { $regex: searchTrimmed, $options: "i" } },
           { buildingCity: { $regex: searchTrimmed, $options: "i" } },
+          { buildingState: { $regex: searchTrimmed, $options: "i" } },
           { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
+          { phoneNumber: { $regex: searchTrimmed, $options: "i" } },
+          { buildingOwnerName: { $regex: searchTrimmed, $options: "i" } },
         ]
-      }).select("_id");
+      }).select("_id").lean();
 
-      const buildingIds = matchedBuildings.map(b => b._id);
-
-      if (buildingIds.length) {
-        orConditions.push({ building: { $in: buildingIds } });
+      if (matchedBuildings.length) {
+        searchConditions.push({ building: { $in: matchedBuildings.map(b => b._id) } });
       }
-      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
-      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+
+      // Owner search in search query
+      if (searchTrimmed.length >= 2) {
+        const searchOwners = await Owner.find({
+          $or: [
+            { fullName: { $regex: searchTrimmed, $options: "i" } },
+            { phone: { $regex: searchTrimmed, $options: "i" } }
+          ]
+        }).select("_id").lean();
+
+        if (searchOwners.length) {
+          const ownerBuildings = await Building.find({
+            owner: { $in: searchOwners.map(o => o._id) }
+          }).select("_id").lean();
+          if (ownerBuildings.length) {
+            searchConditions.push({ building: { $in: ownerBuildings.map(b => b._id) } });
+          }
+        }
+
+        // Manager search
+        const searchManagers = await Manager.find({
+          $or: [
+            { fullName: { $regex: searchTrimmed, $options: "i" } },
+            { phone: { $regex: searchTrimmed, $options: "i" } }
+          ]
+        }).select("_id").lean();
+
+        if (searchManagers.length) {
+          searchConditions.push({ manager: { $in: searchManagers.map(m => m._id) } });
+        }
+      }
+
+      // Combine with existing $or or create new
+      if (searchConditions.length) {
+        if (flatQuery.$or) {
+          // AND the existing type filter with search
+          flatQuery.$and = [{ $or: flatQuery.$or }, { $or: searchConditions }];
+          delete flatQuery.$or;
+        } else {
+          flatQuery.$or = searchConditions;
+        }
+      }
     }
 
-    if (orConditions.length) {
-      flatQuery.$or = orConditions;
-    }
+    // ===== SORTING =====
+    const sortOptions = {};
+    const validSortFields = ["rent", "areaInSqFt", "toletSince", "updatedAt", "createdAt"];
+    sortOptions[validSortFields.includes(sortBy) ? sortBy : "toletSince"] = sortOrder === "asc" ? 1 : -1;
 
-    // Get total count for pagination
-    const total = await Flat.countDocuments(flatQuery);
+    // ===== EXECUTE QUERIES (parallel count + fetch) =====
+    const [total, flats] = await Promise.all([
+      Flat.countDocuments(flatQuery),
+      Flat.find(flatQuery)
+        .populate({
+          path: "building",
+          select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode propertyDirection amenities owner managers",
+          populate: [
+            { path: "owner", select: "fullName phone email rehotraID profilePhoto" },
+            { path: "managers", select: "fullName phone email rehotraID profilePhoto" }
+          ]
+        })
+        .populate("owner", "fullName phone email rehotraID profilePhoto")
+        .populate("manager", "fullName phone email rehotraID profilePhoto")
+        .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable updatedAt manager")
+        .sort(sortOptions)
+        .skip((currentPage - 1) * perPage)
+        .limit(perPage)
+        .lean()
+    ]);
+
     const totalPages = Math.ceil(total / perPage);
 
-    // Fetch flats with populated data
-    const flats = await Flat.find(flatQuery)
-      .populate({
-        path: "building",
-        select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode propertyDirection amenities createdAt updatedAt owner",
-        populate: {
-          path: "owner",
-          select: "fullName phone email rehotraID profilePhoto"
-        }
-      })
-      .populate("owner", "fullName phone email rehotraID profilePhoto")
-      .select("_id flatNumber flatType floorLabel floorNumber isAvailable tolet rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable createdAt updatedAt")
-      .sort({ toletSince: -1, updatedAt: -1 })
-      .skip((currentPage - 1) * perPage)
-      .limit(perPage)
-      .lean();
-
-    // Format response with complete flat details
+    // ===== FORMAT RESPONSE =====
     const formattedFlats = flats.map(flat => ({
-      // Flat details
       flatId: flat._id,
       flatNumber: flat.flatNumber,
       flatType: flat.flatType,
       floorLabel: flat.floorLabel,
       floorNumber: flat.floorNumber,
-      isAvailable: flat.isAvailable,
-      tolet: flat.tolet,
       rent: flat.rent,
       securityDeposit: flat.securityDeposit,
       maintenanceCharges: flat.maintenanceCharges || 0,
       totalMonthlyAmount: (flat.rent || 0) + (flat.maintenanceCharges || 0),
-      rentNegotiable: flat.rentNegotiable || false, // ✅ Added negotiable status
+      rentNegotiable: flat.rentNegotiable || false,
       membersAllowed: flat.membersAllowed || 1,
       areaInSqFt: flat.areaInSqFt,
       layoutDetails: flat.layoutDetails,
-      flatImages: flat.flatImage || [], // ✅ Include flat images
+      flatImages: flat.flatImage || [],
       preferences: flat.preferences || {},
       toletSince: flat.toletSince,
-      flatCreatedAt: flat.createdAt,
-      flatUpdatedAt: flat.updatedAt,
-
-      // Building details
+      updatedAt: flat.updatedAt,
+      // Building
       buildingId: flat.building?._id,
       buildingName: flat.building?.buildingName,
       buildingImage: flat.building?.buildingImage,
@@ -1553,35 +1671,35 @@ const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
       buildingPinCode: flat.building?.buildingPinCode,
       propertyDirection: flat.building?.propertyDirection,
       buildingAmenities: flat.building?.amenities || {},
-
-      // Owner details (contact person)
+      // Owner
       ownerId: flat.building?.owner?._id || flat.owner?._id,
       ownerName: flat.building?.owner?.fullName || flat.owner?.fullName,
       ownerPhone: flat.building?.owner?.phone || flat.owner?.phone,
       ownerEmail: flat.building?.owner?.email || flat.owner?.email,
       ownerRehotraID: flat.building?.owner?.rehotraID || flat.owner?.rehotraID,
       ownerProfilePhoto: flat.building?.owner?.profilePhoto || flat.owner?.profilePhoto || "",
+      // Manager
+      managerId: flat.manager?._id || flat.building?.managers?.[0]?._id || null,
+      managerName: flat.manager?.fullName || flat.building?.managers?.[0]?.fullName || "",
+      managerPhone: flat.manager?.phone || flat.building?.managers?.[0]?.phone || "",
+      managerEmail: flat.manager?.email || flat.building?.managers?.[0]?.email || "",
+      managerRehotraID: flat.manager?.rehotraID || flat.building?.managers?.[0]?.rehotraID || "",
+      managerProfilePhoto: flat.manager?.profilePhoto || flat.building?.managers?.[0]?.profilePhoto || "",
     }));
 
     return res.status(200).json(
-      ApiResponse.success(
-        formattedFlats,
-        formattedFlats.length
-          ? "All tolet flats fetched successfully"
-          : "No tolet flats found",
-        {
-          page: currentPage,
-          limit: perPage,
-          total,
-          totalPages,
-        }
-      )
+      ApiResponse.success(formattedFlats, formattedFlats.length ? "All tolet flats fetched successfully" : "No tolet flats found", {
+        page: currentPage,
+        limit: perPage,
+        total,
+        totalPages,
+        sortBy: validSortFields.includes(sortBy) ? sortBy : "toletSince",
+        sortOrder
+      })
     );
   } catch (error) {
     console.error("❌ Error fetching tolet flats for tenant:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch tolet flats", error.message));
+    return res.status(500).json(ApiResponse.error("Failed to fetch tolet flats", error.message));
   }
 });
 
