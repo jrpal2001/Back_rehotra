@@ -10,16 +10,6 @@ export const uploadManagerDocsToS3 = async (req, res, next) => {
   try {
     const uploads = {};
 
-    // 🔍 DEBUG: Log all files received from multer
-    console.log("=== S3 MIDDLEWARE START ===");
-    console.log("📁 Total files received:", req.files?.length || 0);
-    if (req.files && Array.isArray(req.files)) {
-      req.files.forEach((f, i) => {
-        console.log(`📄 File ${i + 1}: fieldname="${f.fieldname}", originalname="${f.originalname}"`);
-      });
-    }
-    console.log("===========================");
-
     // Helper to safely set nested paths like bankDetails.signature or familyDetails[0][familyPhoto]
     const setNestedUpload = (obj, fieldPath, value) => {
       // Convert bracket notation to dot notation: familyDetails[0][familyPhoto] → familyDetails.0.familyPhoto
@@ -57,17 +47,14 @@ export const uploadManagerDocsToS3 = async (req, res, next) => {
 
     // Helper to process one file
     const processFile = async (file, fieldName) => {
-      console.log(`📤 Processing file: ${fieldName} - ${file.originalname}`);
       const ext = path.extname(file.originalname) || "";
       const time = Date.now();
       const safeField = (fieldName || file.fieldname || "file")
-        .replace(/\./g, "_") // ✅ safer S3 key
+        .replace(/\./g, "_")
         .replace(/[^a-zA-Z0-9-_]/g, "_");
 
       const s3Key = `users/manager/${safeField}-${time}${ext}`;
-      console.log(`🔑 S3 Key: ${s3Key}`);
       const { url, key: savedKey } = await putObject(file, s3Key);
-      console.log(`✅ Uploaded to S3: ${url}`);
       const uploaded = { url, key: savedKey, contentType: file.mimetype };
 
       // ✅ Store into nested structure (supports "bankDetails.signature")

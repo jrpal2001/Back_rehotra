@@ -1585,10 +1585,11 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
 
     // 3️⃣ Get tenant details with populated references
     const tenant = await Tenant.findById(user._id)
-      .populate("flat", "flatNumber floorLabel rent securityDeposit")
+      .populate("flat", "flatNumber floorLabel rent securityDeposit maintenanceCharges")
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("owner", "fullName phone rehotraID")
       .populate("manager", "fullName phone rehotraID")
+      .populate("securityDeposit.payments") // ✅ Populate security deposit payment transactions
       .lean();
 
     if (!tenant) {
@@ -1762,6 +1763,23 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         month: requestedMonth || "All Months",
         year: requestedYear,
       },
+      // ✅ Security Deposit (Advance) Details
+      securityDeposit: {
+        totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
+        paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
+        remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
+        paymentStatus: tenant.securityDeposit?.paymentStatus || "Pending",
+        payments: (tenant.securityDeposit?.payments || []).map(payment => ({
+          paymentId: payment._id || "",
+          paymentDate: payment.paymentDate || "",
+          amount: payment.amount || 0,
+          paymentMethod: payment.paymentMethod || "",
+          transactionId: payment.transactionId || "",
+          receivedBy: payment.receivedBy || "",
+          remarks: payment.remarks || "",
+          createdAt: payment.createdAt || "",
+        })),
+      },
       // Yearly payment statistics (shows when viewing all months)
       yearlyStats: !requestedMonth ? {
         year: requestedYear,
@@ -1771,6 +1789,8 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       } : undefined,
       summary: {
         totalBaseRent,
+        maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service charge
+        totalAmount: totalBaseRent + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
         totalExpenses: totalExpensesAmount,
         totalServiceCharges,
         totalPayable,
