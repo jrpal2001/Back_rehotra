@@ -1371,6 +1371,377 @@ const getownertotalflat = asyncHandler(async (req, res) => {
 
 });
 
+/**
+ * @desc    Get all tolet flats for Tenant (public listing)
+ * @route   GET /api/flat/tolet/all
+ * @access  Tenant
+ */
+const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType?.toLowerCase();
+
+    // Allow tenants to access
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only tenants can view tolet flats."));
+    }
+
+    // Pagination and search
+    const { search = "", page = 1, limit = 10, letter, city, state, flatType, minRent, maxRent } = req.query;
+    const currentPage = parseInt(page);
+    const perPage = parseInt(limit);
+    const searchTrimmed = search.trim();
+
+    // Build query for flats with isAvailable: true and tolet: true
+    let flatQuery = {
+      isAvailable: true,
+      tolet: true
+    };
+    const orConditions = [];
+
+    // Alphabet letter filter (A-Z) - filter by building name
+    if (letter?.trim()) {
+      const letterChar = letter.trim()[0];
+      if (/^[a-z]$/i.test(letterChar)) {
+        const letterRegex = new RegExp(`^${letterChar}`, "i");
+        const letterBuildings = await Building.find({
+          buildingName: { $regex: letterRegex },
+        }).select("_id");
+        const letterBuildingIds = letterBuildings.map((b) => b._id);
+
+        if (!letterBuildingIds.length) {
+          return res.status(200).json(
+            ApiResponse.success(
+              [],
+              "No tolet flats found",
+              {
+                page: currentPage,
+                limit: perPage,
+                total: 0,
+                totalPages: 0,
+              }
+            )
+          );
+        }
+
+        flatQuery.building = { $in: letterBuildingIds };
+      }
+    }
+
+    // City filter
+    if (city?.trim()) {
+      const cityBuildings = await Building.find({
+        buildingCity: { $regex: city.trim(), $options: "i" },
+      }).select("_id");
+      const cityBuildingIds = cityBuildings.map((b) => b._id);
+
+      if (flatQuery.building) {
+        // Combine with letter filter
+        flatQuery.building.$in = flatQuery.building.$in.filter(id =>
+          cityBuildingIds.some(cid => cid.toString() === id.toString())
+        );
+      } else {
+        flatQuery.building = { $in: cityBuildingIds };
+      }
+    }
+
+    // State filter
+    if (state?.trim()) {
+      const stateBuildings = await Building.find({
+        buildingState: { $regex: state.trim(), $options: "i" },
+      }).select("_id");
+      const stateBuildingIds = stateBuildings.map((b) => b._id);
+
+      if (flatQuery.building) {
+        flatQuery.building.$in = flatQuery.building.$in.filter(id =>
+          stateBuildingIds.some(sid => sid.toString() === id.toString())
+        );
+      } else {
+        flatQuery.building = { $in: stateBuildingIds };
+      }
+    }
+
+    // Flat type filter
+    if (flatType?.trim()) {
+      flatQuery.flatType = flatType.trim();
+    }
+
+    // Rent range filter
+    if (minRent || maxRent) {
+      flatQuery.rent = {};
+      if (minRent) flatQuery.rent.$gte = parseInt(minRent);
+      if (maxRent) flatQuery.rent.$lte = parseInt(maxRent);
+    }
+
+    // Search in building name or flat number
+    if (searchTrimmed) {
+      const matchedBuildings = await Building.find({
+        $or: [
+          { buildingName: { $regex: searchTrimmed, $options: "i" } },
+          { buildingCity: { $regex: searchTrimmed, $options: "i" } },
+          { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
+        ]
+      }).select("_id");
+
+      const buildingIds = matchedBuildings.map(b => b._id);
+
+      if (buildingIds.length) {
+        orConditions.push({ building: { $in: buildingIds } });
+      }
+      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
+      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+    }
+
+    if (orConditions.length) {
+      flatQuery.$or = orConditions;
+    }
+
+    // Get total count for pagination
+    const total = await Flat.countDocuments(flatQuery);
+    const totalPages = Math.ceil(total / perPage);
+
+    // Fetch flats with populated data
+    const flats = await Flat.find(flatQuery)
+      .populate({
+        path: "building",
+        select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode propertyDirection amenities createdAt updatedAt owner",
+        populate: {
+          path: "owner",
+          select: "fullName phone email rehotraID profilePhoto"
+        }
+      })
+      .populate("owner", "fullName phone email rehotraID profilePhoto")
+      .select("_id flatNumber flatType floorLabel floorNumber isAvailable tolet rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable createdAt updatedAt")
+      .sort({ toletSince: -1, updatedAt: -1 })
+      .skip((currentPage - 1) * perPage)
+      .limit(perPage)
+      .lean();
+
+    // Format response with complete flat details
+    const formattedFlats = flats.map(flat => ({
+      // Flat details
+      flatId: flat._id,
+      flatNumber: flat.flatNumber,
+      flatType: flat.flatType,
+      floorLabel: flat.floorLabel,
+      floorNumber: flat.floorNumber,
+      isAvailable: flat.isAvailable,
+      tolet: flat.tolet,
+      rent: flat.rent,
+      securityDeposit: flat.securityDeposit,
+      maintenanceCharges: flat.maintenanceCharges || 0,
+      totalMonthlyAmount: (flat.rent || 0) + (flat.maintenanceCharges || 0),
+      rentNegotiable: flat.rentNegotiable || false, // ✅ Added negotiable status
+      membersAllowed: flat.membersAllowed || 1,
+      areaInSqFt: flat.areaInSqFt,
+      layoutDetails: flat.layoutDetails,
+      flatImages: flat.flatImage || [], // ✅ Include flat images
+      preferences: flat.preferences || {},
+      toletSince: flat.toletSince,
+      flatCreatedAt: flat.createdAt,
+      flatUpdatedAt: flat.updatedAt,
+
+      // Building details
+      buildingId: flat.building?._id,
+      buildingName: flat.building?.buildingName,
+      buildingImage: flat.building?.buildingImage,
+      buildingAddress: flat.building?.buildingAddress,
+      buildingCity: flat.building?.buildingCity,
+      buildingState: flat.building?.buildingState,
+      buildingPinCode: flat.building?.buildingPinCode,
+      propertyDirection: flat.building?.propertyDirection,
+      buildingAmenities: flat.building?.amenities || {},
+
+      // Owner details (contact person)
+      ownerId: flat.building?.owner?._id || flat.owner?._id,
+      ownerName: flat.building?.owner?.fullName || flat.owner?.fullName,
+      ownerPhone: flat.building?.owner?.phone || flat.owner?.phone,
+      ownerEmail: flat.building?.owner?.email || flat.owner?.email,
+      ownerRehotraID: flat.building?.owner?.rehotraID || flat.owner?.rehotraID,
+      ownerProfilePhoto: flat.building?.owner?.profilePhoto || flat.owner?.profilePhoto || "",
+    }));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        formattedFlats,
+        formattedFlats.length
+          ? "All tolet flats fetched successfully"
+          : "No tolet flats found",
+        {
+          page: currentPage,
+          limit: perPage,
+          total,
+          totalPages,
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching tolet flats for tenant:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tolet flats", error.message));
+  }
+});
+
+/**
+ * @desc    Get complete to-let flat details by flatId for Tenant
+ * @route   GET /api/flat/tolet/details/:flatId
+ * @access  Tenant
+ */
+const getToletFlatDetailsForTenant = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { flatId } = req.params;
+
+    // Allow any authenticated user to access
+    if (!user) {
+      return res
+        .status(401)
+        .json(ApiResponse.error("Unauthorized. Please login to view flat details."));
+    }
+
+    // Validate flatId
+    if (!flatId || !mongoose.Types.ObjectId.isValid(flatId)) {
+      return res.status(400).json(ApiResponse.error("Invalid flat ID"));
+    }
+
+    // Fetch flat with complete details
+    const flat = await Flat.findById(flatId)
+      .populate({
+        path: "building",
+        select: "buildingName buildingImage buildingAddress buildingCity buildingState buildingPinCode buildingLocation buildingLocationImage buildingOwnerName phoneNumber amenities electricity water propertyDirection numberOfFloors totalFlats occupiedFlats vacantFlats createdAt updatedAt owner managers",
+        populate: [
+          {
+            path: "owner",
+            select: "fullName phone email rehotraID profilePhoto address"
+          },
+          {
+            path: "managers",
+            select: "fullName phone email rehotraID profilePhoto address"
+          }
+        ]
+      })
+      .populate("owner", "fullName phone email rehotraID profilePhoto address")
+      .populate("manager", "fullName phone email rehotraID profilePhoto address")
+      .lean();
+
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    // Check if flat is available for to-let
+    if (!flat.isAvailable || !flat.tolet) {
+      return res.status(400).json(ApiResponse.error("This flat is not available for to-let"));
+    }
+
+    // Format response with complete details
+    const response = {
+      // ===== FLAT DETAILS =====
+      flat: {
+        flatId: flat._id,
+        flatNumber: flat.flatNumber,
+        flatType: flat.flatType,
+        floorNumber: flat.floorNumber,
+        floorLabel: flat.floorLabel,
+        areaInSqFt: flat.areaInSqFt,
+        rent: flat.rent,
+        securityDeposit: flat.securityDeposit,
+        maintenanceCharges: flat.maintenanceCharges || 0,
+        totalMonthlyAmount: (flat.rent || 0) + (flat.maintenanceCharges || 0),
+        rentNegotiable: flat.rentNegotiable || false,
+        membersAllowed: flat.membersAllowed || 1,
+        isAvailable: flat.isAvailable,
+        tolet: flat.tolet,
+        toletSince: flat.toletSince,
+        hasVacancy: flat.hasVacancy || false,
+        flatImages: flat.flatImage || [],
+        layoutDetails: flat.layoutDetails || null,
+        preferences: flat.preferences || {},
+        electricity: flat.electricity || {},
+        water: flat.water || {},
+        // Appliances & Amenities
+        appliances: flat.appliances || {},
+        electronics: flat.electronnics || {},
+        kitchenAppliances: flat.kitchenAppliances || {},
+        entertainment: flat.entertainment || {},
+        furnitureItems: flat.furnitureItems || {},
+        decorations: flat.decorations || {},
+        security: flat.security || {},
+        other: flat.other || {},
+        createdAt: flat.createdAt,
+        updatedAt: flat.updatedAt,
+      },
+
+      // ===== BUILDING DETAILS =====
+      building: {
+        buildingId: flat.building?._id,
+        buildingName: flat.building?.buildingName,
+        buildingOwnerName: flat.building?.buildingOwnerName || flat.building?.owner?.fullName || "",
+        phoneNumber: flat.building?.phoneNumber,
+        buildingImage: flat.building?.buildingImage || [],
+        buildingAddress: flat.building?.buildingAddress,
+        buildingCity: flat.building?.buildingCity,
+        buildingState: flat.building?.buildingState,
+        buildingPinCode: flat.building?.buildingPinCode,
+        buildingLocation: flat.building?.buildingLocation || "",
+        buildingLocationImage: flat.building?.buildingLocationImage || "",
+        propertyDirection: flat.building?.propertyDirection || "",
+        numberOfFloors: flat.building?.numberOfFloors || 0,
+        totalFlats: flat.building?.totalFlats || 0,
+        occupiedFlats: flat.building?.occupiedFlats || 0,
+        vacantFlats: flat.building?.vacantFlats || 0,
+        amenities: flat.building?.amenities || {},
+        electricity: flat.building?.electricity || {},
+        water: flat.building?.water || {},
+      },
+
+      // ===== OWNER DETAILS =====
+      owner: {
+        ownerId: flat.building?.owner?._id || flat.owner?._id || "",
+        fullName: flat.building?.owner?.fullName || flat.owner?.fullName || "",
+        phone: flat.building?.owner?.phone || flat.owner?.phone || "",
+        email: flat.building?.owner?.email || flat.owner?.email || "",
+        rehotraID: flat.building?.owner?.rehotraID || flat.owner?.rehotraID || "",
+        profilePhoto: flat.building?.owner?.profilePhoto || flat.owner?.profilePhoto || "",
+        address: flat.building?.owner?.address || flat.owner?.address || "",
+      },
+
+      // ===== MANAGER DETAILS =====
+      manager: flat.manager ? {
+        managerId: flat.manager._id,
+        fullName: flat.manager.fullName || "",
+        phone: flat.manager.phone || "",
+        email: flat.manager.email || "",
+        rehotraID: flat.manager.rehotraID || "",
+        profilePhoto: flat.manager.profilePhoto || "",
+        address: flat.manager.address || "",
+      } : (flat.building?.managers?.length > 0 ? {
+        managerId: flat.building.managers[0]._id,
+        fullName: flat.building.managers[0].fullName || "",
+        phone: flat.building.managers[0].phone || "",
+        email: flat.building.managers[0].email || "",
+        rehotraID: flat.building.managers[0].rehotraID || "",
+        profilePhoto: flat.building.managers[0].profilePhoto || "",
+        address: flat.building.managers[0].address || "",
+      } : null),
+    };
+
+    return res.status(200).json(
+      ApiResponse.success(
+        response,
+        "Flat details fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching flat details for tenant:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flat details", error.message));
+  }
+});
+
 export const flatController = {
   getFlatTypes,
   createFlat,
@@ -1384,4 +1755,6 @@ export const flatController = {
   getDashboardAllFlats,
   getManagerDashboardFlats,
   getownertotalflat,
+  getAllToletFlatsForTenant,
+  getToletFlatDetailsForTenant, // ✅ NEW
 };

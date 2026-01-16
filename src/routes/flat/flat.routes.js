@@ -33,6 +33,8 @@ router.get('/getVacantFlats/:buildingId', commonController.getVacantFlats);
 router.get('/details/:flatId', flatController.getFlatDetailsWithHistory);
 router.patch("/tolet/:id", verifyJWT, upload.any(), uploadManagerDocsToS3, flatController.toletFlat);
 router.get("/dashboard/tolet", verifyJWT, flatController.getdashboardtolet);
+router.get("/tolet/all", flatController.getAllToletFlatsForTenant); // Tenant can view all to-let flats
+router.get("/tolet/details/:flatId", flatController.getToletFlatDetailsForTenant); // ✅ NEW - Tenant can view complete flat details
 router.get("/:id", verifyJWT, flatController.getFlatById);
 
 
