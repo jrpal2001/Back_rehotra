@@ -56,6 +56,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
       .sort({ year: -1, createdAt: -1 }) // Most recent first
       .lean();
 
+    // ✅ Get current rent status from the latest ACTIVE rent record (most accurate source)
+    // This ensures tenant module shows the same status as owner module
+    const latestActiveRent = rentRecords.find(rent => rent.status === "Active") || rentRecords[0];
+    const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
+
     // Format rent records for response
     const formattedRentRecords = rentRecords.map((rent) => ({
       rentId: rent._id || "",
@@ -246,7 +251,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         totalAmount: (tenant.rentAmount || 0) + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
         rentDueDay: tenant.rentDueDay || 0,
         rentDueDate: tenant.rentDueDay ? new Date(new Date().getFullYear(), new Date().getDate() > tenant.rentDueDay ? new Date().getMonth() + 1 : new Date().getMonth(), tenant.rentDueDay, 23, 59, 59, 999).toISOString() : "",
-        rentStatus: tenant.rentStatus || "",
+        rentStatus: currentRentStatus,  // ✅ Use latest rent record's status (not stale tenant.rentStatus)
         leaseStart: tenant.leaseStart || "",
         leaseEnd: tenant.leaseEnd || "",
         totalLeaseMonths: totalLeaseMonths,
