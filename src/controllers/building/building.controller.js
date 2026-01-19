@@ -1072,21 +1072,33 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
       {
         $addFields: {
           totalFlats: { $size: "$flats" },
+          // A flat is occupied if isAvailable=false OR tenant is assigned (handles bachelor flats with hasVacancy=true)
           occupiedFlats: {
             $size: {
               $filter: {
                 input: "$flats",
                 as: "flat",
-                cond: { $eq: ["$$flat.isAvailable", false] }
+                cond: {
+                  $or: [
+                    { $eq: ["$$flat.isAvailable", false] },
+                    { $ne: ["$$flat.tenant", null] }
+                  ]
+                }
               }
             }
           },
+          // A flat is vacant only if isAvailable=true AND no tenant is assigned
           vacantFlats: {
             $size: {
               $filter: {
                 input: "$flats",
                 as: "flat",
-                cond: { $eq: ["$$flat.isAvailable", true] }
+                cond: {
+                  $and: [
+                    { $eq: ["$$flat.isAvailable", true] },
+                    { $eq: ["$$flat.tenant", null] }
+                  ]
+                }
               }
             }
           },
