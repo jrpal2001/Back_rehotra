@@ -71,7 +71,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
       rentDueDate: rent.rentDueDate || "",
       baseRent: rent.baseRent || 0,
       previousBalance: rent.previousBalance || 0,
-      expenses: rent.expenses || 0,
+      maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
+      expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
       totalPayable: rent.totalPayable || 0,
       totalPaid: rent.totalPaid || 0,
       remainingBalance: rent.remainingBalance || 0,

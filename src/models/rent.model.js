@@ -31,8 +31,9 @@ const rentSchema = new Schema(
     // 💰 Rent details
     baseRent: { type: Number, required: true },
     previousBalance: { type: Number, default: 0 },
-    expenses: { type: Number, default: 0 },
-    totalPayable: { type: Number, default: 0 },
+    maintenanceCharges: { type: Number, default: 0 }, // From Flat.maintenanceCharges (separate)
+    expenses: { type: Number, default: 0 }, // Only from FlatExpense with addEveryMonth: true
+    totalPayable: { type: Number, default: 0 }, // baseRent + previousBalance + maintenanceCharges + expenses
 
     // 📅 Payment tracking
     totalPaid: { type: Number, default: 0 },
@@ -75,8 +76,8 @@ rentSchema.index({ status: 1 }); // For filtering active rents
 //
 rentSchema.pre("save", function (next) {
   try {
-    // Calculate total payable (base + previous + expenses)
-    this.totalPayable = this.baseRent + this.previousBalance + this.expenses;
+    // Calculate total payable (base + previous + maintenanceCharges + expenses)
+    this.totalPayable = this.baseRent + this.previousBalance + (this.maintenanceCharges || 0) + this.expenses;
 
     // Remaining balance logic
     this.remainingBalance = Math.max(0, this.totalPayable - this.totalPaid);

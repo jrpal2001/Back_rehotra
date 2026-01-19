@@ -1978,41 +1978,116 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       .populate("building", "buildingName buildingAddress")
       .sort({ createdAt: -1 });
 
-    // Get current rent period for context
+    // Get current rent and determine target period
     const currentRent = await Rent.findOne({ flat: flatId })
       .sort({ createdAt: -1 })
-      .select("periodStart periodEnd paymentStatus")
+      .select("rentStartDate rentEndDate paymentStatus month year")
       .lean();
+
+    // ✅ Determine which period to show expenses for
+    // If current rent is paid, show NEXT month expenses
+    let targetPeriodStart = null;
+    let targetPeriodEnd = null;
+    let targetPeriodInfo = null;
+    let showingNextMonth = false;
+
+    if (currentRent) {
+      const currentRentStart = new Date(currentRent.rentStartDate);
+      const currentRentEnd = new Date(currentRent.rentEndDate);
+
+      if (currentRent.paymentStatus === "Paid") {
+        // ✅ Current rent is paid - show NEXT month expenses
+        showingNextMonth = true;
+
+        // Calculate next month period
+        const nextRent = await Rent.findOne({
+          flat: flatId,
+          rentStartDate: { $gt: currentRent.rentEndDate }
+        }).sort({ rentStartDate: 1 }).lean();
+
+        if (nextRent) {
+          targetPeriodStart = new Date(nextRent.rentStartDate);
+          targetPeriodEnd = new Date(nextRent.rentEndDate);
+          targetPeriodInfo = {
+            month: nextRent.month,
+            year: nextRent.year,
+            periodStart: targetPeriodStart,
+            periodEnd: targetPeriodEnd,
+            status: nextRent.paymentStatus,
+            message: "Current month rent is paid. Showing next month's expenses."
+          };
+        } else {
+          // No next rent created yet, calculate next period manually
+          const nextMonthStart = new Date(currentRentEnd);
+          nextMonthStart.setDate(nextMonthStart.getDate() + 1);
+          nextMonthStart.setHours(0, 0, 0, 0);
+
+          const nextMonthEnd = new Date(nextMonthStart);
+          nextMonthEnd.setMonth(nextMonthEnd.getMonth() + 1);
+          nextMonthEnd.setDate(nextMonthEnd.getDate() - 1);
+          nextMonthEnd.setHours(23, 59, 59, 999);
+
+          targetPeriodStart = nextMonthStart;
+          targetPeriodEnd = nextMonthEnd;
+          targetPeriodInfo = {
+            month: nextMonthStart.toLocaleDateString('en-IN', { month: 'long' }),
+            year: nextMonthStart.getFullYear(),
+            periodStart: targetPeriodStart,
+            periodEnd: targetPeriodEnd,
+            status: "Pending",
+            message: "Current month rent is paid. Showing next month's expenses (rent not yet generated)."
+          };
+        }
+      } else {
+        // Current rent is pending/partial - show current month expenses
+        targetPeriodStart = currentRentStart;
+        targetPeriodEnd = currentRentEnd;
+        targetPeriodInfo = {
+          month: currentRent.month,
+          year: currentRent.year,
+          periodStart: targetPeriodStart,
+          periodEnd: targetPeriodEnd,
+          status: currentRent.paymentStatus,
+          message: "Showing current month's expenses."
+        };
+      }
+    }
 
     // Get all rent records to check which months are paid
     const allRents = await Rent.find({ flat: flatId })
-      .select("periodStart periodEnd paymentStatus")
+      .select("rentStartDate rentEndDate paymentStatus")
       .lean();
 
     // Create a map of paid months (month-year -> isPaid)
     const paidMonths = new Map();
     allRents.forEach(rent => {
       if (rent.paymentStatus === "Paid") {
-        const monthYear = new Date(rent.periodStart).toISOString().slice(0, 7); // "2026-01"
+        const monthYear = new Date(rent.rentStartDate).toISOString().slice(0, 7); // "2026-01"
         paidMonths.set(monthYear, true);
       }
     });
 
-    // Filter expenses: 
-    // - Keep all recurring expenses
-    // - Keep one-time expenses only if their month is NOT fully paid
+    // ✅ Filter expenses based on target period
     const filteredExpenses = expenses.filter(exp => {
+      const expenseDate = new Date(exp.expenseDate || exp.createdAt);
+      expenseDate.setHours(0, 0, 0, 0);
+      const expenseMonthYear = expenseDate.toISOString().slice(0, 7);
+
       // Always show recurring expenses
       if (exp.addEveryMonth) {
         return true;
       }
 
-      // For one-time expenses, check if that month's rent is paid
-      const expenseDate = new Date(exp.expenseDate || exp.createdAt);
-      const expenseMonthYear = expenseDate.toISOString().slice(0, 7);
-
-      // If this month is paid, don't show one-time expense
-      return !paidMonths.has(expenseMonthYear);
+      // For one-time expenses:
+      // 1. If showing next month (current rent paid), only show expenses for next month period
+      // 2. If showing current month, only show unpaid month expenses
+      if (showingNextMonth && targetPeriodStart && targetPeriodEnd) {
+        // Check if expense date is within the target (next) period
+        return expenseDate >= targetPeriodStart && expenseDate <= targetPeriodEnd;
+      } else {
+        // Standard logic: hide one-time expenses from paid months
+        return !paidMonths.has(expenseMonthYear);
+      }
     });
 
     // Format expenses with date/month information
@@ -2073,11 +2148,8 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       ApiResponse.success(
         {
           expenses: formattedExpenses,
-          currentRentPeriod: currentRent ? {
-            periodStart: currentRent.periodStart,
-            periodEnd: currentRent.periodEnd,
-            paymentStatus: currentRent.paymentStatus,
-          } : null,
+          targetPeriod: targetPeriodInfo, // ✅ Shows which period expenses are for
+          showingNextMonth: showingNextMonth, // ✅ Flag to indicate if showing next month
           summary: {
             totalExpenses,
             includedInRent,
@@ -2088,7 +2160,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
             hiddenPaidExpenses: hiddenExpensesCount, // One-time expenses hidden because rent was paid
           },
         },
-        "Flat expenses retrieved successfully"
+        targetPeriodInfo?.message || "Flat expenses retrieved successfully"
       )
     );
   } catch (error) {

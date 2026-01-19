@@ -149,12 +149,17 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       addEveryMonth: true,
     }).lean();
 
-    const totalExpenses = recurringExpenses.reduce(
+    // ✅ Sum of recurring FlatExpenses only
+    const flatExpenseTotal = recurringExpenses.reduce(
       (sum, exp) => sum + (exp.amount || 0),
       0
     );
 
-    const totalPayable = tenant.rentAmount + totalExpenses;
+    // ✅ Get maintenanceCharges from Flat model (kept separate)
+    const maintenanceCharges = flatDoc?.maintenanceCharges || 0;
+
+    // ✅ totalPayable = baseRent + maintenanceCharges + expenses
+    const totalPayable = tenant.rentAmount + maintenanceCharges + flatExpenseTotal;
 
     rent = await Rent.create({
       tenant: tenant._id,
@@ -168,9 +173,10 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       ...period,
       baseRent: tenant.rentAmount,
       previousBalance: 0,
-      expenses: totalExpenses, // Auto-populated from FlatExpense
+      maintenanceCharges: maintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
+      expenses: flatExpenseTotal, // ✅ Separate: Only from FlatExpense with addEveryMonth: true
       totalPaid: 0,
-      totalPayable: totalPayable, // baseRent + expenses
+      totalPayable: totalPayable, // baseRent + maintenanceCharges + expenses
       remainingBalance: totalPayable,
       paymentStatus: "Pending",
       status: "Active",
@@ -427,13 +433,18 @@ export const generateNextMonthRent = async (req, res) => {
       addEveryMonth: true,
     }).lean();
 
-    const totalExpenses = recurringExpenses.reduce(
+    // ✅ Sum of recurring FlatExpenses only
+    const flatExpenseTotal = recurringExpenses.reduce(
       (sum, exp) => sum + (exp.amount || 0),
       0
     );
 
+    // ✅ Get maintenanceCharges from Flat model (kept separate)
+    const maintenanceCharges = flatDoc?.maintenanceCharges || 0;
+
     // ✅ Create next month rent
-    const totalPayable = adjustedBaseRent + previousBalance + totalExpenses;
+    // totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
+    const totalPayable = adjustedBaseRent + previousBalance + maintenanceCharges + flatExpenseTotal;
     const initialTotalPaid = Math.min(totalAdvance, totalPayable); // Apply advance to this rent
     const initialRemainingBalance = totalPayable - initialTotalPaid;
 
@@ -449,9 +460,10 @@ export const generateNextMonthRent = async (req, res) => {
       ...nextPeriod,
       baseRent: adjustedBaseRent,
       previousBalance,
-      expenses: totalExpenses, // Auto-populated from FlatExpense
+      maintenanceCharges: maintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
+      expenses: flatExpenseTotal, // ✅ Separate: Only from FlatExpense with addEveryMonth: true
       totalPaid: initialTotalPaid, // Apply advance payment
-      totalPayable,
+      totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
       remainingBalance: initialRemainingBalance,
       paymentStatus: initialRemainingBalance <= 0 ? "Paid" : (initialTotalPaid > 0 ? "Partially Paid" : "Pending"),
       status: "Active",

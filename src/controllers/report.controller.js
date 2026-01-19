@@ -610,7 +610,8 @@ const rentdetails = asyncHandler(async (req, res) => {
       managerRehotraId: rent.manager?.rehotraID || managerInfo?.rehotraID || null,
       flatNumber: rent.flat?.flatNumber || null,
       baseRent: rent.baseRent,
-      expenses: rent.expenses || 0,
+      maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
+      expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
       totalAmount: rent.totalPayable,
       totalPaid: rent.totalPaid,
       remainingAmount: rent.remainingBalance,
@@ -782,7 +783,8 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
           floorLabel: rent.flat?.floorLabel || null,
           flatType: rent.flat?.flatType || null,
           baseRent: rent.baseRent || rent.rentAmount || 0,
-          expenses: rent.expenses || 0,
+          maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
+          expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
           totalAmount: rent.totalPayable || 0,
           totalPaid: rent.totalPaid || 0,
           remainingAmount: rent.remainingBalance || 0,
@@ -1512,7 +1514,8 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
       managerRehotraId: rent.manager?.rehotraID || managerInfo?.rehotraID || null,
       flatNumber: rent.flat?.flatNumber || null,
       baseRent: rent.baseRent,
-      expenses: rent.expenses || 0,
+      maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
+      expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
       totalAmount: rent.totalPayable,
       totalPaid: rent.totalPaid,
       remainingAmount: rent.remainingBalance,
