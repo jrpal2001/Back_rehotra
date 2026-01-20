@@ -708,7 +708,6 @@ const allWithDistance = asyncHandler(async (req, res) => {
     [totalBuildings, buildingSales] = await Promise.all([
       BuildingSale.countDocuments(buildingSearchFilter),
       BuildingSale.find(buildingSearchFilter)
-        .populate("owner", "fullName phone email rehotraID profilePhoto")
         .sort(sortOptions)
         .skip(skip)
         .limit(limit)
@@ -728,10 +727,7 @@ const allWithDistance = asyncHandler(async (req, res) => {
         ...property,
         type: "Building Sale",
         distanceKm,
-        ownerName: property.owner?.fullName || "Unknown Owner",
-        ownerPhone: property.owner?.phone || null,
-        ownerProfilePhoto: property.owner?.profilePhoto || null,
-        ownerRehotraID: property.owner?.rehotraID || null,
+        // Use existing ownerName/ownerPhone fields (not a reference to Owner model)
       };
     });
   }
@@ -741,7 +737,6 @@ const allWithDistance = asyncHandler(async (req, res) => {
     [totalLands, landSales] = await Promise.all([
       LandSell.countDocuments(landSearchFilter),
       LandSell.find(landSearchFilter)
-        .populate("owner", "fullName phone email rehotraID profilePhoto")
         .sort(sortOptions)
         .skip(skip)
         .limit(limit)
@@ -761,10 +756,7 @@ const allWithDistance = asyncHandler(async (req, res) => {
         ...property,
         type: "Land Sale",
         distanceKm,
-        ownerName: property.owner?.fullName || "Unknown Owner",
-        ownerPhone: property.owner?.phone || null,
-        ownerProfilePhoto: property.owner?.profilePhoto || null,
-        ownerRehotraID: property.owner?.rehotraID || null,
+        // Use existing ownerName/ownerPhone fields (not a reference to Owner model)
       };
     });
   }
