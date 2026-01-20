@@ -1409,7 +1409,35 @@ const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
       updatedAfter,
       updatedBefore,
       sortBy = "toletSince",
-      sortOrder = "desc"
+      sortOrder = "desc",
+      // Preferences filters
+      preferenceVegetarian,
+      preferenceNonVegetarian,
+      preferenceVegan,
+      preferenceBachelor,
+      preferenceFamily,
+      // Amenities filters (all 21)
+      amenityGatedSecurity,
+      amenityLift,
+      amenityPowerBackup,
+      amenityCarParking,
+      amenityBikeParking,
+      amenityWater24x7,
+      amenityCCTV,
+      amenityWasteDisposal,
+      amenityMaintenanceStaff,
+      amenitySolarHeater,
+      amenitySolarPanel,
+      amenityRainWaterHarvesting,
+      amenityKidsPlayArea,
+      amenityPetFriendly,
+      amenityGym,
+      amenityGarden,
+      amenityCommunityHall,
+      amenityVisitorParking,
+      amenityHospitalNearby,
+      amenityMarketNearby,
+      amenitySchoolNearby
     } = req.query;
 
     const currentPage = parseInt(page);
@@ -1487,10 +1515,40 @@ const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
     if (address?.trim()) buildingQuery.buildingAddress = { $regex: address.trim(), $options: "i" };
     if (ownerResults?.length) buildingQuery.owner = { $in: ownerResults.map(o => o._id) };
 
+    // ===== AMENITIES FILTERS (Building level - all 21) =====
+    if (amenityGatedSecurity === "true") buildingQuery["amenities.gatedSecurity"] = true;
+    if (amenityLift === "true") buildingQuery["amenities.lift"] = true;
+    if (amenityPowerBackup === "true") buildingQuery["amenities.powerBackup"] = true;
+    if (amenityCarParking === "true") buildingQuery["amenities.carParking"] = true;
+    if (amenityBikeParking === "true") buildingQuery["amenities.bikeParking"] = true;
+    if (amenityWater24x7 === "true") buildingQuery["amenities.water24x7"] = true;
+    if (amenityCCTV === "true") buildingQuery["amenities.cctv"] = true;
+    if (amenityWasteDisposal === "true") buildingQuery["amenities.wasteDisposal"] = true;
+    if (amenityMaintenanceStaff === "true") buildingQuery["amenities.maintenanceStaff"] = true;
+    if (amenitySolarHeater === "true") buildingQuery["amenities.solarHeater"] = true;
+    if (amenitySolarPanel === "true") buildingQuery["amenities.solarPanel"] = true;
+    if (amenityRainWaterHarvesting === "true") buildingQuery["amenities.rainWaterHarvesting"] = true;
+    if (amenityKidsPlayArea === "true") buildingQuery["amenities.kidsPlayArea"] = true;
+    if (amenityPetFriendly === "true") buildingQuery["amenities.petFriendly"] = true;
+    if (amenityGym === "true") buildingQuery["amenities.gym"] = true;
+    if (amenityGarden === "true") buildingQuery["amenities.garden"] = true;
+    if (amenityCommunityHall === "true") buildingQuery["amenities.communityHall"] = true;
+    if (amenityVisitorParking === "true") buildingQuery["amenities.visitorParking"] = true;
+    if (amenityHospitalNearby === "true") buildingQuery["amenities.hospitalNearby"] = true;
+    if (amenityMarketNearby === "true") buildingQuery["amenities.marketNearby"] = true;
+    if (amenitySchoolNearby === "true") buildingQuery["amenities.schoolNearby"] = true;
+
     // ===== MANAGER FILTER ON FLAT =====
     if (managerResults?.length) {
       flatQuery.manager = { $in: managerResults.map(m => m._id) };
     }
+
+    // ===== PREFERENCES FILTERS (Flat level) =====
+    if (preferenceVegetarian === "true") flatQuery["preferences.food.vegetarian"] = true;
+    if (preferenceNonVegetarian === "true") flatQuery["preferences.food.nonVegetarian"] = true;
+    if (preferenceVegan === "true") flatQuery["preferences.food.vegan"] = true;
+    if (preferenceBachelor === "true") flatQuery["preferences.maritalStatus.Bachelor"] = true;
+    if (preferenceFamily === "true") flatQuery["preferences.maritalStatus.Family"] = true;
 
     // ===== GET BUILDING IDS IF BUILDING FILTERS EXIST =====
     if (Object.keys(buildingQuery).length > 0) {

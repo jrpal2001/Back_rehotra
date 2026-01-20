@@ -6,6 +6,7 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import MessageModel from "../../models/Message.model.js";
 import Rent from "../../models/rent.model.js";
+import FlatExpense from "../../models/flatExpense.model.js";
 import { notifyMaintenanceRequest } from "../../services/notification.service.js";
 
 
@@ -55,6 +56,19 @@ const tenantProfile = asyncHandler(async (req, res) => {
       .populate("payments", "paymentDate amount paymentMethod transactionId receivedBy carryForwardAmount remarks createdAt")
       .sort({ year: -1, createdAt: -1 }) // Most recent first
       .lean();
+
+    // ✅ Fetch all flat expenses for this tenant (recurring monthly expenses)
+    const flatExpenses = await FlatExpense.find({
+      tenant: tenant._id,
+      flat: tenant.flat?._id
+    })
+      .select("serviceType amount includeInRent addEveryMonth remark expenseDate createdBy createdAt")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // ✅ Separate recurring (monthly) expenses from one-time expenses
+    const recurringExpenses = flatExpenses.filter(exp => exp.addEveryMonth === true);
+    const oneTimeExpenses = flatExpenses.filter(exp => exp.addEveryMonth === false);
 
     // ✅ Get current rent status from the latest ACTIVE rent record (most accurate source)
     // This ensures tenant module shows the same status as owner module
@@ -271,6 +285,49 @@ const tenantProfile = asyncHandler(async (req, res) => {
             receivedBy: payment.receivedBy || "",
             remarks: payment.remarks || "",
             createdAt: payment.createdAt || "",
+          })),
+        },
+        // ✅ Expenses Breakdown - Detailed list from FlatExpense model
+        expensesBreakdown: {
+          // Total expenses from recurring monthly expenses
+          totalMonthlyExpenses: recurringExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0),
+          totalOneTimeExpenses: oneTimeExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0),
+          totalExpensesCount: flatExpenses.length,
+          // Recurring monthly expenses (addEveryMonth: true)
+          recurringExpenses: recurringExpenses.map(exp => ({
+            expenseId: exp._id || "",
+            serviceType: exp.serviceType || "",
+            amount: exp.amount || 0,
+            includeInRent: exp.includeInRent ?? true,
+            addEveryMonth: exp.addEveryMonth || false,
+            remark: exp.remark || "",
+            expenseDate: exp.expenseDate || "",
+            createdBy: exp.createdBy || "",
+            createdAt: exp.createdAt || "",
+          })),
+          // One-time expenses (addEveryMonth: false)
+          oneTimeExpenses: oneTimeExpenses.map(exp => ({
+            expenseId: exp._id || "",
+            serviceType: exp.serviceType || "",
+            amount: exp.amount || 0,
+            includeInRent: exp.includeInRent ?? true,
+            addEveryMonth: exp.addEveryMonth || false,
+            remark: exp.remark || "",
+            expenseDate: exp.expenseDate || "",
+            createdBy: exp.createdBy || "",
+            createdAt: exp.createdAt || "",
+          })),
+          // All expenses combined
+          allExpenses: flatExpenses.map(exp => ({
+            expenseId: exp._id || "",
+            serviceType: exp.serviceType || "",
+            amount: exp.amount || 0,
+            includeInRent: exp.includeInRent ?? true,
+            addEveryMonth: exp.addEveryMonth || false,
+            remark: exp.remark || "",
+            expenseDate: exp.expenseDate || "",
+            createdBy: exp.createdBy || "",
+            createdAt: exp.createdAt || "",
           })),
         },
         // Full rent history with all records

@@ -9,6 +9,10 @@ const landSellSchema = new Schema(
       ref: "User",
       required: true,
     },
+    listedByRole: {
+      type: String,
+      enum: ["Owner", "Tenant"],
+    },
 
     // 🏡 Land Basic Info
     propertyName: { type: String, required: true },

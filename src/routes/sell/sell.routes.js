@@ -58,5 +58,8 @@ router.get(
 // GET my listed properties (buildings & lands)
 router.get("/my-listings", verifyJWT, sell.getMyListedProperties);
 
+// GET all properties for Owner (ToLet from other owners + All Building/Land Sales)
+router.get("/all-for-owner", verifyJWT, sell.getAllPropertiesForOwner);
+
 
 export default router;
