@@ -459,10 +459,62 @@ const allWithDistance = asyncHandler(async (req, res) => {
   const limit = parseInt(req.query.limit) || 10;
   const skip = (page - 1) * limit;
   const search = req.query.search?.trim() || "";
+  const sortBy = req.query.sortBy?.trim() || "createdAt";
+  const sortOrder = req.query.sortOrder === "asc" ? 1 : -1;
 
-  // Location from query params (optional)
+  // Location from query params (optional) for distance calculation
   const latitude = parseFloat(req.query.latitude) || null;
   const longitude = parseFloat(req.query.longitude) || null;
+
+  // Common filters
+  const city = req.query.city?.trim() || "";
+  const state = req.query.state?.trim() || "";
+  const listingType = req.query.listingType?.trim() || "All"; // "All", "Land", "Building"
+
+  // ===== LAND SALE FILTERS =====
+  const landPropertyType = req.query.landPropertyType?.trim() || "";
+  const landMinPrice = parseInt(req.query.landMinPrice) || null;
+  const landMaxPrice = parseInt(req.query.landMaxPrice) || null;
+  const landMinArea = parseInt(req.query.landMinArea) || null;
+  const landMaxArea = parseInt(req.query.landMaxArea) || null;
+  const landDirection = req.query.landDirection?.trim() || "";
+  const landStatus = req.query.landStatus?.trim() || "";
+  const landMinLength = parseInt(req.query.landMinLength) || null;
+  const landMaxLength = parseInt(req.query.landMaxLength) || null;
+  const landMinWidth = parseInt(req.query.landMinWidth) || null;
+  const landMaxWidth = parseInt(req.query.landMaxWidth) || null;
+  const landMinPricePerSqft = parseInt(req.query.landMinPricePerSqft) || null;
+  const landMaxPricePerSqft = parseInt(req.query.landMaxPricePerSqft) || null;
+  const landListedByRole = req.query.landListedByRole?.trim() || "";
+
+  // ===== BUILDING SALE FILTERS =====
+  const buildingPropertyType = req.query.buildingPropertyType?.trim() || "";
+  const buildingMinPrice = parseInt(req.query.buildingMinPrice) || null;
+  const buildingMaxPrice = parseInt(req.query.buildingMaxPrice) || null;
+  const buildingFurnishing = req.query.buildingFurnishing?.trim() || "";
+  const buildingDirection = req.query.buildingDirection?.trim() || "";
+  const buildingStatus = req.query.buildingStatus?.trim() || "";
+  const buildingMinCarpetArea = parseInt(req.query.buildingMinCarpetArea) || null;
+  const buildingMaxCarpetArea = parseInt(req.query.buildingMaxCarpetArea) || null;
+  const buildingMinBuiltUpArea = parseInt(req.query.buildingMinBuiltUpArea) || null;
+  const buildingMaxBuiltUpArea = parseInt(req.query.buildingMaxBuiltUpArea) || null;
+  const buildingMinLength = parseInt(req.query.buildingMinLength) || null;
+  const buildingMaxLength = parseInt(req.query.buildingMaxLength) || null;
+  const buildingMinWidth = parseInt(req.query.buildingMinWidth) || null;
+  const buildingMaxWidth = parseInt(req.query.buildingMaxWidth) || null;
+  const buildingListedByRole = req.query.buildingListedByRole?.trim() || "";
+
+  // Building Amenities filters (10 supported by PropertySale model)
+  const amenityGatedSecurity = req.query.amenityGatedSecurity === "true";
+  const amenityLift = req.query.amenityLift === "true";
+  const amenityPowerBackup = req.query.amenityPowerBackup === "true";
+  const amenityParking = req.query.amenityParking === "true";
+  const amenityGarden = req.query.amenityGarden === "true";
+  const amenityPlayArea = req.query.amenityPlayArea === "true";
+  const amenityGym = req.query.amenityGym === "true";
+  const amenitySwimmingPool = req.query.amenitySwimmingPool === "true";
+  const amenityClubHouse = req.query.amenityClubHouse === "true";
+  const amenitySportsFacility = req.query.amenitySportsFacility === "true";
 
   // Haversine formula to calculate distance in km
   const calculateDistance = (lat1, lon1, lat2, lon2) => {
@@ -493,104 +545,309 @@ const allWithDistance = asyncHandler(async (req, res) => {
     return null;
   };
 
-  // Build search filter for buildings
-  const buildingSearchFilter = search
-    ? {
-      $or: [
-        { buildingName: { $regex: search, $options: "i" } },
-        { city: { $regex: search, $options: "i" } },
-        { state: { $regex: search, $options: "i" } },
-        { address: { $regex: search, $options: "i" } },
-        { pinCode: { $regex: search, $options: "i" } },
-      ],
-    }
-    : {};
+  // ===== BUILD BUILDING SALE QUERY =====
+  let buildingSearchFilter = {};
 
-  // Build search filter for lands
-  const landSearchFilter = search
-    ? {
-      $or: [
-        { propertyName: { $regex: search, $options: "i" } },
-        { city: { $regex: search, $options: "i" } },
-        { state: { $regex: search, $options: "i" } },
-        { address: { $regex: search, $options: "i" } },
-        { pinCode: { $regex: search, $options: "i" } },
-      ],
-    }
-    : {};
+  // Search filter
+  if (search) {
+    buildingSearchFilter.$or = [
+      { buildingName: { $regex: search, $options: "i" } },
+      { city: { $regex: search, $options: "i" } },
+      { state: { $regex: search, $options: "i" } },
+      { address: { $regex: search, $options: "i" } },
+      { pinCode: { $regex: search, $options: "i" } },
+      { ownerName: { $regex: search, $options: "i" } },
+    ];
+  }
 
-  // Count total documents (with search filter)
-  const totalBuildings = await BuildingSale.countDocuments(buildingSearchFilter);
-  const totalLands = await LandSell.countDocuments(landSearchFilter);
+  // Location filters
+  if (city) buildingSearchFilter.city = { $regex: city, $options: "i" };
+  if (state) buildingSearchFilter.state = { $regex: state, $options: "i" };
 
-  // Fetch paginated building sales
-  const buildingSalesRaw = await BuildingSale.find(buildingSearchFilter)
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(limit)
-    .lean();
+  // Property type filter
+  if (buildingPropertyType) buildingSearchFilter.propertyType = buildingPropertyType;
 
-  // Fetch paginated land sales
-  const landSalesRaw = await LandSell.find(landSearchFilter)
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(limit)
-    .lean();
+  // Price range filter
+  if (buildingMinPrice || buildingMaxPrice) {
+    buildingSearchFilter.expectedPrice = {};
+    if (buildingMinPrice) buildingSearchFilter.expectedPrice.$gte = buildingMinPrice;
+    if (buildingMaxPrice) buildingSearchFilter.expectedPrice.$lte = buildingMaxPrice;
+  }
 
-  // Add distance to building sales
-  const buildingSales = buildingSalesRaw.map((property) => {
-    const coords = parseLocation(property.location);
-    let distanceKm = null;
+  // Furnishing filter
+  if (buildingFurnishing) buildingSearchFilter.furnishing = buildingFurnishing;
 
-    if (latitude && longitude && coords) {
-      distanceKm = calculateDistance(
-        latitude,
-        longitude,
-        coords.latitude,
-        coords.longitude
-      );
-    }
+  // Direction filter
+  if (buildingDirection) buildingSearchFilter.propertyDirection = buildingDirection;
 
-    return {
-      ...property,
-      distanceKm,
-    };
-  });
+  // Status filter
+  if (buildingStatus) buildingSearchFilter.propertyStatus = buildingStatus;
 
-  // Add distance to land sales
-  const landSales = landSalesRaw.map((property) => {
-    const coords = parseLocation(property.location);
-    let distanceKm = null;
+  // Carpet area filter
+  if (buildingMinCarpetArea || buildingMaxCarpetArea) {
+    buildingSearchFilter.carpetAreaSqft = {};
+    if (buildingMinCarpetArea) buildingSearchFilter.carpetAreaSqft.$gte = buildingMinCarpetArea;
+    if (buildingMaxCarpetArea) buildingSearchFilter.carpetAreaSqft.$lte = buildingMaxCarpetArea;
+  }
 
-    if (latitude && longitude && coords) {
-      distanceKm = calculateDistance(
-        latitude,
-        longitude,
-        coords.latitude,
-        coords.longitude
-      );
-    }
+  // Built up area filter
+  if (buildingMinBuiltUpArea || buildingMaxBuiltUpArea) {
+    buildingSearchFilter.builtUpAreaSqft = {};
+    if (buildingMinBuiltUpArea) buildingSearchFilter.builtUpAreaSqft.$gte = buildingMinBuiltUpArea;
+    if (buildingMaxBuiltUpArea) buildingSearchFilter.builtUpAreaSqft.$lte = buildingMaxBuiltUpArea;
+  }
 
-    return {
-      ...property,
-      distanceKm,
-    };
-  });
+  // Property length filter
+  if (buildingMinLength || buildingMaxLength) {
+    buildingSearchFilter.propertyLengthFt = {};
+    if (buildingMinLength) buildingSearchFilter.propertyLengthFt.$gte = buildingMinLength;
+    if (buildingMaxLength) buildingSearchFilter.propertyLengthFt.$lte = buildingMaxLength;
+  }
 
+  // Property width filter
+  if (buildingMinWidth || buildingMaxWidth) {
+    buildingSearchFilter.propertyWidthFt = {};
+    if (buildingMinWidth) buildingSearchFilter.propertyWidthFt.$gte = buildingMinWidth;
+    if (buildingMaxWidth) buildingSearchFilter.propertyWidthFt.$lte = buildingMaxWidth;
+  }
+
+  // Listed by role filter
+  if (buildingListedByRole) buildingSearchFilter.listedByRole = buildingListedByRole;
+
+  // Amenities filters (10 supported)
+  if (amenityGatedSecurity) buildingSearchFilter["amenities.gatedSecurity"] = true;
+  if (amenityLift) buildingSearchFilter["amenities.lift"] = true;
+  if (amenityPowerBackup) buildingSearchFilter["amenities.powerBackup"] = true;
+  if (amenityParking) buildingSearchFilter["amenities.parking"] = true;
+  if (amenityGarden) buildingSearchFilter["amenities.garden"] = true;
+  if (amenityPlayArea) buildingSearchFilter["amenities.playArea"] = true;
+  if (amenityGym) buildingSearchFilter["amenities.gym"] = true;
+  if (amenitySwimmingPool) buildingSearchFilter["amenities.swimmingPool"] = true;
+  if (amenityClubHouse) buildingSearchFilter["amenities.clubHouse"] = true;
+  if (amenitySportsFacility) buildingSearchFilter["amenities.sportsFacility"] = true;
+
+  // ===== BUILD LAND SALE QUERY =====
+  let landSearchFilter = {};
+
+  // Search filter
+  if (search) {
+    landSearchFilter.$or = [
+      { propertyName: { $regex: search, $options: "i" } },
+      { city: { $regex: search, $options: "i" } },
+      { state: { $regex: search, $options: "i" } },
+      { address: { $regex: search, $options: "i" } },
+      { pinCode: { $regex: search, $options: "i" } },
+      { ownerName: { $regex: search, $options: "i" } },
+    ];
+  }
+
+  // Location filters
+  if (city) landSearchFilter.city = { $regex: city, $options: "i" };
+  if (state) landSearchFilter.state = { $regex: state, $options: "i" };
+
+  // Property type filter
+  if (landPropertyType) landSearchFilter.propertyType = landPropertyType;
+
+  // Price range filter
+  if (landMinPrice || landMaxPrice) {
+    landSearchFilter.totalPrice = {};
+    if (landMinPrice) landSearchFilter.totalPrice.$gte = landMinPrice;
+    if (landMaxPrice) landSearchFilter.totalPrice.$lte = landMaxPrice;
+  }
+
+  // Area range filter
+  if (landMinArea || landMaxArea) {
+    landSearchFilter.totalAreaSqft = {};
+    if (landMinArea) landSearchFilter.totalAreaSqft.$gte = landMinArea;
+    if (landMaxArea) landSearchFilter.totalAreaSqft.$lte = landMaxArea;
+  }
+
+  // Direction filter
+  if (landDirection) landSearchFilter.propertyDirection = landDirection;
+
+  // Status filter
+  if (landStatus) landSearchFilter.propertyStatus = landStatus;
+
+  // Property length filter
+  if (landMinLength || landMaxLength) {
+    landSearchFilter.propertyLength = {};
+    if (landMinLength) landSearchFilter.propertyLength.$gte = landMinLength;
+    if (landMaxLength) landSearchFilter.propertyLength.$lte = landMaxLength;
+  }
+
+  // Property width filter
+  if (landMinWidth || landMaxWidth) {
+    landSearchFilter.propertyWidth = {};
+    if (landMinWidth) landSearchFilter.propertyWidth.$gte = landMinWidth;
+    if (landMaxWidth) landSearchFilter.propertyWidth.$lte = landMaxWidth;
+  }
+
+  // Price per sqft filter
+  if (landMinPricePerSqft || landMaxPricePerSqft) {
+    landSearchFilter.pricePerSqft = {};
+    if (landMinPricePerSqft) landSearchFilter.pricePerSqft.$gte = landMinPricePerSqft;
+    if (landMaxPricePerSqft) landSearchFilter.pricePerSqft.$lte = landMaxPricePerSqft;
+  }
+
+  // Listed by role filter
+  if (landListedByRole) landSearchFilter.listedByRole = landListedByRole;
+
+  // ===== SORTING =====
+  const sortOptions = {};
+  const validSortFields = ["totalPrice", "expectedPrice", "totalAreaSqft", "createdAt", "updatedAt", "listedDate"];
+  sortOptions[validSortFields.includes(sortBy) ? sortBy : "createdAt"] = sortOrder;
+
+  // ===== DATA FETCHING =====
+  let buildingSales = [];
+  let landSales = [];
+  let totalBuildings = 0;
+  let totalLands = 0;
+
+  // Fetch Building Sales if requested
+  if (listingType === "All" || listingType === "Building") {
+    [totalBuildings, buildingSales] = await Promise.all([
+      BuildingSale.countDocuments(buildingSearchFilter),
+      BuildingSale.find(buildingSearchFilter)
+        .populate("owner", "fullName phone email rehotraID profilePhoto")
+        .sort(sortOptions)
+        .skip(skip)
+        .limit(limit)
+        .lean()
+    ]);
+
+    // Parse location and calculate distance for buildings
+    buildingSales = buildingSales.map((property) => {
+      const coords = parseLocation(property.location);
+      let distanceKm = null;
+
+      if (latitude && longitude && coords) {
+        distanceKm = calculateDistance(latitude, longitude, coords.latitude, coords.longitude);
+      }
+
+      return {
+        ...property,
+        type: "Building Sale",
+        distanceKm,
+        ownerName: property.owner?.fullName || "Unknown Owner",
+        ownerPhone: property.owner?.phone || null,
+        ownerProfilePhoto: property.owner?.profilePhoto || null,
+        ownerRehotraID: property.owner?.rehotraID || null,
+      };
+    });
+  }
+
+  // Fetch Land Sales if requested
+  if (listingType === "All" || listingType === "Land") {
+    [totalLands, landSales] = await Promise.all([
+      LandSell.countDocuments(landSearchFilter),
+      LandSell.find(landSearchFilter)
+        .populate("owner", "fullName phone email rehotraID profilePhoto")
+        .sort(sortOptions)
+        .skip(skip)
+        .limit(limit)
+        .lean()
+    ]);
+
+    // Parse location and calculate distance for lands
+    landSales = landSales.map((property) => {
+      const coords = parseLocation(property.location);
+      let distanceKm = null;
+
+      if (latitude && longitude && coords) {
+        distanceKm = calculateDistance(latitude, longitude, coords.latitude, coords.longitude);
+      }
+
+      return {
+        ...property,
+        type: "Land Sale",
+        distanceKm,
+        ownerName: property.owner?.fullName || "Unknown Owner",
+        ownerPhone: property.owner?.phone || null,
+        ownerProfilePhoto: property.owner?.profilePhoto || null,
+        ownerRehotraID: property.owner?.rehotraID || null,
+      };
+    });
+  }
+
+  // ===== RESPONSE =====
   return res.status(200).json(
     ApiResponse.success(
       {
-        buildingSales,
-        landSales,
-      },
-      "All building & land sale listings fetched successfully",
-      {
-        page,
-        limit,
+        listingType,
         totalBuildings,
         totalLands,
-        totalBuildingPages: Math.ceil(totalBuildings / limit),
-        totalLandPages: Math.ceil(totalLands / limit),
+        buildingSales,
+        landSales,
+        // Combined list for convenience (optional)
+        allProperties: [...buildingSales, ...landSales].sort((a, b) => {
+          // Sort mixed results by createdAt desc if default sort
+          if (sortBy === "createdAt") {
+            return new Date(b.createdAt) - new Date(a.createdAt);
+          }
+          return 0;
+        })
+      },
+      "Properties fetched successfully",
+      {
+        pagination: {
+          page,
+          limit,
+          totalPages: Math.max(
+            Math.ceil(totalBuildings / limit),
+            Math.ceil(totalLands / limit)
+          ), // Approximation for independent pagination lists
+          totalItems: totalBuildings + totalLands,
+        },
+        appliedFilters: {
+          search: search || null,
+          city: city || null,
+          state: state || null,
+          listingType,
+          sortBy,
+          sortOrder: sortOrder === 1 ? "asc" : "desc",
+          // Land filters
+          landPropertyType: landPropertyType || null,
+          landMinPrice: landMinPrice || null,
+          landMaxPrice: landMaxPrice || null,
+          landMinArea: landMinArea || null,
+          landMaxArea: landMaxArea || null,
+          landDirection: landDirection || null,
+          landStatus: landStatus || null,
+          landMinLength: landMinLength || null,
+          landMaxLength: landMaxLength || null,
+          landMinWidth: landMinWidth || null,
+          landMaxWidth: landMaxWidth || null,
+          landMinPricePerSqft: landMinPricePerSqft || null,
+          landMaxPricePerSqft: landMaxPricePerSqft || null,
+          landListedByRole: landListedByRole || null,
+          // Building filters
+          buildingPropertyType: buildingPropertyType || null,
+          buildingMinPrice: buildingMinPrice || null,
+          buildingMaxPrice: buildingMaxPrice || null,
+          buildingFurnishing: buildingFurnishing || null,
+          buildingDirection: buildingDirection || null,
+          buildingStatus: buildingStatus || null,
+          buildingMinCarpetArea: buildingMinCarpetArea || null,
+          buildingMaxCarpetArea: buildingMaxCarpetArea || null,
+          buildingMinBuiltUpArea: buildingMinBuiltUpArea || null,
+          buildingMaxBuiltUpArea: buildingMaxBuiltUpArea || null,
+          buildingMinLength: buildingMinLength || null,
+          buildingMaxLength: buildingMaxLength || null,
+          buildingMinWidth: buildingMinWidth || null,
+          buildingMaxWidth: buildingMaxWidth || null,
+          buildingListedByRole: buildingListedByRole || null,
+          // Amenities filters (10 supported)
+          amenityGatedSecurity: amenityGatedSecurity || null,
+          amenityLift: amenityLift || null,
+          amenityPowerBackup: amenityPowerBackup || null,
+          amenityParking: amenityParking || null,
+          amenityGarden: amenityGarden || null,
+          amenityPlayArea: amenityPlayArea || null,
+          amenityGym: amenityGym || null,
+          amenitySwimmingPool: amenitySwimmingPool || null,
+          amenityClubHouse: amenityClubHouse || null,
+          amenitySportsFacility: amenitySportsFacility || null,
+        }
       }
     )
   );

@@ -135,11 +135,39 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     status: "Active", // Only find active rents
   });
 
-  if (!rent) {
-    // Get flat and building details for denormalization
-    const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
-    const buildingDoc = tenant.building._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+  // Get flat and building details
+  const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
+  const buildingDoc = tenant.building._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
 
+  // ✅ Get current maintenanceCharges from Flat model
+  const currentMaintenanceCharges = flatDoc?.maintenanceCharges || 0;
+
+  if (rent) {
+    // ✅ AUTO-SYNC: Check if flat's maintenanceCharges has changed
+    if (rent.maintenanceCharges !== currentMaintenanceCharges) {
+      console.log(`🔄 Syncing maintenanceCharges: ${rent.maintenanceCharges} → ${currentMaintenanceCharges}`);
+
+      // Calculate the difference
+      const maintenanceDiff = currentMaintenanceCharges - (rent.maintenanceCharges || 0);
+
+      // Update totalPayable and remainingBalance
+      const newTotalPayable = rent.totalPayable + maintenanceDiff;
+      const newRemainingBalance = rent.remainingBalance + maintenanceDiff;
+
+      // Update the rent record
+      rent = await Rent.findByIdAndUpdate(
+        rent._id,
+        {
+          maintenanceCharges: currentMaintenanceCharges,
+          totalPayable: newTotalPayable,
+          remainingBalance: Math.max(0, newRemainingBalance),
+        },
+        { new: true }
+      );
+
+      console.log(`✅ Updated rent ${rent._id}: maintenanceCharges=${currentMaintenanceCharges}, totalPayable=${newTotalPayable}`);
+    }
+  } else {
     // ✅ Calculate recurring expenses for this flat/tenant
     // Get all expenses marked as includeInRent: true AND addEveryMonth: true
     const recurringExpenses = await FlatExpense.find({
@@ -155,11 +183,8 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       0
     );
 
-    // ✅ Get maintenanceCharges from Flat model (kept separate)
-    const maintenanceCharges = flatDoc?.maintenanceCharges || 0;
-
     // ✅ totalPayable = baseRent + maintenanceCharges + expenses
-    const totalPayable = tenant.rentAmount + maintenanceCharges + flatExpenseTotal;
+    const totalPayable = tenant.rentAmount + currentMaintenanceCharges + flatExpenseTotal;
 
     rent = await Rent.create({
       tenant: tenant._id,
@@ -173,7 +198,7 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       ...period,
       baseRent: tenant.rentAmount,
       previousBalance: 0,
-      maintenanceCharges: maintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
+      maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
       expenses: flatExpenseTotal, // ✅ Separate: Only from FlatExpense with addEveryMonth: true
       totalPaid: 0,
       totalPayable: totalPayable, // baseRent + maintenanceCharges + expenses

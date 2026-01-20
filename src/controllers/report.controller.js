@@ -753,10 +753,55 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
 
         // Get rent records with tenant and flat details
         const rentRecords = await Rent.find(rentFilter)
-          .populate("tenant", "fullName profilePhoto rehotraID phone")
-          .populate("flat", "flatNumber floorLabel flatType rent")
+          .populate("tenant", "fullName profilePhoto rehotraID phone securityDeposit")
+          .populate("flat", "flatNumber floorLabel flatType rent securityDeposit")
+          .populate("owner", "fullName rehotraID")
+          .populate("manager", "fullName rehotraID")
           .sort({ createdAt: -1 })
           .lean();
+
+        // Get owner info for this building
+        const buildingOwner = await Owner.findById(building.owner || user._id)
+          .select("fullName rehotraID")
+          .lean();
+
+        // Get manager info for this building (first manager if multiple)
+        let buildingManager = null;
+        if (building.managers?.length > 0) {
+          buildingManager = await Manager.findOne({ _id: { $in: building.managers } })
+            .select("fullName rehotraID")
+            .lean();
+        }
+
+        // Get tenant IDs for security deposit payment history
+        const tenantIds = rentRecords.map(r => r.tenant?._id).filter(Boolean);
+
+        // Fetch security deposit payment history for all tenants
+        const depositPayments = await SecurityDepositPayment.find({
+          tenant: { $in: tenantIds },
+          building: building._id,
+        })
+          .select("tenant amount paymentDate paymentMethod transactionId remarks receivedBy")
+          .sort({ paymentDate: -1 })
+          .lean();
+
+        // Group payments by tenant
+        const paymentsByTenant = {};
+        depositPayments.forEach(payment => {
+          const tenantId = payment.tenant.toString();
+          if (!paymentsByTenant[tenantId]) {
+            paymentsByTenant[tenantId] = [];
+          }
+          paymentsByTenant[tenantId].push({
+            paymentId: payment._id,
+            amount: payment.amount,
+            paymentDate: payment.paymentDate,
+            paymentMethod: payment.paymentMethod,
+            transactionId: payment.transactionId || null,
+            remarks: payment.remarks || null,
+            receivedBy: payment.receivedBy,
+          });
+        });
 
         // Calculate building totals
         const totalRentThisMonth = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
@@ -771,26 +816,37 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
           ? Math.min(100, Math.round((totalPaid / totalRentThisMonth) * 100))
           : 0;
 
-        // Format rent details for each tenant
+        // Format rent details for each tenant (matching rentdetails API format)
         const rentDetails = rentRecords.map((rent) => ({
           rentId: rent._id,
           tenantId: rent.tenant?._id,
-          tenantName: rent.tenant?.fullName || "Unknown",
-          tenantPhone: rent.tenant?.phone || null,
-          tenantPhoto: rent.tenant?.profilePhoto || null,
+          tenantName: rent.tenant?.fullName || "Unknown Tenant",
           tenantRehotraId: rent.tenant?.rehotraID || null,
+          tenantProfilePhoto: rent.tenant?.profilePhoto || null,
+          ownerName: rent.owner?.fullName || buildingOwner?.fullName || null,
+          ownerRehotraId: rent.owner?.rehotraID || buildingOwner?.rehotraID || null,
+          managerName: rent.manager?.fullName || buildingManager?.fullName || null,
+          managerRehotraId: rent.manager?.rehotraID || buildingManager?.rehotraID || null,
           flatNumber: rent.flat?.flatNumber || null,
           floorLabel: rent.flat?.floorLabel || null,
           flatType: rent.flat?.flatType || null,
           baseRent: rent.baseRent || rent.rentAmount || 0,
-          maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
-          expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
+          maintenanceCharges: rent.maintenanceCharges || 0,
+          expenses: rent.expenses || 0,
           totalAmount: rent.totalPayable || 0,
           totalPaid: rent.totalPaid || 0,
           remainingAmount: rent.remainingBalance || 0,
           paymentStatus: rent.paymentStatus,
-          dueDate: rent.rentDueDate || null,
-          lastPaymentDate: rent.lastPaymentDate || null,
+          paidDate: rent.lastPaymentDate || null,
+          finalDate: rent.rentDueDate || rent.rentEndDate || null,
+          // Security Deposit with Payment History
+          securityDeposit: {
+            totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
+            paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
+            remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
+            depositStatus: rent.tenant?.securityDeposit?.paymentStatus || "Pending",
+            paymentHistory: paymentsByTenant[rent.tenant?._id?.toString()] || [],
+          },
         }));
 
         return {
