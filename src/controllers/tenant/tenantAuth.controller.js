@@ -332,17 +332,31 @@ const tenantProfile = asyncHandler(async (req, res) => {
         },
         // Full rent history with all records
         rentHistory: formattedRentRecords,
-        // Summary statistics
-        rentSummary: {
-          totalRecords: formattedRentRecords.length,
-          totalPaid: formattedRentRecords.reduce((sum, r) => sum + (r.totalPaid || 0), 0),
-          totalPayable: formattedRentRecords.reduce((sum, r) => sum + (r.totalPayable || 0), 0),
-          totalRemaining: formattedRentRecords.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),
-          paidRecords: formattedRentRecords.filter(r => r.paymentStatus === "Paid").length,
-          pendingRecords: formattedRentRecords.filter(r => r.paymentStatus === "Pending").length,
-          partiallyPaidRecords: formattedRentRecords.filter(r => r.paymentStatus === "Partially Paid").length,
-          overdueRecords: formattedRentRecords.filter(r => r.paymentStatus === "Overdue").length,
-        },
+        // Summary statistics (only count Active rents, exclude Cancelled)
+        rentSummary: (() => {
+          const activeRents = formattedRentRecords.filter(r => r.status === "Active");
+          const totalPaid = activeRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
+          const totalPayable = activeRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
+          const totalRemaining = activeRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+          // Calculate carry forward balance (overpayment that carries forward)
+          const carryForwardBalance = Math.max(0, totalPaid - totalPayable);
+          // Security deposit remaining
+          const securityDepositRemaining = tenant.securityDeposit?.remainingDeposit || 0;
+          return {
+            totalRecords: activeRents.length,
+            totalPaid,
+            totalPayable,
+            totalRemaining,
+            carryForwardBalance, // Overpaid amount that carries forward to next month
+            // Including security deposit remaining
+            totalPayableWithSecurityDeposit: totalPayable + securityDepositRemaining,
+            totalRemainingWithSecurityDeposit: totalRemaining + securityDepositRemaining,
+            paidRecords: activeRents.filter(r => r.paymentStatus === "Paid").length,
+            pendingRecords: activeRents.filter(r => r.paymentStatus === "Pending").length,
+            partiallyPaidRecords: activeRents.filter(r => r.paymentStatus === "Partially Paid").length,
+            overdueRecords: activeRents.filter(r => r.paymentStatus === "Overdue").length,
+          };
+        })(),
       },
 
       // Rent Conditions
