@@ -2867,34 +2867,43 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
     const totalLastMonthPaid = allRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
     const totalLastMonthRent = allRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
 
-    // Format response
-    const payments = rents.map((rent) => ({
-      rentId: rent._id,
-      month: rent.month,
-      year: rent.year,
-      tenant: {
-        id: rent.tenant?._id,
-        name: rent.tenant?.fullName || "Unknown",
-        phone: rent.tenant?.phone || null,
-        rehotraID: rent.tenant?.rehotraID || null,
-        profilePhoto: rent.tenant?.profilePhoto || null,
-      },
-      flat: {
-        id: rent.flat?._id,
-        flatNumber: rent.flat?.flatNumber || "Unknown",
-        floorLabel: rent.flat?.floorLabel || null,
-        roomType: rent.flat?.flatType || null,
-        ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
-      },
-      building: {
-        id: rent.building?._id,
-        name: rent.building?.buildingName || "Unknown",
-      },
-      totalPayable: rent.totalPayable,
-      totalPaid: rent.totalPaid,
-      remainingBalance: rent.remainingBalance,
-      paymentStatus: rent.paymentStatus,
-      paidDate: rent.lastPaymentDate,
+    // Format response - handle missing tenant info
+    const payments = await Promise.all(rents.map(async (rent) => {
+      // If tenant is missing from rent, try to get from flat's current tenant
+      let tenantInfo = rent.tenant;
+      if (!tenantInfo && rent.flat?._id) {
+        const flat = await FlatModel.findById(rent.flat._id).populate("tenant", "fullName phone rehotraID profilePhoto").lean();
+        tenantInfo = flat?.tenant;
+      }
+
+      return {
+        rentId: rent._id,
+        month: rent.month,
+        year: rent.year,
+        tenant: {
+          id: tenantInfo?._id || null,
+          name: tenantInfo?.fullName || "Unknown",
+          phone: tenantInfo?.phone || null,
+          rehotraID: tenantInfo?.rehotraID || null,
+          profilePhoto: tenantInfo?.profilePhoto || null,
+        },
+        flat: {
+          id: rent.flat?._id,
+          flatNumber: rent.flat?.flatNumber || "Unknown",
+          floorLabel: rent.flat?.floorLabel || null,
+          roomType: rent.flat?.flatType || null,
+          ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
+        },
+        building: {
+          id: rent.building?._id,
+          name: rent.building?.buildingName || "Unknown",
+        },
+        totalPayable: rent.totalPayable,
+        totalPaid: rent.totalPaid,
+        remainingBalance: rent.remainingBalance,
+        paymentStatus: rent.paymentStatus,
+        paidDate: rent.lastPaymentDate,
+      };
     }));
 
     return res.status(200).json(

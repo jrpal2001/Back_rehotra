@@ -533,7 +533,11 @@ const getCurrentRent = async (req, res) => {
     const { tenantId } = req.params;
 
     const rent = await ensureCurrentRent(tenantId, new Date());
-    const populated = await Rent.findById(rent._id).populate("payments");
+    const populated = await Rent.findById(rent._id)
+      .populate("payments")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .populate("manager", "fullName phone rehotraID");
 
     // ✅ Get tenant to check payment mode
     const tenant = await Tenant.findById(tenantId).select("conditions").lean();
@@ -546,6 +550,23 @@ const getCurrentRent = async (req, res) => {
 
     // Convert to plain object for modification
     const rentData = populated.toObject();
+
+    // ✅ Fix null flatNumber and buildingName from populated relations
+    if (!rentData.flatNumber && populated.flat?.flatNumber) {
+      rentData.flatNumber = populated.flat.flatNumber;
+    }
+    if (!rentData.buildingName && populated.building?.buildingName) {
+      rentData.buildingName = populated.building.buildingName;
+    }
+    // Include manager info if available
+    if (populated.manager) {
+      rentData.managerInfo = {
+        id: populated.manager._id,
+        name: populated.manager.fullName,
+        phone: populated.manager.phone,
+        rehotraID: populated.manager.rehotraID,
+      };
+    }
 
     // ✅ If Postpaid AND due date NOT reached yet, modify original fields
     if (paymentMode === "Postpaid" && !isDueDateReached) {
