@@ -307,12 +307,13 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   );
 
   // Active rents only (for Total Rent - what's currently owed)
-  const rents = allMonthlyRents.filter(
+  // Active rents only (for Remaining Rent calculation)
+  const activeRents = allMonthlyRents.filter(
     (r) => r.status === "Active" || !r.status
   );
 
-  // Total rent is based on Active rents only (current obligations)
-  const currentMonthTotalRent = rents.reduce(
+  // Total rent includes ALL rents (Active + Cancelled) to show full month activity
+  const currentMonthTotalRent = allMonthlyRents.reduce(
     (s, r) => s + (r.totalPayable || 0),
     0
   );
@@ -323,14 +324,14 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     0
   );
 
-  // Remaining rent is from Active rents only
-  const currentMonthRemainingRent = rents.reduce(
+  // Remaining rent is from Active rents only (what's still owed)
+  const currentMonthRemainingRent = activeRents.reduce(
     (s, r) => s + (r.remainingBalance || 0),
     0
   );
 
   // Count UNIQUE flats for each category (not rent records)
-  const uniqueFlatIds = [...new Set(rents.map(r => r.flat?.toString()))];
+  const uniqueFlatIds = [...new Set(allMonthlyRents.map(r => r.flat?.toString()))];
   const totalRentFlats = uniqueFlatIds.length;
 
   // Received flats from ALL rents (including cancelled with payments)
@@ -340,7 +341,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   const receivedRentFlats = receivedFlatIds.length;
 
   const remainingFlatIds = [...new Set(
-    rents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+    activeRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
   )];
   const remainingRentFlats = remainingFlatIds.length;
 

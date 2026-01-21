@@ -99,13 +99,13 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status"
   );
 
-  // Active rents only (for Total Rent - what's currently owed)
-  const rents = allMonthlyRents.filter(
+  // Active rents only (for Remaining Rent calculation)
+  const activeRents = allMonthlyRents.filter(
     (r) => r.status === "Active" || !r.status
   );
 
-  // Total rent is based on Active rents only (current obligations)
-  const currentMonthTotalRent = rents.reduce(
+  // Total rent includes ALL rents (Active + Cancelled) to show full month activity
+  const currentMonthTotalRent = allMonthlyRents.reduce(
     (sum, r) => sum + (r.totalPayable || 0),
     0
   );
@@ -116,15 +116,15 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     0
   );
 
-  // Remaining rent is from Active rents only
-  const currentMonthRemainingRent = rents.reduce(
+  // Remaining rent is from Active rents only (what's still owed)
+  const currentMonthRemainingRent = activeRents.reduce(
     (sum, r) => sum + (r.remainingBalance || 0),
     0
   );
 
   // Count UNIQUE flats for each category (not rent records)
-  const uniqueFlatIds = [...new Set(rents.map(r => r.flat?.toString()))];
-  const totalRentFlats = uniqueFlatIds.length; // Unique flats with active rent entries
+  const uniqueFlatIds = [...new Set(allMonthlyRents.map(r => r.flat?.toString()))];
+  const totalRentFlats = uniqueFlatIds.length; // Unique flats with rent entries (all)
 
   // Received flats from ALL rents (including cancelled with payments)
   const receivedFlatIds = [...new Set(
@@ -133,7 +133,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   const receivedRentFlats = receivedFlatIds.length;
 
   const remainingFlatIds = [...new Set(
-    rents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+    activeRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
   )];
   const remainingRentFlats = remainingFlatIds.length;
 
@@ -1901,12 +1901,15 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
     const skip = (currentPage - 1) * perPage;
     const searchTrimmed = search.trim();
 
-    // Get all occupied flats for this owner
-    const flatFilter = { owner: user._id, isAvailable: false };
-    const orConditions = [];
+    // Build rent filter - query rent records first (includes Active + Cancelled)
+    const rentFilter = {
+      owner: user._id,
+      month: monthName,
+      year: selectedYear,
+    };
 
+    // For search, get matching flat/building/tenant IDs
     if (searchTrimmed) {
-      // Search by building name
       const buildingMatches = await BuildingModel.find({
         owner: user._id,
         buildingName: { $regex: searchTrimmed, $options: "i" },
@@ -1914,12 +1917,6 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
         .select("_id")
         .lean();
 
-      const buildingIds = buildingMatches.map((b) => b._id);
-      if (buildingIds.length) {
-        orConditions.push({ building: { $in: buildingIds } });
-      }
-
-      // Search by tenant name
       const tenantMatches = await Tenant.find({
         owner: user._id,
         fullName: { $regex: searchTrimmed, $options: "i" },
@@ -1927,59 +1924,46 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
         .select("_id")
         .lean();
 
-      const tenantIds = tenantMatches.map((t) => t._id);
-      if (tenantIds.length) {
-        orConditions.push({ tenant: { $in: tenantIds } });
-      }
+      const flatMatches = await FlatModel.find({
+        owner: user._id,
+        $or: [
+          { building: { $in: buildingMatches.map((b) => b._id) } },
+          { tenant: { $in: tenantMatches.map((t) => t._id) } },
+          { flatNumber: { $regex: searchTrimmed, $options: "i" } },
+          { flatType: { $regex: searchTrimmed, $options: "i" } },
+        ],
+      })
+        .select("_id")
+        .lean();
 
-      orConditions.push({ flatNumber: { $regex: searchTrimmed, $options: "i" } });
-      orConditions.push({ flatType: { $regex: searchTrimmed, $options: "i" } });
+      rentFilter.flat = { $in: flatMatches.map((f) => f._id) };
     }
 
-    if (orConditions.length) {
-      flatFilter.$or = orConditions;
-    }
+    const total = await Rent.countDocuments(rentFilter);
 
-    const total = await FlatModel.countDocuments(flatFilter);
-
-    const flats = await FlatModel.find(flatFilter)
+    const rentRecords = await Rent.find(rentFilter)
       .populate({
-        path: "building",
-        select: "_id buildingName floors",
+        path: "flat",
+        select: "_id flatNumber flatType floorNumber floorLabel layoutDetails building manager",
+        populate: [
+          { path: "building", select: "_id buildingName floors" },
+          { path: "manager", select: "_id fullName" },
+        ],
       })
       .populate({
         path: "tenant",
         select: "_id fullName",
       })
-      .populate({
-        path: "manager",
-        select: "_id fullName",
-      })
-      .sort({ updatedAt: -1 })
+      .sort({ createdAt: -1 })
       .skip(skip)
       .limit(perPage)
       .lean();
-
-    const flatIds = flats.map((f) => f._id);
-
-    // Get rent records for the selected month/year
-    const rentRecords = await Rent.find({
-      flat: { $in: flatIds },
-      month: monthName,
-      year: selectedYear,
-    })
-      .select("flat tenant totalPayable totalPaid remainingBalance paymentStatus rentDueDate")
-      .lean();
-
-    const rentMap = new Map();
-    rentRecords.forEach((r) => {
-      rentMap.set(r.flat.toString(), r);
-    });
 
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
     // Helper to get BHK label
     const getBhkLabel = (flat) => {
+      if (!flat) return "";
       if (flat.flatType === "1RK") return "1 RK";
       if (flat.flatType === "BHK") {
         const count = flat?.layoutDetails?.bedroomCount || 1;
@@ -1988,39 +1972,43 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
       return flat.flatType || "";
     };
 
-    const list = flats.map((flat) => {
-      const rentInfo = rentMap.get(flat._id.toString());
-      const floorMeta = flat.building?.floors?.find(
-        (floor) => floor.floorNumber === flat.floorNumber
+    const list = rentRecords.map((rent) => {
+      const flat = rent.flat;
+      const floorMeta = flat?.building?.floors?.find(
+        (floor) => floor.floorNumber === flat?.floorNumber
       );
 
+      // Determine display status for cancelled rents
+      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
+
       return {
-        flatId: flat._id,
-        flatNumber: safe(flat.flatNumber),
+        flatId: flat?._id || "",
+        flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
-        ...(flat.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
-        floorNumber: safe(flat.floorNumber, 0),
-        floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
+        floorNumber: safe(flat?.floorNumber, 0),
+        floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
-          buildingId: flat.building?._id || "",
-          buildingName: safe(flat.building?.buildingName),
+          buildingId: flat?.building?._id || "",
+          buildingName: safe(flat?.building?.buildingName),
         },
         tenant: {
-          tenantId: flat.tenant?._id || "",
-          tenantName: safe(flat.tenant?.fullName),
+          tenantId: rent.tenant?._id || "",
+          tenantName: safe(rent.tenant?.fullName),
         },
         manager: {
-          managerId: flat.manager?._id || "",
-          managerName: safe(flat.manager?.fullName),
+          managerId: flat?.manager?._id || "",
+          managerName: safe(flat?.manager?.fullName),
         },
         rent: {
-          totalPayable: rentInfo?.totalPayable || 0,
-          totalPaid: rentInfo?.totalPaid || 0,
-          remainingBalance: rentInfo?.remainingBalance || 0,
-          paymentStatus: rentInfo?.paymentStatus || "No Record",
-          dueDate: rentInfo?.rentDueDate || null,
+          totalPayable: rent.totalPayable || 0,
+          totalPaid: rent.totalPaid || 0,
+          remainingBalance: rent.remainingBalance || 0,
+          paymentStatus: rent.paymentStatus || "No Record",
+          dueDate: rent.rentDueDate || null,
         },
-        isPaid: rentInfo?.paymentStatus === "Paid",
+        status: rentStatus, // "Active" or "Closed"
+        isPaid: rent.paymentStatus === "Paid",
       };
     });
 
