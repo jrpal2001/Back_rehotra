@@ -291,33 +291,39 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   // Get IDs of currently occupied managed flats
   const occupiedManagedFlatIds = flats.filter((f) => !f.isAvailable).map((f) => f._id);
+  const allManagedFlatIds = flats.map((f) => f._id);
 
   // ================================
-  // 4️⃣ Rent Stats (Current Month) - Only for occupied flats with Active status
+  // 4️⃣ Rent Stats (Current Month)
   // ================================
-  const rents = await Rent.find({
+  // Fetch ALL rents for this month (for received/payment stats)
+  const allMonthlyRents = await Rent.find({
     owner: ownerId,
-    flat: { $in: occupiedManagedFlatIds }, // Only include rents for currently occupied flats
+    flat: { $in: allManagedFlatIds },
     month: monthName,
     year: yearInt,
-    $or: [
-      { status: "Active" },
-      { status: { $exists: false } },
-    ],
   }).select(
     "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate status"
   );
 
+  // Active rents only (for Total Rent - what's currently owed)
+  const rents = allMonthlyRents.filter(
+    (r) => r.status === "Active" || !r.status
+  );
+
+  // Total rent is based on Active rents only (current obligations)
   const currentMonthTotalRent = rents.reduce(
     (s, r) => s + (r.totalPayable || 0),
     0
   );
 
-  const currentMonthReceivedRent = rents.reduce(
+  // Received rent is from ALL rents (including cancelled with payments)
+  const currentMonthReceivedRent = allMonthlyRents.reduce(
     (s, r) => s + (r.totalPaid || 0),
     0
   );
 
+  // Remaining rent is from Active rents only
   const currentMonthRemainingRent = rents.reduce(
     (s, r) => s + (r.remainingBalance || 0),
     0
@@ -327,8 +333,9 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   const uniqueFlatIds = [...new Set(rents.map(r => r.flat?.toString()))];
   const totalRentFlats = uniqueFlatIds.length;
 
+  // Received flats from ALL rents (including cancelled with payments)
   const receivedFlatIds = [...new Set(
-    rents.filter(r => r.totalPaid > 0).map(r => r.flat?.toString())
+    allMonthlyRents.filter(r => r.totalPaid > 0).map(r => r.flat?.toString())
   )];
   const receivedRentFlats = receivedFlatIds.length;
 
@@ -388,24 +395,29 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
       : 0;
 
   // ================================
-  // 5.1️⃣ On-time vs Late payments
+  // 5.1️⃣ On-time vs Late payments (count UNIQUE FLATS, not rent records)
   // ================================
-  let onTimeCount = 0;
-  let lateCount = 0;
+  const onTimeFlatIds = new Set();
+  const lateFlatIds = new Set();
   let onTimeAmount = 0;
   let lateAmount = 0;
 
-  const paidRents = rents.filter((r) => r.totalPaid > 0 && r.lastPaymentDate);
+  const paidRents = allMonthlyRents.filter((r) => r.totalPaid > 0 && r.lastPaymentDate);
 
   paidRents.forEach((r) => {
+    const flatIdStr = r.flat?.toString();
     if (r.lastPaymentDate <= r.rentDueDate) {
-      onTimeCount++;
+      onTimeFlatIds.add(flatIdStr);
       onTimeAmount += r.totalPaid || 0;
     } else {
-      lateCount++;
+      lateFlatIds.add(flatIdStr);
       lateAmount += r.totalPaid || 0;
     }
   });
+
+  // Count unique flats, not rent records
+  const onTimeCount = onTimeFlatIds.size;
+  const lateCount = lateFlatIds.size;
 
   const totalPaidRentsCount = onTimeCount + lateCount;
 
