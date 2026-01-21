@@ -558,7 +558,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName",
+        select: "_id fullName conditions leaseStart",
       })
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -573,7 +573,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
     if (tenantIds.length) {
       const rentRecords = await Rent.find({ tenant: { $in: tenantIds } })
         .sort({ createdAt: -1 })
-        .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year")
+        .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year rentStartDate")
         .lean();
 
       rentRecords.forEach((record) => {
@@ -594,11 +594,17 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
           rentDueDate: safe(rentInfo?.rentDueDate, ""),
+          assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
+          unassignedDate: null,
+          status: "Active"
         }
         : {
           tenantId: "",
           tenantName: "",
           rentDueDate: "",
+          assignedDate: null,
+          unassignedDate: null,
+          status: "Inactive"
         };
 
       // ✅ Added rent details object
@@ -749,7 +755,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
 
     const rentRecords = await Rent.find({ flat: { $in: flatIds } })
       .sort({ createdAt: -1 })
-      .select("flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year")
+      .select("flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year rentStartDate")
       .lean();
 
     const rentMap = new Map();
@@ -812,7 +818,11 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
           paymentStatus: safe(rentInfo?.paymentStatus),
           month: safe(rentInfo?.month),
           year: safe(rentInfo?.year, 0),
+          lastPaymentDate: safe(rentInfo?.lastPaymentDate),
         },
+        assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
+        unassignedDate: null, // Occupied flats don't have unassigned date
+        status: "Active"
       };
     });
 
@@ -1050,8 +1060,8 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
     const skip = (currentPage - 1) * perPage;
     const searchTrimmed = search.trim();
 
-    // Get only assigned occupied flats
-    const flatFilter = { _id: { $in: assignedFlatObjectIds }, isAvailable: false };
+    // Get assigned flats - Original Logic (No isAvailable filter)
+    const flatFilter = { _id: { $in: assignedFlatObjectIds } };
     const orConditions = [];
 
     if (searchTrimmed) {
@@ -1102,7 +1112,7 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName",
+        select: "_id fullName conditions leaseStart",
       })
       .sort({ updatedAt: -1 })
       .skip(skip)
@@ -1117,7 +1127,7 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
       month: monthName,
       year: selectedYear,
     })
-      .select("flat tenant totalPayable totalPaid remainingBalance paymentStatus rentDueDate")
+      .select("flat tenant totalPayable totalPaid remainingBalance paymentStatus rentDueDate rentStartDate")
       .lean();
 
     const rentMap = new Map();
@@ -1154,13 +1164,17 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
           buildingId: flat.building?._id || "",
           buildingName: safe(flat.building?.buildingName),
         },
-        owner: {
-          ownerId: flat.building?.owner?._id || "",
-          ownerName: safe(flat.building?.owner?.fullName),
-        },
         tenant: {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
+        },
+        manager: {
+          managerId: user._id,
+          managerName: safe(user.fullName),
+        },
+        owner: {
+          ownerId: flat.building?.owner?._id || "",
+          ownerName: safe(flat.building?.owner?.fullName),
         },
         rent: {
           totalPayable: rentInfo?.totalPayable || 0,
@@ -1169,6 +1183,9 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
           paymentStatus: rentInfo?.paymentStatus || "No Record",
           dueDate: rentInfo?.rentDueDate || null,
         },
+        assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
+        unassignedDate: null,
+        status: "Active",
         isPaid: rentInfo?.paymentStatus === "Paid",
       };
     });
@@ -1305,7 +1322,7 @@ const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName",
+        select: "_id fullName conditions leaseStart",
       })
       .sort({ lastPaymentDate: -1 })
       .skip(skip)
@@ -1331,6 +1348,11 @@ const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
         (floor) => floor.floorNumber === flat?.floorNumber
       );
 
+      // Determine display status for cancelled rents
+      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
+      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
+      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
+
       return {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
@@ -1341,6 +1363,10 @@ const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
         building: {
           buildingId: flat?.building?._id || "",
           buildingName: safe(flat?.building?.buildingName),
+        },
+        manager: {
+          managerId: user._id, // Since this is manager dashboard
+          managerName: safe(user.fullName),
         },
         owner: {
           ownerId: flat?.building?.owner?._id || "",
@@ -1355,9 +1381,12 @@ const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
           totalPaid: rent.totalPaid || 0,
           remainingBalance: rent.remainingBalance || 0,
           paymentStatus: rent.paymentStatus || "Pending",
-          dueDate: rent.rentDueDate || null,
           lastPaymentDate: rent.lastPaymentDate || null,
+          dueDate: rent.rentDueDate || null,
         },
+        assignedDate: assignedDate,
+        unassignedDate: unassignedDate,
+        status: rentStatus,
         receivedAmount: rent.totalPaid || 0,
         isPaid: rent.paymentStatus === "Paid",
       };
@@ -1432,7 +1461,7 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
       );
     }
 
-    // Get currently occupied flats from assigned flats
+    // Get currently occupied flats from assigned flats - RESTORED ORIGINAL LOGIC
     const occupiedFlats = await FlatModel.find({
       _id: { $in: assignedFlatObjectIds },
       isAvailable: false,
@@ -1464,7 +1493,7 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
 
     // Build rent filter - only rents with remaining balance (not fully paid) for occupied assigned flats
     const rentFilter = {
-      flat: { $in: occupiedFlatIds }, // Only occupied assigned flats
+      flat: { $in: occupiedFlatIds }, // Use occupiedFlatIds
       month: monthName,
       year: selectedYear,
       $or: [
@@ -1502,7 +1531,7 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
         .lean();
 
       const flatMatches = await FlatModel.find({
-        _id: { $in: occupiedFlatIds }, // Only search in occupied assigned flats
+        _id: { $in: occupiedFlatIds }, // Search in occupied flats
         $or: [
           { building: { $in: buildingMatches.map((b) => b._id) } },
           { tenant: { $in: tenantMatches.map((t) => t._id) } },
@@ -1537,7 +1566,7 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName",
+        select: "_id fullName conditions leaseStart",
       })
       .sort({ rentDueDate: 1 })
       .skip(skip)
@@ -1563,16 +1592,25 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
         (floor) => floor.floorNumber === flat?.floorNumber
       );
 
+      // Determine display status for cancelled rents
+      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
+      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
+      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
+
       return {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
-        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat?.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
           buildingId: flat?.building?._id || "",
           buildingName: safe(flat?.building?.buildingName),
+        },
+        manager: {
+          managerId: user._id,
+          managerName: safe(user.fullName),
         },
         owner: {
           ownerId: flat?.building?.owner?._id || "",
@@ -1588,10 +1626,12 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
           remainingBalance: rent.remainingBalance || 0,
           paymentStatus: rent.paymentStatus || "Pending",
           dueDate: rent.rentDueDate || null,
-          lastPaymentDate: rent.lastPaymentDate || null,
         },
-        balanceAmount: rent.remainingBalance || 0,
-        isPaid: false,
+        assignedDate: assignedDate,
+        unassignedDate: unassignedDate,
+        status: rentStatus,
+        pendingAmount: rent.remainingBalance || 0,
+        isPaid: rent.paymentStatus === "Paid",
       };
     });
 

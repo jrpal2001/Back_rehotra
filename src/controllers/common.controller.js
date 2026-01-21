@@ -1366,27 +1366,91 @@ const unassignTenant = asyncHandler(async (req, res) => {
     );
     console.log(`📦 Archived ${archivedRentsResult.modifiedCount} rent records for tenant ${tenant.fullName || tenant._id}`);
 
-    // Check if any other tenants remain in same flat
-    const activeTenants = await Tenant.find({
-      flat: flat._id,
-      isActiveTenant: true,
-    });
+    // ✅ Check if this is the PRIMARY tenant being unassigned
+    const isPrimaryTenant = tenant.tenantType === "Primary" ||
+      !tenant.tenantType ||
+      (flat.tenant && flat.tenant.toString() === tenant._id.toString());
 
-    if (activeTenants.length === 0) {
-      // No tenants left → mark flat available
+    // ✅ If primary tenant is being unassigned, also unassign all roommates
+    if (isPrimaryTenant) {
+      // Find all roommates assigned to this flat
+      const roommatesToUnassign = await Tenant.find({
+        flat: flat._id,
+        _id: { $ne: tenant._id }, // Exclude the primary tenant (already handled above)
+        isActiveTenant: true,
+      });
+
+      console.log(`🏠 Primary tenant unassigned. Cascading to ${roommatesToUnassign.length} roommates...`);
+
+      for (const roommate of roommatesToUnassign) {
+        // Add roommate to previousTenants history
+        const roommateHistoryRecord = {
+          tenant: roommate._id,
+          moveInDate: roommate.conditions?.moveInDate || roommate.leaseStart,
+          moveOutDate: moveOutDate ? new Date(moveOutDate) : new Date(),
+          rentAmount: roommate.rentAmount,
+          addedAt: new Date(),
+        };
+        flat.previousTenants.push(roommateHistoryRecord);
+
+        // Archive roommate's rent records
+        await Rent.updateMany(
+          {
+            tenant: roommate._id,
+            flat: flat._id,
+            status: "Active",
+          },
+          {
+            $set: { status: "Cancelled" },
+          }
+        );
+
+        // Reset roommate data
+        roommate.isActiveTenant = false;
+        roommate.rentStatus = null;
+        roommate.flat = null;
+        roommate.building = null;
+        roommate.manager = null;
+        roommate.totalMembers = 0;
+        roommate.parking = {};
+        roommate.conditions = {};
+        roommate.rentAmount = 0;
+        roommate.leaseStart = null;
+        roommate.leaseEnd = null;
+        roommate.tenantType = null;
+
+        await roommate.save();
+        console.log(`  ✅ Roommate ${roommate.fullName || roommate._id} unassigned`);
+      }
+
+      // Flat is now completely empty
       flat.isAvailable = true;
       flat.tenant = null;
+      flat.hasVacancy = true;
     } else {
-      // Still shared flat → update availability based on members
-      const totalMembers = activeTenants.reduce(
-        (sum, t) => sum + (Number(t.totalMembers) || 1),
-        0
-      );
+      // This is a roommate being unassigned (not primary)
+      // Check if any other tenants remain in same flat
+      const activeTenants = await Tenant.find({
+        flat: flat._id,
+        isActiveTenant: true,
+      });
 
-      flat.isAvailable = totalMembers < flat.membersAllowed;
+      if (activeTenants.length === 0) {
+        // No tenants left → mark flat available
+        flat.isAvailable = true;
+        flat.tenant = null;
+      } else {
+        // Still shared flat → update availability based on members
+        const totalMembers = activeTenants.reduce(
+          (sum, t) => sum + (Number(t.totalMembers) || 1),
+          0
+        );
 
-      // Update latest tenant reference
-      flat.tenant = activeTenants[activeTenants.length - 1]._id;
+        flat.isAvailable = totalMembers < flat.membersAllowed;
+
+        // Update latest tenant reference
+        flat.tenant = activeTenants[activeTenants.length - 1]._id;
+      }
     }
 
     await flat.save();

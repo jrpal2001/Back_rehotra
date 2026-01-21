@@ -842,34 +842,53 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       },
     };
 
-    if (flat.tenant) {
+    // ------------------------------------
+    // ROOMMATES & CAPACITY INFO (moved up for currentTenant fallback)
+    // ------------------------------------
+    // Get all active tenants assigned to this flat (for shared flats)
+    const allFlatTenants = await Tenant.find({
+      flat: flatId,
+      isActiveTenant: true,
+    })
+      .select("_id fullName phone rehotraID profilePhoto maritalStatus tenantType conditions leaseStart totalMembers idProof addressProof panCard rentDueDay securityDeposit rentAmount leaseEnd")
+      .lean();
+
+    // Separate primary tenant and roommates
+    const primaryTenantFromAll = allFlatTenants.find(t => t.tenantType === "Primary" || !t.tenantType);
+    const roommates = allFlatTenants.filter(t => t.tenantType === "Roommate");
+
+    // Determine the "current tenant" - use flat.tenant if available, otherwise use primary from allFlatTenants, or first active tenant/roommate
+    // Priority: 1. flat.tenant (populated) 2. Primary tenant from query 3. First roommate 4. Any active tenant
+    const effectiveTenant = flat.tenant || primaryTenantFromAll || roommates[0] || allFlatTenants[0] || null;
+
+    if (effectiveTenant) {
       const Rent = mongoose.model("Rent");
       const latestRent = await Rent.findOne({
         flat: flatId,
-        tenant: flat.tenant._id,
+        tenant: effectiveTenant._id,
       })
         .sort({ createdAt: -1 })
         .lean();
 
-      const isBachelor = flat.tenant.maritalStatus === "Bachelor";
+      const isBachelor = effectiveTenant.maritalStatus === "Bachelor";
 
       // Extract tenant conditions
-      const tenantConditions = flat.tenant.conditions || {};
+      const tenantConditions = effectiveTenant.conditions || {};
 
       // Build comprehensive rent details
       const rentDetails = {
         // Rent amount from tenant
-        rentAmount: flat.tenant.rentAmount || flat.rent || "",
+        rentAmount: effectiveTenant.rentAmount || flat.rent || "",
         // Due date and day
         rentDueDate: latestRent?.rentDueDate || "",
-        rentDueDay: flat.tenant.rentDueDay || "",
+        rentDueDay: effectiveTenant.rentDueDay || "",
         // Due/remaining amount
         dueAmount: latestRent?.remainingBalance || "",
         // Security/Advance deposit
         advanceAmount: tenantConditions.securityDepositAmount || flat.securityDeposit || "",
-        securityDepositTotal: flat.tenant.securityDeposit?.totalDeposit || "",
-        securityDepositPaid: flat.tenant.securityDeposit?.paidDeposit || "",
-        securityDepositRemaining: flat.tenant.securityDeposit?.remainingDeposit || "",
+        securityDepositTotal: effectiveTenant.securityDeposit?.totalDeposit || "",
+        securityDepositPaid: effectiveTenant.securityDeposit?.paidDeposit || "",
+        securityDepositRemaining: effectiveTenant.securityDeposit?.remainingDeposit || "",
         // Payment totals
         totalPayable: latestRent?.totalPayable || "",
         totalPaid: latestRent?.totalPaid || "",
@@ -886,8 +905,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rentPeriodMonth: latestRent?.month || "",
         rentPeriodYear: latestRent?.year || "",
         // Lease info
-        leaseStart: flat.tenant.leaseStart || "",
-        leaseEnd: flat.tenant.leaseEnd || "",
+        leaseStart: effectiveTenant.leaseStart || "",
+        leaseEnd: effectiveTenant.leaseEnd || "",
         leaseType: tenantConditions.leaseType || "",
         // Delay info
         delayDays: latestRent?.delayDays || 0,
@@ -895,24 +914,24 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       };
 
       currentTenantDetails = {
-        id: flat.tenant._id || "",
-        name: flat.tenant.fullName || "",
-        rehotraID: flat.tenant.rehotraID || "",
-        phone: flat.tenant.phone || "",
-        profilePhoto: flat.tenant.profilePhoto || "",
-        maritalStatus: flat.tenant.maritalStatus || "",  // ✅ Added marital status
-        familyMembers: flat.tenant.totalMembers || "",
-        idProofs: flat.tenant.idProof || "",
-        addressProof: flat.tenant.addressProof || "",
-        panCard: flat.tenant.panCard || "",
+        id: effectiveTenant._id || "",
+        name: effectiveTenant.fullName || "",
+        rehotraID: effectiveTenant.rehotraID || "",
+        phone: effectiveTenant.phone || "",
+        profilePhoto: effectiveTenant.profilePhoto || "",
+        maritalStatus: effectiveTenant.maritalStatus || "",
+        familyMembers: effectiveTenant.totalMembers || "",
+        idProofs: effectiveTenant.idProof || "",
+        addressProof: effectiveTenant.addressProof || "",
+        panCard: effectiveTenant.panCard || "",
         otherBachelorMembers: isBachelor
-          ? (flat.tenant.totalMembers > 1
-            ? flat.tenant.totalMembers - 1
+          ? (effectiveTenant.totalMembers > 1
+            ? effectiveTenant.totalMembers - 1
             : 0)
           : "",
         moveInDate:
-          flat.tenant.conditions?.moveInDate ||
-          flat.tenant.leaseStart ||
+          effectiveTenant.conditions?.moveInDate ||
+          effectiveTenant.leaseStart ||
           "",
         moveOutDate: "N/A",
         paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
@@ -927,51 +946,32 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     let previousTenants = [];
 
     if (flat.previousTenants?.length > 0) {
-      previousTenants = flat.previousTenants.map((t) => ({
-        id: t.tenant?._id || "",
-        name: t.tenant?.fullName || "",
-        rehotraID: t.tenant?.rehotraID || "",
-        phone: t.tenant?.phone || "",
-        profilePhoto: t.tenant?.profilePhoto || "",
-        familyMembers: t.tenant?.totalMembers || "",
-        idProofs: t.tenant?.idProof || "",
-        moveInDate: t.moveInDate || "",
-        moveOutDate: t.moveOutDate || "",
-        rentAmount: t.rentAmount || "",
-      }));
-    } else {
-      previousTenants = [
-        {
-          id: "",
-          name: "",
-          rehotraID: "",
-          phone: "",
-          profilePhoto: "",
-          familyMembers: "",
-          idProofs: "",
-          moveInDate: "",
-          moveOutDate: "",
-          rentAmount: "",
-        },
-      ];
+      // Map and filter out broken entries (where tenant reference is null/deleted)
+      previousTenants = flat.previousTenants
+        .map((t) => ({
+          id: t.tenant?._id || "",
+          name: t.tenant?.fullName || "",
+          rehotraID: t.tenant?.rehotraID || "",
+          phone: t.tenant?.phone || "",
+          profilePhoto: t.tenant?.profilePhoto || "",
+          familyMembers: t.tenant?.totalMembers || "",
+          idProofs: t.tenant?.idProof || "",
+          moveInDate: t.moveInDate || "",
+          moveOutDate: t.moveOutDate || "",
+          rentAmount: t.rentAmount || "",
+        }))
+        .filter((t) => t.id || t.name || t.rehotraID || t.phone); // Filter out completely empty entries
+    }
+
+    // If no previous tenants remain after filtering, return empty array (not placeholder object)
+    if (previousTenants.length === 0) {
+      previousTenants = [];
     }
 
     // ------------------------------------
-    // ROOMMATES & CAPACITY INFO
+    // ROOMMATES LIST & CAPACITY INFO
     // ------------------------------------
-    // Get all active tenants assigned to this flat (for shared flats)
-    const allFlatTenants = await Tenant.find({
-      flat: flatId,
-      isActiveTenant: true,
-    })
-      .select("_id fullName phone rehotraID profilePhoto maritalStatus tenantType conditions.moveInDate")
-      .lean();
-
-    // Separate primary tenant and roommates
-    const primaryTenant = allFlatTenants.find(t => t.tenantType === "Primary" || !t.tenantType);
-    const roommates = allFlatTenants.filter(t => t.tenantType === "Roommate");
-
-    // Format roommates list
+    // Format roommates list (allFlatTenants and roommates already defined above)
     const roommatesList = roommates.map(r => ({
       id: r._id || "",
       name: r.fullName || "",
