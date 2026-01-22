@@ -1156,6 +1156,18 @@ const getMyListedProperties = asyncHandler(async (req, res) => {
       listedDate: building.listedDate,
       lastUpdated: building.lastUpdated,
       createdAt: building.createdAt,
+      // ✅ NEW FIELDS ADDED (not changing existing ones)
+      monthlyMaintenanceCharge: building.monthlyMaintenanceCharge || null,
+      floorWiseFlats: building.floorWiseFlats || [],
+      carpetAreaSqft: building.carpetAreaSqft || null,
+      builtUpAreaSqft: building.builtUpAreaSqft || null,
+      propertyLengthFt: building.propertyLengthFt || null,
+      propertyWidthFt: building.propertyWidthFt || null,
+      propertyDirection: building.propertyDirection || null,
+      nearbyLandmarks: building.nearbyLandmarks || [],
+      additionalDetails: building.additionalDetails || "",
+      ownerName: building.ownerName || "",
+      ownerPhone: building.ownerPhone || "",
     }));
 
     // Format land sales
@@ -1180,6 +1192,11 @@ const getMyListedProperties = asyncHandler(async (req, res) => {
       listedDate: land.listedDate,
       lastUpdated: land.lastUpdated,
       createdAt: land.createdAt,
+      // ✅ NEW FIELDS ADDED (not changing existing ones)
+      nearbyLandmarks: land.nearbyLandmarks || [],
+      additionalDetails: land.additionalDetails || "",
+      ownerName: land.ownerName || "",
+      ownerPhone: land.ownerPhone || "",
     }));
 
     return res.status(200).json(
