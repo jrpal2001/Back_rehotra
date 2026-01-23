@@ -162,7 +162,12 @@ const flatSchema = new Schema(
         vegan: { type: Boolean, default: false },
       },
     },
-
+    petsAllowed: { type: Boolean, default: false },
+    parking: {
+      car: { type: Boolean },
+      bike: { type: Boolean },
+      auto: { type: Boolean },
+    },    
     // ⚡ Electricity Info (Flat Level - Optional)
     electricity: {
       rrNumber: { type: String, default: null },
