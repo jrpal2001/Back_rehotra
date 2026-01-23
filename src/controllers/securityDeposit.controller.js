@@ -27,6 +27,7 @@ const getSecurityDepositDetails = asyncHandler(async (req, res) => {
             .populate("building", "buildingName")
             .populate({
                 path: "securityDeposit.payments",
+                model: "SecurityDepositPayment",
                 select: "paymentDate amount paymentMethod transactionId remarks receivedBy createdAt",
             })
             .lean();

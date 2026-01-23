@@ -184,15 +184,19 @@ router.get("/services/nearby/profile", locationController.getNearbyServiceProvid
 // reports routes
 router.get("/report/buildings", reportController.getbuildings);
 router.get("/report/tenants/:buildingId", reportController.getalltenants);
+router.get("/report/all-buildings-tenants", reportController.getAllBuildingsTenants);  // NEW: All buildings tenants
 router.get("/report/security-deposits/:buildingId", reportController.getsecurityDeposit);
+router.get("/report/all-buildings-security-deposits", reportController.getAllBuildingsSecurityDeposit);  // NEW: All buildings security deposit
 router.get("/report/building-rent-dashboard", reportController.buildingrentdashboard);
 router.get("/report/rent-details/:buildingId", reportController.rentdetails);
 router.get("/report/all-buildings-rent-details", reportController.allBuildingsRentDetails);  // NEW: All buildings rent
 router.get("/report/manager/buildings", reportController.managerbuildings);
 router.get("/report/manager/buildings-list", reportController.managerbuildingslist);
 router.get("/report/manager/tenants/:buildingId", reportController.managertenants);
+router.get("/report/manager/all-buildings-tenants", reportController.getManagerAllBuildingsTenants);  // NEW: Manager all buildings tenants
 router.get("/report/manager/rent-dashboard", reportController.managerrentdashboard);
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
+router.get("/report/manager/all-buildings-rent-details", reportController.managerAllBuildingsRentDetails);  // NEW: Manager all buildings rent
 router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
 router.get("/report/tenant/agreement", reportController.tenantagreement);
 router.get("/my-service-providers", commonController.getMyServiceProviders);  // Owner/Manager/Tenant: created service providers
