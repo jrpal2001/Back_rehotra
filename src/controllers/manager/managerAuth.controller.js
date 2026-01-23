@@ -363,7 +363,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   const lastMonthRents = await Rent.find({
     owner: ownerId,
-    flat: { $in: occupiedManagedFlatIds }, // Only include rents for currently occupied flats
+    // flat: { $in: occupiedManagedFlatIds }, // REMOVED: Should include ALL rents for last month
     month: lastMonthName,
     year: lastMonthYear,
     $or: [

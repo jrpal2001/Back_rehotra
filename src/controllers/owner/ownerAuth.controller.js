@@ -160,7 +160,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     owner: ownerId,
     month: lastMonthName,
     year: lastMonthYear,
-    flat: { $in: occupiedFlatIds }, // Only include rents for currently occupied flats
+    // flat: { $in: occupiedFlatIds }, // REMOVED: Should include ALL rents for last month, not just currently occupied ones
     $or: [
       { status: "Active" },
       { status: { $exists: false } },
@@ -2574,7 +2574,43 @@ const getLatePayments = asyncHandler(async (req, res) => {
     if (user.role === "Owner") {
       rentFilter.owner = user._id;
     } else if (user.role === "Manager") {
-      rentFilter.manager = user._id;
+      // ✅ Robust Manager Logic
+      const managerDoc = await Manager.findById(user._id)
+        .select("assignedProperties managedBuildings owner")
+        .lean();
+
+      if (!managerDoc) {
+        return res.status(404).json(ApiResponse.error("Manager profile not found"));
+      }
+
+      // 1. Get explicitly managed buildings
+      const managedBuildingIds = (managerDoc.managedBuildings || []).map(id => id.toString());
+
+      // 2. Get assigned properties
+      const assignedFlatMap = new Set();
+      const assignedBuildingMap = new Set();
+
+      (managerDoc.assignedProperties || []).forEach(p => {
+        if (p.building) {
+          assignedBuildingMap.add(p.building.toString());
+          (p.flats || []).forEach(f => assignedFlatMap.add(f.toString()));
+        }
+      });
+
+      const specificFlatIds = [...assignedFlatMap];
+
+      // Construct precise filter
+      if (!rentFilter.$or) rentFilter.$or = [];
+
+      rentFilter.$or.push({
+        $or: [
+          { building: { $in: managedBuildingIds } }, // Full building access
+          { flat: { $in: specificFlatIds } }         // Specific flat access
+        ]
+      });
+
+      // Security check: ensure rents belong to the owner this manager works for
+      rentFilter.owner = managerDoc.owner;
     }
 
     // Optional building filter
@@ -2743,7 +2779,43 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
     if (user.role === "Owner") {
       rentFilter.owner = user._id;
     } else if (user.role === "Manager") {
-      rentFilter.manager = user._id;
+      // ✅ Robust Manager Logic
+      const managerDoc = await Manager.findById(user._id)
+        .select("assignedProperties managedBuildings owner")
+        .lean();
+
+      if (!managerDoc) {
+        return res.status(404).json(ApiResponse.error("Manager profile not found"));
+      }
+
+      // 1. Get explicitly managed buildings
+      const managedBuildingIds = (managerDoc.managedBuildings || []).map(id => id.toString());
+
+      // 2. Get assigned properties
+      const assignedFlatMap = new Set();
+      const assignedBuildingMap = new Set();
+
+      (managerDoc.assignedProperties || []).forEach(p => {
+        if (p.building) {
+          assignedBuildingMap.add(p.building.toString());
+          (p.flats || []).forEach(f => assignedFlatMap.add(f.toString()));
+        }
+      });
+
+      const specificFlatIds = [...assignedFlatMap];
+
+      // Construct precise filter
+      if (!rentFilter.$or) rentFilter.$or = [];
+
+      rentFilter.$or.push({
+        $or: [
+          { building: { $in: managedBuildingIds } }, // Full building access
+          { flat: { $in: specificFlatIds } }         // Specific flat access
+        ]
+      });
+
+      // Security check: ensure rents belong to the owner this manager works for
+      rentFilter.owner = managerDoc.owner;
     }
 
     if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
@@ -2880,18 +2952,61 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
     const limit = Math.max(1, parseInt(req.query.limit) || 10);
     const skip = (page - 1) * limit;
 
-    // Build filter for last month - tenants who have PAID
+    // Build filter for last month - tenants who have PAID or have REMAINING BALANCE (active rents)
     const rentFilter = {
       month: lastMonthName,
       year: lastMonthYear,
-      totalPaid: { $gt: 0 },
+      // totalPaid: { $gt: 0 }, // REMOVED: Should include unpaid rents too if they have balance
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     };
 
     // Role-based filtering
     if (user.role === "Owner") {
       rentFilter.owner = user._id;
     } else if (user.role === "Manager") {
-      rentFilter.manager = user._id;
+      // ✅ Robust Manager Logic: Discover assigned buildings/flats
+      const managerDoc = await Manager.findById(user._id)
+        .select("assignedProperties managedBuildings owner")
+        .lean();
+
+      if (!managerDoc) {
+        return res.status(404).json(ApiResponse.error("Manager profile not found"));
+      }
+
+      // 1. Get explicitly managed buildings (full access)
+      const managedBuildingIds = (managerDoc.managedBuildings || []).map(id => id.toString());
+
+      // 2. Get assigned properties (partial access)
+      const assignedFlatMap = new Set();
+      const assignedBuildingMap = new Set(); // Buildings where manager has AT LEAST one flat assigned
+
+      (managerDoc.assignedProperties || []).forEach(p => {
+        if (p.building) {
+          assignedBuildingMap.add(p.building.toString());
+          (p.flats || []).forEach(f => assignedFlatMap.add(f.toString()));
+        }
+      });
+
+      // Combine all relevant building IDs
+      const allBuildingIds = [...new Set([...managedBuildingIds, ...assignedBuildingMap])];
+      const specificFlatIds = [...assignedFlatMap];
+
+      // Construct precise filter
+      // If manager handles WHOLE building -> match buildingId
+      // If manager handles ONLY specific flats -> match flatId
+      // We use $or condition to catch both cases
+      rentFilter.$or.push({
+        $or: [
+          { building: { $in: managedBuildingIds } }, // Full building access
+          { flat: { $in: specificFlatIds } }         // Specific flat access
+        ]
+      });
+
+      // Ensure we only look at rents for the owner this manager works for (security check)
+      rentFilter.owner = managerDoc.owner;
     }
 
     if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
