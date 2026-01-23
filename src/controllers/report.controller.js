@@ -1869,9 +1869,23 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
     const limit = req.query.limit ? Math.max(1, parseInt(req.query.limit, 10)) : 10;
     const skip = (page - 1) * limit;
 
+    // 4️⃣ Fetch Manager Details & Assignments
     const managerDoc = await Manager.findById(user._id)
-      .select("assignedProperties")
+      .select("assignedProperties managedBuildings")
       .lean();
+
+    if (!managerDoc) {
+      return res.status(404).json(ApiResponse.error("Manager not found"));
+    }
+
+    // Get unique building IDs from assignedProperties and managedBuildings
+    const assignedBuildingIds = managerDoc.assignedProperties?.map(p => p.building).filter(Boolean) || [];
+    const mergedBuildingIds = [
+      ...new Set([
+        ...assignedBuildingIds.map(id => id.toString()),
+        ...(managerDoc.managedBuildings || []).map(id => id.toString()),
+      ])
+    ];
 
     const assignedFlatMap = new Map(); // buildingId -> Set(flatIds)
     (managerDoc?.assignedProperties || []).forEach((prop) => {
@@ -1884,8 +1898,15 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
       assignedFlatMap.set(buildingKey, existing);
     });
 
-    const buildingFilter = { managers: user._id };
+    // Find buildings where manager is in 'managers' list OR is in assignedProperties
+    const buildingFilter = {
+      $or: [
+        { _id: { $in: mergedBuildingIds } },
+        { managers: user._id }
+      ]
+    };
     const totalBuildingsCount = await Building.countDocuments(buildingFilter);
+
 
     const buildings = await Building.find(buildingFilter)
       .select("_id buildingName")
@@ -1936,7 +1957,6 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
 
         const flatFilter = {
           building: building._id,
-          manager: user._id,
         };
 
         if (assignedFlatObjectIds.length > 0) {
@@ -1953,9 +1973,9 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         // Get rent records only for flats assigned to this manager
         const rentFilter = {
           building: building._id,
-          manager: user._id,
           year: requestedYear,
         };
+
 
         if (!isAllMonths) {
           rentFilter.month = requestedMonth;
@@ -2124,49 +2144,41 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
     const limit = req.query.limit ? Math.max(1, parseInt(req.query.limit, 10)) : 10;
     const skip = (page - 1) * limit;
 
-    // 5️⃣ Get only flats assigned to this manager in this building
-    const assignedFlats = await Flat.find({
-      building: buildingId,
-      manager: user._id,
-    }).select("_id").lean();
+    // 5️⃣ Get assigned flats for this manager in this building
+    const managerDoc = await Manager.findById(user._id)
+      .select("assignedProperties")
+      .lean();
 
-    const assignedFlatIds = assignedFlats.map(f => f._id);
+    const assignedFlatMap = new Map(); // buildingId -> Set(flatIds)
+    (managerDoc?.assignedProperties || []).forEach((prop) => {
+      if (!prop.building) return;
+      const buildingKey = prop.building.toString();
+      const existing = assignedFlatMap.get(buildingKey) || new Set();
+      (prop.flats || []).forEach((flatId) => {
+        if (flatId) existing.add(flatId.toString());
+      });
+      assignedFlatMap.set(buildingKey, existing);
+    });
 
-    if (!assignedFlatIds.length) {
-      return res
-        .status(200)
-        .json(
-          ApiResponse.success(
-            {
-              building: {
-                id: building._id,
-                name: building.buildingName,
-              },
-              month: requestedMonth,
-              year: requestedYear,
-              rentDetails: [],
-            },
-            "No flats assigned to this manager in this building",
-            {
-              pagination: {
-                page,
-                limit,
-                totalPages: 0,
-                totalItems: 0,
-              },
-            }
-          )
-        );
-    }
+    const buildingKey = buildingId.toString();
+    const assignedFlatIds = Array.from(assignedFlatMap.get(buildingKey) || []);
+    const assignedFlatObjectIds = assignedFlatIds.map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+
 
     // 6️⃣ Build rent filter - only for manager's assigned flats
     const rentFilter = {
       building: building._id,
-      flat: { $in: assignedFlatIds },
-      manager: user._id,
       month: requestedMonth,
       year: requestedYear,
     };
+
+    // Only filter by flat if explicit assignments exist
+    if (assignedFlatObjectIds.length > 0) {
+      rentFilter.flat = { $in: assignedFlatObjectIds };
+    }
+
 
     if (paymentStatus) rentFilter.paymentStatus = paymentStatus;
 
