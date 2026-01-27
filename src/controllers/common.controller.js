@@ -2051,25 +2051,33 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
 
     // ✅ Filter expenses based on target period
     const filteredExpenses = expenses.filter(exp => {
-      const expenseDate = new Date(exp.expenseDate || exp.createdAt);
-      expenseDate.setHours(0, 0, 0, 0);
-      const expenseMonthYear = expenseDate.toISOString().slice(0, 7);
+      const expenseDateObj = new Date(exp.expenseDate || exp.createdAt);
+      const expenseDateStr = expenseDateObj.toISOString().split('T')[0];
+      const expenseMonthYear = expenseDateStr.slice(0, 7); // YYYY-MM
 
       // Always show recurring expenses
       if (exp.addEveryMonth) {
         return true;
       }
 
-      // For one-time expenses:
-      // 1. If showing next month (current rent paid), only show expenses for next month period
-      // 2. If showing current month, only show unpaid month expenses
-      if (showingNextMonth && targetPeriodStart && targetPeriodEnd) {
-        // Check if expense date is within the target (next) period
-        return expenseDate >= targetPeriodStart && expenseDate <= targetPeriodEnd;
-      } else {
-        // Standard logic: hide one-time expenses from paid months
-        return !paidMonths.has(expenseMonthYear);
+      // 1. If in target period (Current or Next), ALWAYS show it
+      if (targetPeriodStart && targetPeriodEnd) {
+        const startStr = new Date(targetPeriodStart).toISOString().split('T')[0];
+        const endStr = new Date(targetPeriodEnd).toISOString().split('T')[0];
+
+        if (expenseDateStr >= startStr && expenseDateStr <= endStr) {
+          return true;
+        }
       }
+
+      // 2. If showing next month and not in target period, hide it
+      if (showingNextMonth) {
+        return false;
+      }
+
+      // 3. Fallback: hide one-time expenses from paid months
+      // (Using map check which relies on date matching too, but kept for legacy compat)
+      return !paidMonths.has(expenseMonthYear);
     });
 
     // Format expenses with date/month information

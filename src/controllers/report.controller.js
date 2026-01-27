@@ -118,8 +118,8 @@ const getalltenants = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
-    // 4️⃣ Fetch all tenants (no .select())
-    const tenants = await Tenant.find({
+    // 4️⃣ Fetch Active Tenants
+    const activeTenantsRaw = await Tenant.find({
       building: buildingId,
       isActiveTenant: true,
     })
@@ -130,16 +130,10 @@ const getalltenants = asyncHandler(async (req, res) => {
       .populate("rentHistory") // full history
       .lean();
 
-    if (!tenants.length) {
-      return res
-        .status(200)
-        .json(ApiResponse.success([], "No tenants found in this building"));
-    }
-
-    // 5️⃣ Fetch latest rent for each tenant to get dueDate
+    // 5️⃣ Process Active Tenants (Add Due Date & Total Members)
     const Rent = mongoose.model("Rent");
-    const tenantsWithDueDate = await Promise.all(
-      tenants.map(async (tenant) => {
+    const activeTenants = await Promise.all(
+      activeTenantsRaw.map(async (tenant) => {
         const latestRent = await Rent.findOne({ tenant: tenant._id })
           .sort({ createdAt: -1 })
           .select("rentDueDate paymentStatus remainingBalance")
@@ -147,6 +141,7 @@ const getalltenants = asyncHandler(async (req, res) => {
 
         return {
           ...tenant,
+          totalMembers: 1 + (tenant.familyDetails?.length || 0), // ✅ Dynamically calculate total members
           rentDueDate: latestRent?.rentDueDate || null,
           paymentStatus: latestRent?.paymentStatus || "N/A",
           remainingBalance: latestRent?.remainingBalance || 0,
@@ -154,9 +149,55 @@ const getalltenants = asyncHandler(async (req, res) => {
       })
     );
 
-    return res
-      .status(200)
-      .json(ApiResponse.success(tenantsWithDueDate, "Tenants fetched successfully"));
+    // 6️⃣ Fetch Moved Out Tenants (History from Flats)
+    const flats = await Flat.find({ building: buildingId })
+      .select("flatNumber floorLabel previousTenants")
+      .populate({
+        path: "previousTenants.tenant",
+        select: "fullName phone email profilePhoto rehotraID familyDetails",
+      })
+      .lean();
+
+    const movedOutTenants = [];
+    flats.forEach((flat) => {
+      if (flat.previousTenants && flat.previousTenants.length > 0) {
+        flat.previousTenants.forEach((pt) => {
+          if (pt.tenant) {
+            movedOutTenants.push({
+              _id: pt.tenant._id,
+              fullName: pt.tenant.fullName,
+              phone: pt.tenant.phone,
+              email: pt.tenant.email,
+              profilePhoto: pt.tenant.profilePhoto,
+              rehotraID: pt.tenant.rehotraID,
+              flat: {
+                flatNumber: flat.flatNumber,
+                floorLabel: flat.floorLabel,
+              },
+              // Use stored rentAmount in history or fallback
+              rentAmount: pt.rentAmount,
+              moveInDate: pt.moveInDate,
+              moveOutDate: pt.moveOutDate,
+              totalMembers: 1 + (pt.tenant.familyDetails?.length || 0),
+              status: "Moved Out",
+            });
+          }
+        });
+      }
+    });
+
+    // Sort moved out by moveOutDate desc
+    movedOutTenants.sort((a, b) => new Date(b.moveOutDate) - new Date(a.moveOutDate));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          activeTenants,
+          movedOutTenants,
+        },
+        "Tenants fetched successfully"
+      )
+    );
 
   } catch (error) {
     console.error("❌ Error fetching tenants:", error);
@@ -241,6 +282,7 @@ const getAllBuildingsTenants = asyncHandler(async (req, res) => {
 
             return {
               ...tenant,
+              totalMembers: 1 + (tenant.familyDetails?.length || 0), // ✅ Dynamically calculate total members
               rentDueDate: latestRent?.rentDueDate || null,
               paymentStatus: latestRent?.paymentStatus || "N/A",
               remainingBalance: latestRent?.remainingBalance || 0,
@@ -260,10 +302,39 @@ const getAllBuildingsTenants = asyncHandler(async (req, res) => {
       })
     );
 
-    // 4️⃣ Calculate overall summary
+    // 4️⃣ Fetch Unassigned Tenants (Not assigned to any building)
+    const unassignedTenants = await Tenant.find({
+      owner: user._id,
+      building: null,
+    })
+      .populate("owner", "fullName phone email")
+      .populate("manager", "fullName phone email")
+      .select("-__v")
+      .lean();
+
+    const unassignedTenantsWithData = await Promise.all(
+      unassignedTenants.map(async (tenant) => {
+        // Fetch latest rent (might be null or archival)
+        const latestRent = await RentModel.findOne({ tenant: tenant._id })
+          .sort({ createdAt: -1 })
+          .select("rentDueDate paymentStatus remainingBalance")
+          .lean();
+
+        return {
+          ...tenant,
+          totalMembers: 1 + (tenant.familyDetails?.length || 0), // ✅ Dynamically calculate total members
+          rentDueDate: latestRent?.rentDueDate || null,
+          paymentStatus: latestRent?.paymentStatus || "N/A",
+          remainingBalance: latestRent?.remainingBalance || 0,
+        };
+      })
+    );
+
+    // 5️⃣ Calculate overall summary
     const summary = {
       totalBuildings: buildingReports.length,
       totalTenants: buildingReports.reduce((sum, b) => sum + b.totalTenants, 0),
+      totalUnassignedTenants: unassignedTenantsWithData.length,
     };
 
     return res.status(200).json(
@@ -271,6 +342,7 @@ const getAllBuildingsTenants = asyncHandler(async (req, res) => {
         {
           summary,
           buildings: buildingReports,
+          unassignedTenants: unassignedTenantsWithData, // ✅ Include unassigned tenants list
         },
         "All buildings tenants fetched successfully"
       )
@@ -412,6 +484,7 @@ const getManagerAllBuildingsTenants = asyncHandler(async (req, res) => {
 
             return {
               ...tenant,
+              totalMembers: 1 + (tenant.familyDetails?.length || 0), // ✅ Dynamically calculate total members
               rentDueDate: latestRent?.rentDueDate || null,
               paymentStatus: latestRent?.paymentStatus || "N/A",
               remainingBalance: latestRent?.remainingBalance || 0,
