@@ -241,7 +241,7 @@ export const ensureCurrentRentHttp = async (req, res) => {
     const rent = await ensureCurrentRent(tenantId, new Date());
     return res
       .status(200)
-      .json(ApiResponse.success("Current rent ensured successfully", rent));
+      .json(ApiResponse.success(rent, "Current rent ensured successfully"));
   } catch (err) {
     console.error("❌ ensureCurrentRentHttp error:", err);
     return res
@@ -689,7 +689,7 @@ const getCurrentRent = async (req, res) => {
       ? "Only expenses are due now. Rent will be added on due date."
       : "Total pending amount including arrears.";
 
-    return res.status(200).json(ApiResponse.success("Current rent fetched successfully", rentData));
+    return res.status(200).json(ApiResponse.success(rentData, "Current rent fetched successfully"));
 
   } catch (err) {
     console.error("❌ getCurrentRent error:", err);
