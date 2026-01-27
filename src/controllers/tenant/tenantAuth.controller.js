@@ -7,6 +7,7 @@ import FlatModel from "../../models/Flat.model.js";
 import MessageModel from "../../models/Message.model.js";
 import Rent from "../../models/rent.model.js";
 import FlatExpense from "../../models/flatExpense.model.js";
+import Payment from "../../models/payment.model.js";
 import { notifyMaintenanceRequest } from "../../services/notification.service.js";
 
 
@@ -76,64 +77,87 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
     // Format rent records for response
-    const formattedRentRecords = rentRecords.map((rent) => ({
-      rentId: rent._id || "",
-      month: rent.month || "",
-      year: rent.year || 0,
-      rentStartDate: rent.rentStartDate || "",
-      rentEndDate: rent.rentEndDate || "",
-      rentDueDate: rent.rentDueDate || "",
-      baseRent: rent.baseRent || 0,
-      previousBalance: rent.previousBalance || 0,
-      maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
-      expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
-      totalPayable: rent.totalPayable || 0,
-      totalPaid: rent.totalPaid || 0,
-      remainingBalance: rent.remainingBalance || 0,
-      paymentStatus: rent.paymentStatus || "Pending",
-      status: rent.status || "Active",
-      lastPaymentDate: rent.lastPaymentDate || null,
-      delayDays: rent.delayDays || 0,
-      remarks: rent.remarks || "",
-      flatNumber: rent.flatNumber || rent.flat?.flatNumber || "",
-      buildingName: rent.buildingName || rent.building?.buildingName || "",
-      flat: rent.flat ? {
-        flatId: rent.flat._id || "",
-        flatNumber: rent.flat.flatNumber || "",
-        floorLabel: rent.flat.floorLabel || "",
-        flatType: rent.flat.flatType || "",
-      } : null,
-      building: rent.building ? {
-        buildingId: rent.building._id || "",
-        buildingName: rent.building.buildingName || "",
-        buildingAddress: rent.building.buildingAddress || "",
-      } : null,
-      owner: rent.owner ? {
-        ownerId: rent.owner._id || "",
-        fullName: rent.owner.fullName || "",
-        phone: rent.owner.phone || "",
-        email: rent.owner.email || "",
-      } : null,
-      manager: rent.manager ? {
-        managerId: rent.manager._id || "",
-        fullName: rent.manager.fullName || "",
-        phone: rent.manager.phone || "",
-        email: rent.manager.email || "",
-      } : null,
-      payments: rent.payments ? rent.payments.map((payment) => ({
-        paymentId: payment._id || "",
-        paymentDate: payment.paymentDate || "",
-        amount: payment.amount || 0,
-        paymentMethod: payment.paymentMethod || "",
-        transactionId: payment.transactionId || "",
-        receivedBy: payment.receivedBy || "",
-        carryForwardAmount: payment.carryForwardAmount || 0,
-        remarks: payment.remarks || "",
-        createdAt: payment.createdAt || "",
-      })) : [],
-      createdAt: rent.createdAt || "",
-      updatedAt: rent.updatedAt || "",
-    }));
+    const formattedRentRecords = rentRecords.map((rent) => {
+      // ✅ Postpaid Logic: Hide Rent if not due yet
+      let baseRentToCheck = rent.baseRent || 0;
+      let totalPayableVal = rent.totalPayable || 0;
+      let remainingBalanceVal = rent.remainingBalance || 0;
+      let isRentHidden = false;
+
+      const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
+      const now = new Date();
+      const dueDate = new Date(rent.rentDueDate);
+
+      // If Postpaid AND Before Due Date -> Hide Rent Component
+      if (paymentMode === "Postpaid" && now < dueDate) {
+        isRentHidden = true;
+        // Remove base rent from totals
+        totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
+        remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
+        // Set displayed baseRent to 0
+        baseRentToCheck = 0;
+      }
+
+      return {
+        rentId: rent._id || "",
+        month: rent.month || "",
+        year: rent.year || 0,
+        rentStartDate: rent.rentStartDate || "",
+        rentEndDate: rent.rentEndDate || "",
+        rentDueDate: rent.rentDueDate || "",
+        baseRent: baseRentToCheck, // ✅ Conditional
+        previousBalance: rent.previousBalance || 0,
+        maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
+        expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
+        totalPayable: totalPayableVal, // ✅ Conditional
+        totalPaid: rent.totalPaid || 0,
+        remainingBalance: remainingBalanceVal, // ✅ Conditional
+        paymentStatus: rent.paymentStatus || "Pending",
+        status: rent.status || "Active",
+        lastPaymentDate: rent.lastPaymentDate || null,
+        delayDays: rent.delayDays || 0,
+        remarks: rent.remarks || "",
+        isRentHidden: isRentHidden, // ✅ Flag
+        flatNumber: rent.flatNumber || rent.flat?.flatNumber || "",
+        buildingName: rent.buildingName || rent.building?.buildingName || "",
+        flat: rent.flat ? {
+          flatId: rent.flat._id || "",
+          flatNumber: rent.flat.flatNumber || "",
+          floorLabel: rent.flat.floorLabel || "",
+          flatType: rent.flat.flatType || "",
+        } : null,
+        building: rent.building ? {
+          buildingId: rent.building._id || "",
+          buildingName: rent.building.buildingName || "",
+          buildingAddress: rent.building.buildingAddress || "",
+        } : null,
+        owner: rent.owner ? {
+          ownerId: rent.owner._id || "",
+          fullName: rent.owner.fullName || "",
+          phone: rent.owner.phone || "",
+          email: rent.owner.email || "",
+        } : null,
+        manager: rent.manager ? {
+          managerId: rent.manager._id || "",
+          fullName: rent.manager.fullName || "",
+          phone: rent.manager.phone || "",
+          email: rent.manager.email || "",
+        } : null,
+        payments: rent.payments ? rent.payments.map((payment) => ({
+          paymentId: payment._id || "",
+          paymentDate: payment.paymentDate || "",
+          amount: payment.amount || 0,
+          paymentMethod: payment.paymentMethod || "",
+          transactionId: payment.transactionId || "",
+          receivedBy: payment.receivedBy || "",
+          carryForwardAmount: payment.carryForwardAmount || 0,
+          remarks: payment.remarks || "",
+          createdAt: payment.createdAt || "",
+        })) : [],
+        createdAt: rent.createdAt || "",
+        updatedAt: rent.updatedAt || "",
+      };
+    });
 
     // Structure the response
     const profileData = {
@@ -270,6 +294,125 @@ const tenantProfile = asyncHandler(async (req, res) => {
         leaseStart: tenant.leaseStart || "",
         leaseEnd: tenant.leaseEnd || "",
         totalLeaseMonths: totalLeaseMonths,
+        // ✅ Current Month Rent Breakdown
+        currentMonthBreakdown: latestActiveRent ? (() => {
+          const rentStart = new Date(latestActiveRent.rentStartDate);
+          const rentEnd = new Date(latestActiveRent.rentEndDate);
+          rentStart.setHours(0, 0, 0, 0);
+          rentEnd.setHours(23, 59, 59, 999);
+
+          const currentMonthExpenses = flatExpenses.filter(exp => {
+            if (!exp.includeInRent) return false;
+            // Always include recurring
+            if (exp.addEveryMonth) return true;
+            // Include one-time if within rent period
+            const expDate = new Date(exp.expenseDate || exp.createdAt);
+            expDate.setHours(0, 0, 0, 0);
+            return expDate >= rentStart && expDate <= rentEnd;
+          });
+
+          // ✅ Postpaid Logic: Hide Rent if not due yet
+          let baseRentToCheck = latestActiveRent.baseRent || 0;
+          let totalPayableVal = latestActiveRent.totalPayable || 0;
+          let remainingBalanceVal = latestActiveRent.remainingBalance || 0;
+
+          const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
+          const now = new Date();
+          const dueDate = new Date(latestActiveRent.rentDueDate);
+
+          let isRentHidden = false;
+
+          // If Postpaid AND Before Due Date -> Hide Rent Component
+          if (paymentMode === "Postpaid" && now < dueDate) {
+            isRentHidden = true;
+
+            // Remove base rent from totals
+            // (Assuming totalPayable = baseRent + maintenance + expenses + arrears?)
+            // We just subtract baseRent to "hide" it from the current liability view
+            totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
+            remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
+
+            // Set displayed baseRent to 0
+            baseRentToCheck = 0;
+          }
+
+          // ✅ Calculate Arrears from previous months (Dynamic Calculation)
+          // Sum remainingBalance of all Active rents older than this one
+          const previousArrears = formattedRentRecords
+            .filter(r => r.status === "Active" && r.rentId.toString() !== latestActiveRent._id.toString())
+            .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+
+          // ✅ Calculate Available Advance (Carry Forward from Cancelled/Previous Rents)
+          const totalAdvanceAvailable = formattedRentRecords.reduce((total, r) => {
+            const rPayments = r.payments || [];
+            const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
+            return total + rAdvance;
+          }, 0);
+
+          const finalPreviousBalance = (latestActiveRent.previousBalance || 0) + previousArrears;
+          // Deduct advance from payable
+          const finalTotalPayable = Math.max(0, totalPayableVal + previousArrears - totalAdvanceAvailable);
+          const finalRemainingBalance = Math.max(0, remainingBalanceVal + previousArrears - totalAdvanceAvailable);
+
+          return {
+            month: latestActiveRent.month || "",
+            year: latestActiveRent.year || 0,
+
+            // ✅ Conditional Base Rent
+            baseRent: baseRentToCheck,
+
+            maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
+            expenses: latestActiveRent.expenses || 0, // Total expenses amount
+            expensesList: currentMonthExpenses.map(exp => ({
+              expenseId: exp._id || "",
+              serviceType: exp.serviceType || "",
+              amount: exp.amount || 0,
+              expenseDate: exp.expenseDate || "",
+              addEveryMonth: exp.addEveryMonth || false,
+              remark: exp.remark || ""
+            })),
+            securityDeposit: tenant.securityDeposit?.remainingDeposit || 0, // Showing remaining to pay
+
+            // ✅ Updated Previous Balance (Includes Calculated Arrears)
+            previousBalance: finalPreviousBalance,
+
+            // ✅ Conditional Totals (Includes Arrears)
+            totalPayable: finalTotalPayable,
+            totalPaid: latestActiveRent.totalPaid || 0,
+            remainingBalance: finalRemainingBalance,
+
+            // ✅ Security Deposit Totals (Requested)
+            totalPayableWithSecurityDeposit: finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
+            totalRemainingWithSecurityDeposit: finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
+
+            // ✅ Advance/Overpayment (Showing available credit)
+            carryForwardBalance: totalAdvanceAvailable,
+
+            paymentStatus: latestActiveRent.paymentStatus || "Pending",
+            rentDueDate: latestActiveRent.rentDueDate || null,
+
+            // Optional: Flag to tell UI that rent is hidden
+            isRentHidden: isRentHidden
+          };
+
+        })() : {
+          month: "",
+          year: 0,
+          baseRent: 0,
+          maintenanceCharges: 0,
+          expenses: 0,
+          expensesList: [],
+          securityDeposit: 0,
+          previousBalance: 0,
+          totalPayable: 0,
+          totalPaid: 0,
+          remainingBalance: 0,
+          totalPayableWithSecurityDeposit: 0,
+          totalRemainingWithSecurityDeposit: 0,
+          carryForwardBalance: 0,
+          paymentStatus: "No Rent Record",
+          rentDueDate: null,
+        },
         securityDeposit: {
           totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
           paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
@@ -336,10 +479,23 @@ const tenantProfile = asyncHandler(async (req, res) => {
         rentSummary: (() => {
           const activeRents = formattedRentRecords.filter(r => r.status === "Active");
           const totalPaid = activeRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
-          const totalPayable = activeRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
-          const totalRemaining = activeRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+          // ✅ Calculate Total Advance Available (from ALL records, including Cancelled)
+          const totalAdvanceAvailable = formattedRentRecords.reduce((total, r) => {
+            const rPayments = r.payments || [];
+            const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
+            return total + rAdvance;
+          }, 0);
+
+          // Original totals
+          const totalPayableVal = activeRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
+          const totalRemainingVal = activeRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+
+          // ✅ Apply Advance Deduction to Summary Totals
+          const totalPayable = Math.max(0, totalPayableVal - totalAdvanceAvailable);
+          const totalRemaining = Math.max(0, totalRemainingVal - totalAdvanceAvailable);
+
           // Calculate carry forward balance (overpayment that carries forward)
-          const carryForwardBalance = Math.max(0, totalPaid - totalPayable);
+          const carryForwardBalance = totalAdvanceAvailable;
           // Security deposit remaining
           const securityDepositRemaining = tenant.securityDeposit?.remainingDeposit || 0;
           return {
@@ -347,6 +503,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
             totalPaid,
             totalPayable,
             totalRemaining,
+
+
+
             carryForwardBalance, // Overpaid amount that carries forward to next month
             // Including security deposit remaining
             totalPayableWithSecurityDeposit: totalPayable + securityDepositRemaining,
@@ -439,6 +598,44 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. You are not allowed to edit this tenant."));
+    }
+
+    // ✅ Parse bankDetails from form-data (handles bracket notation like bankDetails[bankName])
+    // This is crucial for multipart/form-data requests
+    let parsedBankDetails = {};
+
+    // Check for bracket notation
+    const bankDetailKeys = ["bankName", "accountNumber", "ifscCode", "accountHolderName", "upiId"];
+    for (const key of bankDetailKeys) {
+      const bracketKey = `bankDetails[${key}]`;
+      if (req.body[bracketKey]) {
+        parsedBankDetails[key] = req.body[bracketKey];
+      }
+    }
+
+    // Check for JSON string or object
+    if (req.body.bankDetails) {
+      if (typeof req.body.bankDetails === "string") {
+        try {
+          const parsed = JSON.parse(req.body.bankDetails);
+          parsedBankDetails = { ...parsedBankDetails, ...parsed };
+        } catch (e) {
+          return res.status(400).json(ApiResponse.error("Invalid bankDetails format. It must be valid JSON."));
+        }
+      } else if (typeof req.body.bankDetails === "object") {
+        parsedBankDetails = { ...parsedBankDetails, ...req.body.bankDetails };
+      }
+    }
+
+    // ✅ MERGE with existing tenant bankDetails to prevent overwriting with partial data
+    if (Object.keys(parsedBankDetails).length > 0) {
+      // Mongoose document toObject() might be needed if tenant is a mongoose doc
+      const existingBankDetails = tenant.bankDetails ? (tenant.bankDetails.toObject ? tenant.bankDetails.toObject() : tenant.bankDetails) : {};
+
+      req.body.bankDetails = {
+        ...existingBankDetails,
+        ...parsedBankDetails
+      };
     }
 
     // ✅ Handle file uploads (profilePhoto, idProof, etc.)

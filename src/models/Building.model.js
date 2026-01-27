@@ -62,6 +62,17 @@ const buildingSchema = new Schema(
       hospitalNearby: { type: Boolean, default: false },
       marketNearby: { type: Boolean, default: false },
       schoolNearby: { type: Boolean, default: false },
+
+      // 🆕 New Amenities added
+      freeWifi: { type: Boolean, default: false },
+      paidWifi: { type: Boolean, default: false },
+      gasLine: { type: Boolean, default: false },
+      playground: { type: Boolean, default: false },
+      club: { type: Boolean, default: false },
+      fireSafety: { type: Boolean, default: false },
+      onSiteMaintenance: { type: Boolean, default: false },
+      elevator: { type: Boolean, default: false }, // Alias for lift
+      rampAccess: { type: Boolean, default: false },
     },
 
     // ⚡ Electricity Info (Building Level)

@@ -151,6 +151,7 @@ const flatSchema = new Schema(
         taoism: { type: Boolean, default: false },
         shinto: { type: Boolean, default: false },
         other: { type: Boolean, default: false },
+        jainism: { type: Boolean, default: false },
       },
       maritalStatus: {
         Bachelor: { type: Boolean, default: false },

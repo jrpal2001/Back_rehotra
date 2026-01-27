@@ -302,9 +302,13 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     flat: { $in: allManagedFlatIds },
     month: monthName,
     year: yearInt,
+    $or: [
+      { status: "Active" },
+      { status: { $exists: false } },
+    ],
   }).select(
-    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate status"
-  );
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate status expenses tenant"
+  ).populate("tenant", "conditions");
 
   // Active rents only (for Total Rent - what's currently owed)
   // Active rents only (for Remaining Rent calculation)
@@ -313,10 +317,12 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   );
 
   // Total rent includes ALL rents (Active + Cancelled) to show full month activity
-  const currentMonthTotalRent = allMonthlyRents.reduce(
-    (s, r) => s + (r.totalPayable || 0),
-    0
-  );
+  const currentMonthTotalRent = allMonthlyRents.reduce((s, r) => {
+    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+    const isDue = new Date() >= new Date(r.rentDueDate);
+    const amount = (paymentMode === "Postpaid" && !isDue) ? (r.expenses || 0) : (r.totalPayable || 0);
+    return s + amount;
+  }, 0);
 
   // Received rent is from ALL rents (including cancelled with payments)
   const currentMonthReceivedRent = allMonthlyRents.reduce(
@@ -325,10 +331,14 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   );
 
   // Remaining rent is from Active rents only (what's still owed)
-  const currentMonthRemainingRent = activeRents.reduce(
-    (s, r) => s + (r.remainingBalance || 0),
-    0
-  );
+  const currentMonthRemainingRent = activeRents.reduce((s, r) => {
+    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+    const isDue = new Date() >= new Date(r.rentDueDate);
+    const remaining = (paymentMode === "Postpaid" && !isDue)
+      ? Math.max(0, (r.expenses || 0) - (r.totalPaid || 0))
+      : (r.remainingBalance || 0);
+    return s + remaining;
+  }, 0);
 
   // Count UNIQUE flats for each category (not rent records)
   const uniqueFlatIds = [...new Set(allMonthlyRents.map(r => r.flat?.toString()))];
@@ -1126,8 +1136,13 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
       flat: { $in: flatIds },
       month: monthName,
       year: selectedYear,
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     })
-      .select("flat tenant totalPayable totalPaid remainingBalance paymentStatus rentDueDate rentStartDate")
+      .select("flat tenant totalPayable totalPaid remainingBalance paymentStatus rentDueDate rentStartDate expenses")
+      .populate("tenant", "conditions")
       .lean();
 
     const rentMap = new Map();
@@ -1177,9 +1192,15 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
           ownerName: safe(flat.building?.owner?.fullName),
         },
         rent: {
-          totalPayable: rentInfo?.totalPayable || 0,
+          totalPayable: ((rentInfo?.tenant?.conditions?.paymentMode === "Postpaid" && new Date() < new Date(rentInfo?.rentDueDate))
+            ? (rentInfo?.expenses || 0) : (rentInfo?.totalPayable || 0)),
+
           totalPaid: rentInfo?.totalPaid || 0,
-          remainingBalance: rentInfo?.remainingBalance || 0,
+
+          remainingBalance: ((rentInfo?.tenant?.conditions?.paymentMode === "Postpaid" && new Date() < new Date(rentInfo?.rentDueDate))
+            ? Math.max(0, (rentInfo?.expenses || 0) - (rentInfo?.totalPaid || 0))
+            : (rentInfo?.remainingBalance || 0)),
+
           paymentStatus: rentInfo?.paymentStatus || "No Record",
           dueDate: rentInfo?.rentDueDate || null,
         },
@@ -1272,6 +1293,10 @@ const getManagerReceivedflatrents = asyncHandler(async (req, res) => {
       month: monthName,
       year: selectedYear,
       totalPaid: { $gt: 0 },
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     };
 
     // For search, we need to get matching flat/tenant IDs first
@@ -1594,6 +1619,12 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
 
       // Determine display status for cancelled rents
       const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
+      // Apply Postpaid Logic
+      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+      const isDue = new Date() >= new Date(rent.rentDueDate);
+      const showTotalPayable = (paymentMode === "Postpaid" && !isDue) ? (rent.expenses || 0) : (rent.totalPayable || 0);
+      const showRemainingBalance = (paymentMode === "Postpaid" && !isDue) ? Math.max(0, (rent.expenses || 0) - (rent.totalPaid || 0)) : (rent.remainingBalance || 0);
+
       const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
       const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
 
@@ -1601,7 +1632,7 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
         roomType: getBhkLabel(flat),
-        ...(flat?.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
+        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
         floorNumber: safe(flat?.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
         building: {
@@ -1621,9 +1652,9 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
           tenantName: safe(rent.tenant?.fullName),
         },
         rent: {
-          totalPayable: rent.totalPayable || 0,
+          totalPayable: showTotalPayable,
           totalPaid: rent.totalPaid || 0,
-          remainingBalance: rent.remainingBalance || 0,
+          remainingBalance: showRemainingBalance,
           paymentStatus: rent.paymentStatus || "Pending",
           dueDate: rent.rentDueDate || null,
         },

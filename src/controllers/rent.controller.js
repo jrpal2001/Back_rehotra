@@ -154,6 +154,11 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       const newTotalPayable = rent.totalPayable + maintenanceDiff;
       const newRemainingBalance = rent.remainingBalance + maintenanceDiff;
 
+      // Recalculate payment status
+      let newPaymentStatus = "Pending";
+      if (rent.totalPaid >= newTotalPayable) newPaymentStatus = "Paid";
+      else if (rent.totalPaid > 0) newPaymentStatus = "Partially Paid";
+
       // Update the rent record
       rent = await Rent.findByIdAndUpdate(
         rent._id,
@@ -161,6 +166,7 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
           maintenanceCharges: currentMaintenanceCharges,
           totalPayable: newTotalPayable,
           remainingBalance: Math.max(0, newRemainingBalance),
+          paymentStatus: newPaymentStatus
         },
         { new: true }
       );
@@ -168,17 +174,25 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       console.log(`✅ Updated rent ${rent._id}: maintenanceCharges=${currentMaintenanceCharges}, totalPayable=${newTotalPayable}`);
     }
   } else {
-    // ✅ Calculate recurring expenses for this flat/tenant
-    // Get all expenses marked as includeInRent: true AND addEveryMonth: true
-    const recurringExpenses = await FlatExpense.find({
+    // ✅ Calculate expenses (Recurring + One-time for this period)
+    const expensesList = await FlatExpense.find({
       flat: tenant.flat._id || tenant.flat,
       tenant: tenant._id,
       includeInRent: true,
-      addEveryMonth: true,
+      $or: [
+        { addEveryMonth: true },
+        {
+          addEveryMonth: false,
+          expenseDate: {
+            $gte: period.rentStartDate,
+            $lte: period.rentEndDate,
+          },
+        },
+      ],
     }).lean();
 
-    // ✅ Sum of recurring FlatExpenses only
-    const flatExpenseTotal = recurringExpenses.reduce(
+    // ✅ Sum of all applicable expenses
+    const flatExpenseTotal = expensesList.reduce(
       (sum, exp) => sum + (exp.amount || 0),
       0
     );
@@ -199,7 +213,7 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       baseRent: tenant.rentAmount,
       previousBalance: 0,
       maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
-      expenses: flatExpenseTotal, // ✅ Separate: Only from FlatExpense with addEveryMonth: true
+      expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
       totalPaid: 0,
       totalPayable: totalPayable, // baseRent + maintenanceCharges + expenses
       remainingBalance: totalPayable,
@@ -450,16 +464,25 @@ export const generateNextMonthRent = async (req, res) => {
     const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
     const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
 
-    // ✅ Calculate recurring expenses for this flat/tenant
-    const recurringExpenses = await FlatExpense.find({
+    // ✅ Calculate expenses (Recurring + One-time for next period)
+    const expensesList = await FlatExpense.find({
       flat: tenant.flat._id || tenant.flat,
       tenant: tenant._id,
       includeInRent: true,
-      addEveryMonth: true,
+      $or: [
+        { addEveryMonth: true },
+        {
+          addEveryMonth: false,
+          expenseDate: {
+            $gte: nextPeriod.rentStartDate,
+            $lte: nextPeriod.rentEndDate,
+          },
+        },
+      ],
     }).lean();
 
-    // ✅ Sum of recurring FlatExpenses only
-    const flatExpenseTotal = recurringExpenses.reduce(
+    // ✅ Sum of all applicable expenses
+    const flatExpenseTotal = expensesList.reduce(
       (sum, exp) => sum + (exp.amount || 0),
       0
     );
@@ -486,7 +509,7 @@ export const generateNextMonthRent = async (req, res) => {
       baseRent: adjustedBaseRent,
       previousBalance,
       maintenanceCharges: maintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
-      expenses: flatExpenseTotal, // ✅ Separate: Only from FlatExpense with addEveryMonth: true
+      expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
       totalPaid: initialTotalPaid, // Apply advance payment
       totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
       remainingBalance: initialRemainingBalance,
@@ -532,33 +555,35 @@ const getCurrentRent = async (req, res) => {
   try {
     const { tenantId } = req.params;
 
+    // 1. Ensure rent exists
     const rent = await ensureCurrentRent(tenantId, new Date());
+
+    // 2. Fetch full details for calculation (Payment History & Other Rents)
+    // We need all rent records to calculate dynamic arrears and carry forward
+    const rentRecords = await Rent.find({ tenant: tenantId })
+      .populate("payments", "carryForwardAmount")
+      .lean();
+
+    // 3. Fetch Tenant for Security Deposit
+    const tenant = await Tenant.findById(tenantId).select("securityDeposit conditions").lean();
+
+    // 4. Find the *current* populated rent for response
     const populated = await Rent.findById(rent._id)
       .populate("payments")
       .populate("flat", "flatNumber floorLabel")
       .populate("building", "buildingName")
       .populate("manager", "fullName phone rehotraID");
 
-    // ✅ Get tenant to check payment mode
-    const tenant = await Tenant.findById(tenantId).select("conditions").lean();
     const paymentMode = tenant?.conditions?.paymentMode || "Postpaid";
-
-    // ✅ For Postpaid: Check if due date has arrived
     const now = new Date();
     const dueDate = new Date(populated.rentDueDate);
     const isDueDateReached = now >= dueDate;
 
-    // Convert to plain object for modification
     const rentData = populated.toObject();
 
-    // ✅ Fix null flatNumber and buildingName from populated relations
-    if (!rentData.flatNumber && populated.flat?.flatNumber) {
-      rentData.flatNumber = populated.flat.flatNumber;
-    }
-    if (!rentData.buildingName && populated.building?.buildingName) {
-      rentData.buildingName = populated.building.buildingName;
-    }
-    // Include manager info if available
+    // Fix null names
+    if (!rentData.flatNumber && populated.flat?.flatNumber) rentData.flatNumber = populated.flat.flatNumber;
+    if (!rentData.buildingName && populated.building?.buildingName) rentData.buildingName = populated.building.buildingName;
     if (populated.manager) {
       rentData.managerInfo = {
         id: populated.manager._id,
@@ -568,42 +593,107 @@ const getCurrentRent = async (req, res) => {
       };
     }
 
-    // ✅ If Postpaid AND due date NOT reached yet, modify original fields
+    // ============================================================
+    // 🧮 LOGIC ALIGNMENT WITH TENANT PROFILE
+    // ============================================================
+
+    // 1. Calculate Previous Arrears (Sum remainingBalance of OTHER Active rents)
+    const previousArrears = rentRecords
+      .filter(r => r.status === "Active" && r._id.toString() !== rent._id.toString())
+      .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+
+    // 2. Calculate Available Advance (Carry Forward)
+    // Sum carryForwardAmount from ALL payments in ALL rent records
+    const totalAdvanceAvailable = rentRecords.reduce((total, r) => {
+      const rPayments = r.payments || [];
+      const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
+      return total + rAdvance;
+    }, 0);
+
+    // 3. Postpaid Hiding Logic
+    let baseRentToCheck = rentData.baseRent || 0;
+    let totalPayableVal = rentData.totalPayable || 0;
+    let remainingBalanceVal = rentData.remainingBalance || 0;
+    let isRentHidden = false;
+
     if (paymentMode === "Postpaid" && !isDueDateReached) {
-      // Postpaid before due date: Hide rent amount, but show expenses
-      const expenseAmount = populated.expenses || 0;
-      const expensesPaid = Math.min(populated.totalPaid || 0, expenseAmount);
-      const expensesRemaining = Math.max(0, expenseAmount - expensesPaid);
-
-      // Modify original fields directly (no Flutter changes needed)
-      rentData.baseRent = 0;                    // Hide base rent until due date
-      rentData.totalPayable = expenseAmount;    // Only expenses payable before due
-      rentData.remainingBalance = expensesRemaining;
-
-      // Add helpful info fields
-      rentData.paymentMode = paymentMode;
-      rentData.isDueDateReached = false;
-      rentData.actualBaseRent = populated.baseRent;  // Store actual for reference
-      rentData.rentDueMessage = "Rent (₹" + populated.baseRent + ") will be due on " + dueDate.toLocaleDateString('en-IN');
-    } else {
-      // Prepaid OR Postpaid after due date: Show all amounts
-      rentData.paymentMode = paymentMode;
-      rentData.isDueDateReached = true;
-      rentData.actualBaseRent = populated.baseRent;
-      rentData.rentDueMessage = null;
+      isRentHidden = true;
+      // Deduct baseRent logic
+      const expenseAmount = rentData.expenses || 0;
+      // Re-calculate strictly for display: Expenses only
+      // But we should stick to tenantProfile logic: Subtract baseRent from totals
+      totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
+      remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
+      baseRentToCheck = 0;
     }
 
-    return res.status(200).json(
-      ApiResponse.success(
-        rentData,
-        "Current rent fetched successfully"
-      )
-    );
+    // 4. Apply Arrears and Advance deduction
+    const finalPreviousBalance = (rentData.previousBalance || 0) + previousArrears;
+    const finalTotalPayable = Math.max(0, totalPayableVal + previousArrears - totalAdvanceAvailable);
+    const finalRemainingBalance = Math.max(0, remainingBalanceVal + previousArrears - totalAdvanceAvailable);
+
+    // 5. Update Rent Data
+    rentData.baseRent = baseRentToCheck;
+    rentData.previousBalance = finalPreviousBalance;
+    rentData.totalPayable = finalTotalPayable;
+    rentData.remainingBalance = finalRemainingBalance;
+    rentData.carryForwardBalance = totalAdvanceAvailable;
+    rentData.isRentHidden = isRentHidden;
+
+    // 6. Security Deposit info
+    const securityDepositRemaining = tenant?.securityDeposit?.remainingDeposit || 0;
+    rentData.securityDepositRemaining = securityDepositRemaining;
+    rentData.totalPayableWithSecurityDeposit = finalTotalPayable + securityDepositRemaining;
+    rentData.totalRemainingWithSecurityDeposit = finalRemainingBalance + securityDepositRemaining;
+
+    // ============================================================
+    // 🧾 EXPENSES LIST RETRIEVAL
+    // ============================================================
+
+    // Helper to fetch expenses for a date range
+    const fetchExpensesForPeriod = async (startDate, endDate) => {
+      return FlatExpense.find({
+        flat: rent.flat,
+        tenant: tenantId,
+        includeInRent: true,
+        $or: [
+          { addEveryMonth: true },
+          {
+            addEveryMonth: false,
+            expenseDate: { $gte: startDate, $lte: endDate },
+          },
+        ],
+      }).select("serviceType amount expenseDate addEveryMonth remark").lean();
+    };
+
+    // A. Current Month Expenses
+    const currentPeriodStart = new Date(populated.rentStartDate);
+    const currentPeriodEnd = new Date(populated.rentEndDate);
+    const currentExpensesList = await fetchExpensesForPeriod(currentPeriodStart, currentPeriodEnd);
+    rentData.currentExpenses = currentExpensesList;
+
+    // B. Next Month Expenses (Only if Current Rent is Paid)
+    let nextMonthExpensesList = [];
+    if (populated.paymentStatus === "Paid") {
+      const nextPeriodStart = moment(currentPeriodStart).add(1, "month").toDate();
+      const nextPeriodEnd = moment(currentPeriodEnd).add(1, "month").toDate();
+      nextMonthExpensesList = await fetchExpensesForPeriod(nextPeriodStart, nextPeriodEnd);
+    }
+    rentData.nextMonthExpenses = nextMonthExpensesList;
+
+    // condition to show relevant expenses
+    rentData.displayExpenses = populated.paymentStatus === "Paid" ? nextMonthExpensesList : currentExpensesList;
+
+    // Helper message (optional)
+    rentData.paymentStatusMessage = isRentHidden
+      ? "Only expenses are due now. Rent will be added on due date."
+      : "Total pending amount including arrears.";
+
+    return res.status(200).json(ApiResponse.success("Current rent fetched successfully", rentData));
+
   } catch (err) {
     console.error("❌ getCurrentRent error:", err);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch current rent", err.message));
+    return res.status(500).json(ApiResponse.error("Failed to fetch current rent", err.message));
   }
 };
 

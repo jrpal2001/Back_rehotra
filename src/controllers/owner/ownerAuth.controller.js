@@ -95,9 +95,13 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     month: monthName,
     year: yearInt,
     flat: { $in: allFlatIds },
+    $or: [
+      { status: "Active" },
+      { status: { $exists: false } },
+    ],
   }).select(
-    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status"
-  );
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status expenses tenant"
+  ).populate("tenant", "conditions");
 
   // Active rents only (for Remaining Rent calculation)
   const activeRents = allMonthlyRents.filter(
@@ -105,10 +109,12 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   );
 
   // Total rent includes ALL rents (Active + Cancelled) to show full month activity
-  const currentMonthTotalRent = allMonthlyRents.reduce(
-    (sum, r) => sum + (r.totalPayable || 0),
-    0
-  );
+  const currentMonthTotalRent = allMonthlyRents.reduce((sum, r) => {
+    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+    const isDue = new Date() >= new Date(r.rentDueDate);
+    const amount = (paymentMode === "Postpaid" && !isDue) ? (r.expenses || 0) : (r.totalPayable || 0);
+    return sum + amount;
+  }, 0);
 
   // Received rent is from ALL rents (including cancelled with payments)
   const currentMonthReceivedRent = allMonthlyRents.reduce(
@@ -117,10 +123,14 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   );
 
   // Remaining rent is from Active rents only (what's still owed)
-  const currentMonthRemainingRent = activeRents.reduce(
-    (sum, r) => sum + (r.remainingBalance || 0),
-    0
-  );
+  const currentMonthRemainingRent = activeRents.reduce((sum, r) => {
+    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+    const isDue = new Date() >= new Date(r.rentDueDate);
+    const remaining = (paymentMode === "Postpaid" && !isDue)
+      ? Math.max(0, (r.expenses || 0) - (r.totalPaid || 0))
+      : (r.remainingBalance || 0);
+    return sum + remaining;
+  }, 0);
 
   // Count UNIQUE flats for each category (not rent records)
   const uniqueFlatIds = [...new Set(allMonthlyRents.map(r => r.flat?.toString()))];
@@ -1915,6 +1925,10 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
       owner: user._id,
       month: monthName,
       year: selectedYear,
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     };
 
     // For search, get matching flat/building/tenant IDs
@@ -1994,6 +2008,12 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
       const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
       const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
 
+      // Apply Postpaid Hiding Logic
+      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+      const isDue = new Date() >= new Date(rent.rentDueDate);
+      const showTotalPayable = (paymentMode === "Postpaid" && !isDue) ? (rent.expenses || 0) : (rent.totalPayable || 0);
+      const showRemainingBalance = (paymentMode === "Postpaid" && !isDue) ? Math.max(0, (rent.expenses || 0) - (rent.totalPaid || 0)) : (rent.remainingBalance || 0);
+
       return {
         flatId: flat?._id || "",
         flatNumber: safe(flat?.flatNumber),
@@ -2014,9 +2034,9 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
           managerName: safe(flat?.manager?.fullName),
         },
         rent: {
-          totalPayable: rent.totalPayable || 0,
+          totalPayable: showTotalPayable,
           totalPaid: rent.totalPaid || 0,
-          remainingBalance: rent.remainingBalance || 0,
+          remainingBalance: showRemainingBalance,
           paymentStatus: rent.paymentStatus || "No Record",
           dueDate: rent.rentDueDate || null,
         },
@@ -2071,6 +2091,10 @@ const getOwnerReceivedflatrents = asyncHandler(async (req, res) => {
       month: monthName,
       year: selectedYear,
       totalPaid: { $gt: 0 },
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     };
 
     // Get rent records first to filter by received payments
@@ -2568,6 +2592,10 @@ const getLatePayments = asyncHandler(async (req, res) => {
       year: yearInt,
       totalPaid: { $gt: 0 },
       lastPaymentDate: { $exists: true, $ne: null },
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     };
 
     // Role-based filtering
@@ -2773,6 +2801,10 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
       year: yearInt,
       totalPaid: { $gt: 0 },
       lastPaymentDate: { $exists: true, $ne: null },
+      $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ],
     };
 
     // Role-based filtering
@@ -3030,6 +3062,7 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
     const allRents = await Rent.find(rentFilter).lean();
     const totalLastMonthPaid = allRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
     const totalLastMonthRent = allRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
+    const paidTenantsCount = allRents.filter(r => (r.totalPaid || 0) > 0).length;
 
     // Format response - handle missing tenant info
     const payments = await Promise.all(rents.map(async (rent) => {
@@ -3071,7 +3104,7 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
         totalPaid: rent.totalPaid,
         remainingBalance: rent.remainingBalance,
         paymentStatus: rent.paymentStatus,
-        paidDate: rent.lastPaymentDate,
+        paidDate: rent.lastPaymentDate || null,
         assignedDate: assignedDate,
         unassignedDate: unassignedDate,
         status: rentStatus,
@@ -3083,7 +3116,8 @@ const getLastMonthBalance = asyncHandler(async (req, res) => {
         {
           period: { month: lastMonthName, year: lastMonthYear },
           summary: {
-            totalTenantsPaid: totalRecords,
+            totalTenantsBilled: totalRecords,
+            totalTenantsPaid: paidTenantsCount,
             totalLastMonthPaid,
             totalLastMonthRent,
             paidPercent: totalLastMonthRent > 0

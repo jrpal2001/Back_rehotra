@@ -163,7 +163,7 @@ const ownerEditProfileSchema = Joi.object({
   address: Joi.string().trim().optional().allow("", null).label("Address"),
   isActive: Joi.boolean().optional().label("Is Active"),
   religion: Joi.string()
-    .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Other")
+    .valid("Hindu", "Muslim", "Christian", "Sikh", "Buddhist", "Jainism", "Taoism", "Shinto", "Other")
     .optional()
     .allow("", null)
     .label("Religion"),
