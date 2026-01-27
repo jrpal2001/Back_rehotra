@@ -684,6 +684,12 @@ const getCurrentRent = async (req, res) => {
     // condition to show relevant expenses
     rentData.displayExpenses = populated.paymentStatus === "Paid" ? nextMonthExpensesList : currentExpensesList;
 
+    // ✅ Sync "expenses" amount to match the displayed list
+    // If showing next month's list, "expenses" field should show next month's total
+    if (populated.paymentStatus === "Paid") {
+      rentData.expenses = rentData.displayExpenses.reduce((sum, item) => sum + (item.amount || 0), 0);
+    }
+
     // Helper message (optional)
     rentData.paymentStatusMessage = isRentHidden
       ? "Only expenses are due now. Rent will be added on due date."
