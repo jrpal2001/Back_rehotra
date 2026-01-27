@@ -73,6 +73,7 @@ const buildingSchema = new Schema(
       onSiteMaintenance: { type: Boolean, default: false },
       elevator: { type: Boolean, default: false }, // Alias for lift
       rampAccess: { type: Boolean, default: false },
+      kidsFriendly: { type: Boolean, default: false },
     },
 
     // ⚡ Electricity Info (Building Level)
