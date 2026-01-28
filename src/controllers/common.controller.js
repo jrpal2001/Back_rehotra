@@ -154,19 +154,18 @@ const verifyOtp = asyncHandler(async (req, res) => {
       }
 
       // ============================================
-      //        🔥 SAVE FCM TOKEN IF NEW
+      //        🔥 SINGLE DEVICE: Replace All FCM Tokens
       // ============================================
       if (incomingFcmToken && incomingFcmToken.trim() !== "") {
         const tokenToAdd = incomingFcmToken.trim();
 
-        if (!user.FcmTokens.includes(tokenToAdd)) {
-          user.FcmTokens.push(tokenToAdd);
-          console.log("✅ FCM Token added:", tokenToAdd);
-        } else {
-          console.log("⚠️ FCM Token already exists, skipping:", tokenToAdd);
-        }
+        // ✅ Clear all existing FCM tokens and keep only the new one
+        user.FcmTokens = [tokenToAdd];
+        console.log("✅ FCM Token replaced (single device):", tokenToAdd);
       } else {
-        console.log("⚠️ No FCM token received.");
+        // No new token received - clear all existing tokens
+        user.FcmTokens = [];
+        console.log("⚠️ No FCM token received. Cleared all existing tokens.");
       }
 
       // Generate tokens
@@ -397,23 +396,18 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
     }
 
     // ============================================
-    //        � SAVE FCM TOKEN IF NEW (Manager/Tenant)
+    //        🔥 SINGLE DEVICE: Replace All FCM Tokens (Manager/Tenant)
     // ============================================
     if (incomingFcmToken && incomingFcmToken.trim() !== "") {
       const tokenToAdd = incomingFcmToken.trim();
 
-      if (!user.FcmTokens) {
-        user.FcmTokens = [];
-      }
-
-      if (!user.FcmTokens.includes(tokenToAdd)) {
-        user.FcmTokens.push(tokenToAdd);
-        console.log(`✅ FCM Token added for ${normalizedRole}:`, tokenToAdd);
-      } else {
-        console.log(`⚠️ FCM Token already exists for ${normalizedRole}, skipping:`, tokenToAdd);
-      }
+      // ✅ Clear all existing FCM tokens and keep only the new one
+      user.FcmTokens = [tokenToAdd];
+      console.log(`✅ FCM Token replaced (single device) for ${normalizedRole}:`, tokenToAdd);
     } else {
-      console.log(`⚠️ No FCM token received for ${normalizedRole}.`);
+      // No new token received - clear all existing tokens
+      user.FcmTokens = [];
+      console.log(`⚠️ No FCM token received for ${normalizedRole}. Cleared all existing tokens.`);
     }
 
     // �🔄 Refresh quick stats for managers so counts are accurate
