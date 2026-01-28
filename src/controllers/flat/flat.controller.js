@@ -897,7 +897,22 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 const getDashboardAllFlats = asyncHandler(async (req, res) => {
   try {
     const { buildingId } = req.params;
-    const { page = 1, limit = 10, flatNo = "" } = req.query;
+    const {
+      page = 1,
+      limit = 10,
+      flatNo = "",
+      search = "",           // Search across tenant name, phone, address, flat number
+      status = "all",        // all | occupied | empty
+      minRent,
+      maxRent,
+      minSecurityDeposit,
+      maxSecurityDeposit,
+      preferenceVegetarian,
+      preferenceNonVegetarian,
+      preferenceVegan,
+      preferenceBachelor,
+      preferenceFamily,
+    } = req.query;
 
     if (!buildingId || !mongoose.Types.ObjectId.isValid(buildingId)) {
       throw new ApiError(400, "Valid building ID is required");
@@ -908,8 +923,53 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
 
     // Build query filter
     const query = { building: buildingId };
+
+    // Legacy flatNo filter (kept for backwards compat)
     if (flatNo) {
       query.flatNumber = { $regex: flatNo, $options: "i" };
+    }
+
+    // Rent range filter
+    if (minRent || maxRent) {
+      query.rent = {};
+      if (minRent) query.rent.$gte = parseInt(minRent);
+      if (maxRent) query.rent.$lte = parseInt(maxRent);
+    }
+
+    // Security deposit range filter
+    if (minSecurityDeposit || maxSecurityDeposit) {
+      query.securityDeposit = {};
+      if (minSecurityDeposit) query.securityDeposit.$gte = parseInt(minSecurityDeposit);
+      if (maxSecurityDeposit) query.securityDeposit.$lte = parseInt(maxSecurityDeposit);
+    }
+
+    // Preferences filters
+    if (preferenceVegetarian === "true") query["preferences.food.vegetarian"] = true;
+    if (preferenceNonVegetarian === "true") query["preferences.food.nonVegetarian"] = true;
+    if (preferenceVegan === "true") query["preferences.food.vegan"] = true;
+    if (preferenceBachelor === "true") query["preferences.maritalStatus.Bachelor"] = true;
+    if (preferenceFamily === "true") query["preferences.maritalStatus.Family"] = true;
+
+    // Search: Find matching tenants by name/phone/address
+    let matchingTenantIds = [];
+    if (search && search.trim()) {
+      const searchRegex = { $regex: search.trim(), $options: "i" };
+      const matchingTenants = await Tenant.find({
+        building: buildingId,
+        $or: [
+          { fullName: searchRegex },
+          { phone: searchRegex },
+          { address: searchRegex },
+        ]
+      }).select("_id").lean();
+      matchingTenantIds = matchingTenants.map(t => t._id);
+
+      // Search by flat number OR tenant match
+      const flatNoRegex = { $regex: search.trim(), $options: "i" };
+      query.$or = [
+        { flatNumber: flatNoRegex },
+        ...(matchingTenantIds.length ? [{ tenant: { $in: matchingTenantIds } }] : []),
+      ];
     }
 
     // Pagination
@@ -919,7 +979,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone rentAmount rentDueDay totalMembers conditions",
+        select: "fullName phone rentAmount rentDueDay totalMembers conditions address",
       })
       .populate({
         path: "manager",
@@ -1015,8 +1075,16 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     }
 
     // ---------------- FIX: Always return array (never null, never empty object) ----------------
-    const finalOccupied = occupiedFlats.length > 0 ? occupiedFlats : [];
-    const finalEmpty = emptyFlats.length > 0 ? emptyFlats : [];
+    let finalOccupied = occupiedFlats.length > 0 ? occupiedFlats : [];
+    let finalEmpty = emptyFlats.length > 0 ? emptyFlats : [];
+
+    // Apply status filter
+    if (status === "occupied") {
+      finalEmpty = [];
+    } else if (status === "empty") {
+      finalOccupied = [];
+    }
+    // status === "all" - return both arrays as-is
 
     // Pagination meta
     const paginationMeta = {
@@ -1024,6 +1092,14 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       totalPages: Math.ceil(totalFlats / Number(limit)) || 1,
       totalFlats,
       limit: Number(limit),
+      appliedFilters: {
+        search: search || null,
+        status,
+        minRent: minRent || null,
+        maxRent: maxRent || null,
+        minSecurityDeposit: minSecurityDeposit || null,
+        maxSecurityDeposit: maxSecurityDeposit || null,
+      }
     };
 
     // ---------------- RETURN RESPONSE ----------------
@@ -1049,7 +1125,22 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { buildingId } = req.params;
-    const { page = 1, limit = 10, flatNo = "" } = req.query;
+    const {
+      page = 1,
+      limit = 10,
+      flatNo = "",
+      search = "",           // Search across tenant name, phone, address, flat number
+      status = "all",        // all | occupied | empty
+      minRent,
+      maxRent,
+      minSecurityDeposit,
+      maxSecurityDeposit,
+      preferenceVegetarian,
+      preferenceNonVegetarian,
+      preferenceVegan,
+      preferenceBachelor,
+      preferenceFamily,
+    } = req.query;
 
     // Verify user is a manager
     if (!user || user.role !== "Manager") {
@@ -1101,8 +1192,52 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
       _id: { $in: assignedProp.flats },
     };
 
+    // Legacy flatNo filter (kept for backwards compat)
     if (flatNo) {
       query.flatNumber = { $regex: flatNo, $options: "i" };
+    }
+
+    // Rent range filter
+    if (minRent || maxRent) {
+      query.rent = {};
+      if (minRent) query.rent.$gte = parseInt(minRent);
+      if (maxRent) query.rent.$lte = parseInt(maxRent);
+    }
+
+    // Security deposit range filter
+    if (minSecurityDeposit || maxSecurityDeposit) {
+      query.securityDeposit = {};
+      if (minSecurityDeposit) query.securityDeposit.$gte = parseInt(minSecurityDeposit);
+      if (maxSecurityDeposit) query.securityDeposit.$lte = parseInt(maxSecurityDeposit);
+    }
+
+    // Preferences filters
+    if (preferenceVegetarian === "true") query["preferences.food.vegetarian"] = true;
+    if (preferenceNonVegetarian === "true") query["preferences.food.nonVegetarian"] = true;
+    if (preferenceVegan === "true") query["preferences.food.vegan"] = true;
+    if (preferenceBachelor === "true") query["preferences.maritalStatus.Bachelor"] = true;
+    if (preferenceFamily === "true") query["preferences.maritalStatus.Family"] = true;
+
+    // Search: Find matching tenants by name/phone/address
+    let matchingTenantIds = [];
+    if (search && search.trim()) {
+      const searchRegex = { $regex: search.trim(), $options: "i" };
+      const matchingTenants = await Tenant.find({
+        building: buildingId,
+        $or: [
+          { fullName: searchRegex },
+          { phone: searchRegex },
+          { address: searchRegex },
+        ]
+      }).select("_id").lean();
+      matchingTenantIds = matchingTenants.map(t => t._id);
+
+      // Search by flat number OR tenant match
+      const flatNoRegex = { $regex: search.trim(), $options: "i" };
+      query.$or = [
+        { flatNumber: flatNoRegex },
+        ...(matchingTenantIds.length ? [{ tenant: { $in: matchingTenantIds } }] : []),
+      ];
     }
 
     // Pagination
@@ -1112,7 +1247,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone rentAmount rentDueDay totalMembers conditions",
+        select: "fullName phone rentAmount rentDueDay totalMembers conditions address",
       })
       .populate({
         path: "previousTenants.tenant",
@@ -1183,8 +1318,16 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     }
 
     // ---------------- FIX: Always return array (never null, never empty object) ----------------
-    const finalOccupied = occupiedFlats.length > 0 ? occupiedFlats : [];
-    const finalEmpty = emptyFlats.length > 0 ? emptyFlats : [];
+    let finalOccupied = occupiedFlats.length > 0 ? occupiedFlats : [];
+    let finalEmpty = emptyFlats.length > 0 ? emptyFlats : [];
+
+    // Apply status filter
+    if (status === "occupied") {
+      finalEmpty = [];
+    } else if (status === "empty") {
+      finalOccupied = [];
+    }
+    // status === "all" - return both arrays as-is
 
     // Pagination meta
     const paginationMeta = {
@@ -1192,6 +1335,14 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
       totalPages: Math.ceil(totalFlats / Number(limit)) || 1,
       totalFlats,
       limit: Number(limit),
+      appliedFilters: {
+        search: search || null,
+        status,
+        minRent: minRent || null,
+        maxRent: maxRent || null,
+        minSecurityDeposit: minSecurityDeposit || null,
+        maxSecurityDeposit: maxSecurityDeposit || null,
+      }
     };
 
     // ---------------- RETURN RESPONSE ----------------
