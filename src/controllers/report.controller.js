@@ -51,11 +51,20 @@ const getbuildings = asyncHandler(async (req, res) => {
     // Fetch stats for each building
     const results = await Promise.all(
       buildings.map(async (b) => {
-        // Get tenant count for this building
-        const totalTenants = await Tenant.countDocuments({
+        // Get active tenant count for this building
+        const activeTenants = await Tenant.countDocuments({
           building: b._id,
           isActiveTenant: true,
         });
+
+        // Get moved out tenant count from Flat.previousTenants
+        const flatsWithHistory = await Flat.find({ building: b._id })
+          .select("previousTenants")
+          .lean();
+
+        const movedOutTenants = flatsWithHistory.reduce((count, flat) => {
+          return count + (flat.previousTenants?.length || 0);
+        }, 0);
 
         return {
           _id: b._id,
@@ -67,7 +76,9 @@ const getbuildings = asyncHandler(async (req, res) => {
           occupiedFlats: b.occupiedFlats,
           emptyFlats: b.vacantFlats,
 
-          totalTenants,
+          activeTenants,
+          movedOutTenants,
+          totalTenants: activeTenants + movedOutTenants, // ✅ Combined count
         };
       })
     );

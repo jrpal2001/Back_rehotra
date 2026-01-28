@@ -98,6 +98,15 @@ const tenantProfile = asyncHandler(async (req, res) => {
         baseRentToCheck = 0;
       }
 
+      // ✅ When rent is Paid, zero out current month charges (they are cleared)
+      let maintenanceChargesToShow = rent.maintenanceCharges || 0;
+      let expensesToShow = rent.expenses || 0;
+      if (rent.paymentStatus === "Paid") {
+        baseRentToCheck = 0;
+        maintenanceChargesToShow = 0;
+        expensesToShow = 0;
+      }
+
       return {
         rentId: rent._id || "",
         month: rent.month || "",
@@ -107,8 +116,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
         rentDueDate: rent.rentDueDate || "",
         baseRent: baseRentToCheck, // ✅ Conditional
         previousBalance: rent.previousBalance || 0,
-        maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
-        expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
+        maintenanceCharges: maintenanceChargesToShow, // ✅ Zero if Paid
+        expenses: expensesToShow, // ✅ Zero if Paid
         totalPayable: totalPayableVal, // ✅ Conditional
         totalPaid: rent.totalPaid || 0,
         remainingBalance: remainingBalanceVal, // ✅ Conditional
@@ -384,6 +393,16 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // ✅ Security Deposit Totals (Requested)
             totalPayableWithSecurityDeposit: finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
             totalRemainingWithSecurityDeposit: finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
+
+            // ✅ Total Payment Status (Based on totalRemainingWithSecurityDeposit)
+            totalPaymentStatus: (() => {
+              const totalPayableWithSD = finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0);
+              const totalRemainingWithSD = finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0);
+
+              if (totalRemainingWithSD <= 0) return "Paid";
+              if (totalRemainingWithSD < totalPayableWithSD) return "Partially Paid";
+              return "Pending";
+            })(),
 
             // ✅ Advance/Overpayment (Showing available credit)
             carryForwardBalance: totalAdvanceAvailable,
