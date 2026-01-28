@@ -2617,23 +2617,53 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         month: requestedMonth || "All Months",
         year: requestedYear,
       },
-      // ✅ Security Deposit (Advance) Details
-      securityDeposit: {
-        totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
-        paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
-        remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
-        paymentStatus: tenant.securityDeposit?.paymentStatus || "Pending",
-        payments: (tenant.securityDeposit?.payments || []).map(payment => ({
-          paymentId: payment._id || "",
-          paymentDate: payment.paymentDate || "",
-          amount: payment.amount || 0,
-          paymentMethod: payment.paymentMethod || "",
-          transactionId: payment.transactionId || "",
-          receivedBy: payment.receivedBy || "",
-          remarks: payment.remarks || "",
-          createdAt: payment.createdAt || "",
-        })),
-      },
+      // ✅ Security Deposit (Advance) Details with progressive tracking
+      securityDeposit: (() => {
+        const totalDeposit = tenant.securityDeposit?.totalDeposit || 0;
+        const depositPayments = tenant.securityDeposit?.payments || [];
+
+        // Sort payments by createdAt to calculate cumulative values
+        const sortedDepositPayments = [...depositPayments].sort(
+          (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+        );
+
+        // Calculate cumulative paid for each payment
+        let cumulativePaid = 0;
+        const formattedDepositPayments = sortedDepositPayments.map(payment => {
+          const paidBeforeThis = cumulativePaid;
+          cumulativePaid += payment.amount || 0;
+
+          return {
+            paymentId: payment._id || "",
+            paymentDate: payment.paymentDate || "",
+            amount: payment.amount || 0,
+            paymentMethod: payment.paymentMethod || "",
+            transactionId: payment.transactionId || "",
+            receivedBy: payment.receivedBy || "",
+            remarks: payment.remarks || "",
+            createdAt: payment.createdAt || "",
+            // ✅ Progressive tracking
+            depositBreakdown: {
+              totalDeposit: totalDeposit,
+              totalPaidBeforeThis: paidBeforeThis,
+              thisPaymentAmount: payment.amount || 0,
+              totalPaidAfterThis: cumulativePaid,
+              totalRemaining: Math.max(0, totalDeposit - cumulativePaid),
+            },
+          };
+        });
+
+        // Sort back to newest first for display
+        formattedDepositPayments.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+        return {
+          totalDeposit: totalDeposit,
+          paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
+          remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
+          paymentStatus: tenant.securityDeposit?.paymentStatus || "Pending",
+          payments: formattedDepositPayments,
+        };
+      })(),
       // Yearly payment statistics (shows when viewing all months)
       yearlyStats: !requestedMonth ? {
         year: requestedYear,
