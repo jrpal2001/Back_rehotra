@@ -978,7 +978,7 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.manager = flat.manager || null;
     tenant.rentAmount = finalRentAmount;
     tenant.leaseStart = conditions?.rentStartDate || new Date();
-    tenant.leaseEnd = leaseEnd || null;
+    tenant.leaseEnd = conditions?.leaseEnd || leaseEnd || null;
 
     // Derive rentDueDay from rentStartDate (day of the month)
     // e.g., if rentStartDate is Dec 25, rentDueDay = 25
