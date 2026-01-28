@@ -2431,10 +2431,64 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       tenant: user._id,
       paymentDate: { $gte: startDate, $lte: endDate },
     })
-      .populate("rent", "month year baseRent totalPayable")
+      .populate("rent", "month year baseRent maintenanceCharges expenses totalPayable totalPaid remainingBalance paymentStatus")
       .populate("flat", "flatNumber floorLabel")
       .sort({ paymentDate: -1 })
       .lean();
+
+    // Format payments with progressive totalPaid and totalRemaining
+    // ✅ Group payments by rent ID and calculate cumulative values
+    const paymentsByRent = {};
+
+    // Sort payments by createdAt ascending to calculate cumulative values correctly
+    const sortedPayments = [...payments].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+    // Calculate cumulative paid for each payment within its rent record
+    sortedPayments.forEach((payment) => {
+      const rentId = payment.rent?._id?.toString() || "no-rent";
+      if (!paymentsByRent[rentId]) {
+        paymentsByRent[rentId] = {
+          cumulativePaid: 0,
+          payments: [],
+        };
+      }
+
+      // Add this payment to cumulative
+      paymentsByRent[rentId].cumulativePaid += payment.amount || 0;
+
+      // Store payment with its cumulative values at this point in time
+      paymentsByRent[rentId].payments.push({
+        paymentId: payment._id,
+        cumulativePaidAtThisPoint: paymentsByRent[rentId].cumulativePaid,
+      });
+    });
+
+    // Now format payments (keeping original sort order: newest first)
+    const formattedPayments = payments.map((payment) => {
+      const rent = payment.rent || {};
+      const purePayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+      const rentId = rent._id?.toString() || "no-rent";
+
+      // Find this payment's cumulative value
+      const rentPayments = paymentsByRent[rentId]?.payments || [];
+      const paymentInfo = rentPayments.find(p => p.paymentId.toString() === payment._id.toString());
+      const cumulativePaidAtThisPoint = paymentInfo?.cumulativePaidAtThisPoint || payment.amount || 0;
+
+      return {
+        ...payment,
+        // ✅ Show progressive values at the time of THIS payment
+        rentPayableBreakdown: {
+          baseRent: rent.baseRent || 0,
+          maintenanceCharges: rent.maintenanceCharges || 0,
+          expenses: rent.expenses || 0,
+          totalPayable: purePayable,
+          totalPaidBeforeThis: Math.max(0, cumulativePaidAtThisPoint - (payment.amount || 0)),
+          thisPaymentAmount: payment.amount || 0,
+          totalPaidAfterThis: cumulativePaidAtThisPoint,
+          totalRemaining: Math.max(0, purePayable - cumulativePaidAtThisPoint),
+        },
+      };
+    });
 
     // 8️⃣ Fetch expenses with serviceType
     const expenses = await FlatExpense.find({
@@ -2496,7 +2550,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     if (!requestedMonth) {
       monthlyBreakdown = validMonths.map((month) => {
         const monthRents = rentRecords.filter((r) => r.month === month);
-        const monthPayments = payments.filter((p) => p.rent?.month === month);
+        const monthPayments = formattedPayments.filter((p) => p.rent?.month === month);
         const monthExpenses = formattedExpenses.filter((e) => {
           const expMonth = new Date(e.date).toLocaleString('en-US', { month: 'long' });
           return expMonth === month;
@@ -2607,7 +2661,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       ...(requestedMonth
         ? {
           rentDetails: rentRecords,
-          paymentDetails: payments,
+          paymentDetails: formattedPayments,
           expenseDetails: formattedExpenses,
         }
         : {
