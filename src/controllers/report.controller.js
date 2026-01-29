@@ -1164,36 +1164,53 @@ const rentdetails = asyncHandler(async (req, res) => {
       });
     });
 
-    const rentDetails = rentRecords.map((rent) => ({
-      rentId: rent._id,
-      tenantId: rent.tenant?._id,
-      tenantName: rent.tenant?.fullName || "Unknown Tenant",
-      tenantRehotraId: rent.tenant?.rehotraID || null,
-      tenantProfilePhoto: rent.tenant?.profilePhoto || null,
-      ownerName: rent.owner?.fullName || ownerInfo?.fullName || null,
-      ownerRehotraId: rent.owner?.rehotraID || ownerInfo?.rehotraID || null,
-      managerName: rent.manager?.fullName || managerInfo?.fullName || null,
-      managerRehotraId: rent.manager?.rehotraID || managerInfo?.rehotraID || null,
-      flatNumber: rent.flat?.flatNumber || null,
-      baseRent: rent.baseRent,
-      maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
-      expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
-      totalAmount: rent.totalPayable,
-      totalPaid: rent.totalPaid,
-      remainingAmount: rent.remainingBalance,
-      paymentStatus: rent.paymentStatus,
-      paidDate: rent.lastPaymentDate,
-      finalDate: rent.rentDueDate || rent.rentEndDate || null,
-      // Security Deposit (Advance) Details with History
-      securityDeposit: {
-        totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
-        paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
-        remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
-        depositStatus: rent.tenant?.securityDeposit?.paymentStatus || "Pending",
-        // Payment History
-        paymentHistory: paymentsByTenant[rent.tenant?._id?.toString()] || [],
-      },
-    }));
+    const rentDetails = rentRecords.map((rent) => {
+      const tenantId = rent.tenant?._id?.toString();
+      const history = paymentsByTenant[tenantId] || [];
+      const depositStatus = rent.tenant?.securityDeposit?.paymentStatus || "Pending";
+
+      // Latest payment date (most recent payment)
+      const latestPaymentDate = history.length > 0 ? history[0].paymentDate : null;
+
+      // Final paid date (when deposit status is "Paid")
+      let finalPaidDate = null;
+      if (depositStatus === "Paid" && history.length > 0) {
+        finalPaidDate = history[0].paymentDate;
+      }
+
+      return {
+        rentId: rent._id,
+        tenantId: rent.tenant?._id,
+        tenantName: rent.tenant?.fullName || "Unknown Tenant",
+        tenantRehotraId: rent.tenant?.rehotraID || null,
+        tenantProfilePhoto: rent.tenant?.profilePhoto || null,
+        ownerName: rent.owner?.fullName || ownerInfo?.fullName || null,
+        ownerRehotraId: rent.owner?.rehotraID || ownerInfo?.rehotraID || null,
+        managerName: rent.manager?.fullName || managerInfo?.fullName || null,
+        managerRehotraId: rent.manager?.rehotraID || managerInfo?.rehotraID || null,
+        flatNumber: rent.flat?.flatNumber || null,
+        baseRent: rent.baseRent,
+        maintenanceCharges: rent.maintenanceCharges || 0, // ✅ From Flat.maintenanceCharges
+        expenses: rent.expenses || 0, // ✅ From FlatExpense with addEveryMonth: true
+        totalAmount: rent.totalPayable,
+        totalPaid: rent.totalPaid,
+        remainingAmount: rent.remainingBalance,
+        paymentStatus: rent.paymentStatus,
+        paidDate: rent.lastPaymentDate,
+        finalDate: rent.rentDueDate || rent.rentEndDate || null,
+        // Security Deposit (Advance) Details with History
+        securityDeposit: {
+          totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
+          paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
+          remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
+          depositStatus: depositStatus,
+          latestSecurityDepositPaymentDate: latestPaymentDate,
+          finalSecurityDepositPaidDate: finalPaidDate,
+          // Payment History
+          paymentHistory: history,
+        },
+      };
+    });
 
     // ✅ Fetch all active tenants in this building for security deposit details (independent of rent records)
     const allTenants = await Tenant.find({

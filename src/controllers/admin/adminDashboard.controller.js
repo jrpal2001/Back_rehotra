@@ -2141,15 +2141,16 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
       .populate("manager", "fullName phone rehotraID")
       .lean();
 
-    if (!tenant || !tenant.flat) {
+    if (!tenant) {
       return res.status(404).json({
         success: false,
-        message: "Tenant or assigned flat not found",
+        message: "Tenant not found",
       });
     }
 
+    // Handle unassigned tenants (flat is null)
     const flat = tenant.flat;
-    const building = flat.building;
+    const building = flat?.building;
 
     const latestRent = await Rent.findOne({ tenant: tenantId })
       .sort({ createdAt: -1 })
@@ -2165,18 +2166,19 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
 
     // ------------------------------------------
     // FIXED: FLAT INFO WITH CORRECT BUILDING FIELDS
+    // Handle null flat for unassigned tenants
     // ------------------------------------------
     const flatInfo = {
-      flatImage: flat.flatImage || [],
-      flatNumber: flat.flatNumber || "",
-      flatType: flat.flatType || "",
-      floorLabel: flat.floorLabel || "",
-      areaInSqFt: flat.areaInSqFt || 0,
-      membersAllowed: flat.membersAllowed || 1,
-      rent: flat.rent || 0,
-      securityDeposit: flat.securityDeposit || 0,
-      maintenanceCharges: flat.maintenanceCharges || 0,
-      layoutDetails: flat.layoutDetails || {},
+      flatImage: flat?.flatImage || [],
+      flatNumber: flat?.flatNumber || "",
+      flatType: flat?.flatType || "",
+      floorLabel: flat?.floorLabel || "",
+      areaInSqFt: flat?.areaInSqFt || 0,
+      membersAllowed: flat?.membersAllowed || 1,
+      rent: flat?.rent || 0,
+      securityDeposit: flat?.securityDeposit || 0,
+      maintenanceCharges: flat?.maintenanceCharges || 0,
+      layoutDetails: flat?.layoutDetails || {},
       buildingName: building?.buildingName || "",
       buildingImage: building?.buildingImage || "",
       address: building?.buildingAddress || "",
@@ -2186,22 +2188,22 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
     };
 
     // ------------------------------------------
-    // FITTINGS
+    // FITTINGS - Handle null flat for unassigned tenants
     // ------------------------------------------
     const fittings = {
-      flatType: flat.flatType,
-      parking: flat.parking || 0,
-      furnished: flat.fullyFurnished || false,
-      smartLock: flat.security?.smartlock || false,
-      fans: flat.appliances?.ceilingFan || 0,
-      lights: flat.appliances?.light || 0,
-      ac: flat.appliances?.splitAC || flat.appliances?.windowAC || 0,
-      curtains: flat.decorations?.curtains || 0,
-      tables: flat.furnitureItems?.table || 0,
-      beds: flat.furnitureItems?.doubleBed || flat.furnitureItems?.singleBed || 0,
-      dustbin: flat.other?.dustbin || 0,
-      shoeRack: flat.other?.shoeRack || 0,
-      smartTV: flat.entertainment?.smarttv || false,
+      flatType: flat?.flatType || "",
+      parking: flat?.parking || 0,
+      furnished: flat?.fullyFurnished || false,
+      smartLock: flat?.security?.smartlock || false,
+      fans: flat?.appliances?.ceilingFan || 0,
+      lights: flat?.appliances?.light || 0,
+      ac: flat?.appliances?.splitAC || flat?.appliances?.windowAC || 0,
+      curtains: flat?.decorations?.curtains || 0,
+      tables: flat?.furnitureItems?.table || 0,
+      beds: flat?.furnitureItems?.doubleBed || flat?.furnitureItems?.singleBed || 0,
+      dustbin: flat?.other?.dustbin || 0,
+      shoeRack: flat?.other?.shoeRack || 0,
+      smartTV: flat?.entertainment?.smarttv || false,
     };
 
     const rentDetails = {
@@ -2229,17 +2231,21 @@ const getTenantFlatDetailsForAdmin = asyncHandler(async (req, res) => {
 
     // ------------------------------------------
     // FAMILY OR BACHELOR ROOMMATES
+    // Handle null flat for unassigned tenants
     // ------------------------------------------
     let familyOrRoommates = {};
 
     if (tenant.maritalStatus === "Bachelor") {
-      // Find other bachelor tenants in the same flat
-      const otherTenants = await Tenant.find({
-        flat: flat._id,
-        _id: { $ne: tenantId }, // exclude current tenant
-      })
-        .select("fullName phone email profilePhoto rehotraID")
-        .lean();
+      // Find other bachelor tenants in the same flat (only if flat exists)
+      let otherTenants = [];
+      if (flat?._id) {
+        otherTenants = await Tenant.find({
+          flat: flat._id,
+          _id: { $ne: tenantId }, // exclude current tenant
+        })
+          .select("fullName phone email profilePhoto rehotraID")
+          .lean();
+      }
 
       familyOrRoommates = {
         type: "Bachelor",
