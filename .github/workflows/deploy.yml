@@ -25,6 +25,10 @@ jobs:
 
             cd /home/ubuntu/Rehotra-Backend
 
+            echo "🧹 Cleaning old changes"
+            git reset --hard
+            git clean -fd
+
             echo "⬇️ Pulling latest code"
             git pull origin main
 
@@ -38,5 +42,4 @@ jobs:
             pm2 restart rehotra-backend || pm2 start server.js --name rehotra-backend
 
             pm2 save
-
             echo "✅ Deployment completed successfully"
