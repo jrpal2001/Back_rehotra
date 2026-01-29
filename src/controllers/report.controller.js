@@ -1476,13 +1476,30 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
           paidDate: rent.lastPaymentDate || null,
           finalDate: rent.rentDueDate || rent.rentEndDate || null,
           // Security Deposit with Payment History
-          securityDeposit: {
-            totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
-            paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
-            remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
-            depositStatus: rent.tenant?.securityDeposit?.paymentStatus || "Pending",
-            paymentHistory: paymentsByTenant[rent.tenant?._id?.toString()] || [],
-          },
+          securityDeposit: (() => {
+            const tenantId = rent.tenant?._id?.toString();
+            const history = paymentsByTenant[tenantId] || [];
+            const depositStatus = rent.tenant?.securityDeposit?.paymentStatus || "Pending";
+
+            // Latest payment date (most recent payment)
+            const latestPaymentDate = history.length > 0 ? history[0].paymentDate : null;
+
+            // Final paid date (when deposit status is "Paid")
+            let finalPaidDate = null;
+            if (depositStatus === "Paid" && history.length > 0) {
+              finalPaidDate = history[0].paymentDate;
+            }
+
+            return {
+              totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
+              paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
+              remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
+              depositStatus: depositStatus,
+              latestSecurityDepositPaymentDate: latestPaymentDate,
+              finalSecurityDepositPaidDate: finalPaidDate,
+              paymentHistory: history,
+            };
+          })(),
         }));
 
         return {
@@ -1563,22 +1580,38 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
         });
 
         // Prepare security deposit details for all tenants
-        const securityDepositDetails = allTenants.map((t) => ({
-          tenantId: t._id,
-          name: t.fullName,
-          phone: t.phone,
-          profilePhoto: t.profilePhoto || null,
-          flatNumber: t.flat?.flatNumber || null,
-          floor: t.flat?.floorLabel || null,
-          totalDeposit: t.securityDeposit?.totalDeposit || 0,
-          paidDeposit: t.securityDeposit?.paidDeposit || 0,
-          remainingDeposit: t.securityDeposit?.remainingDeposit || 0,
-          paymentStatus: t.securityDeposit?.paymentStatus || "Pending",
-          paymentHistory: allPaymentsByTenant[t._id.toString()] || [],
-          rent: t.rentAmount,
-          owner: t.owner,
-          manager: t.manager,
-        }));
+        const securityDepositDetails = allTenants.map((t) => {
+          const history = allPaymentsByTenant[t._id.toString()] || [];
+          const depositStatus = t.securityDeposit?.paymentStatus || "Pending";
+
+          // Latest payment date (most recent payment)
+          const latestPaymentDate = history.length > 0 ? history[0].paymentDate : null;
+
+          // Final paid date (when deposit status is "Paid")
+          let finalPaidDate = null;
+          if (depositStatus === "Paid" && history.length > 0) {
+            finalPaidDate = history[0].paymentDate;
+          }
+
+          return {
+            tenantId: t._id,
+            name: t.fullName,
+            phone: t.phone,
+            profilePhoto: t.profilePhoto || null,
+            flatNumber: t.flat?.flatNumber || null,
+            floor: t.flat?.floorLabel || null,
+            totalDeposit: t.securityDeposit?.totalDeposit || 0,
+            paidDeposit: t.securityDeposit?.paidDeposit || 0,
+            remainingDeposit: t.securityDeposit?.remainingDeposit || 0,
+            paymentStatus: depositStatus,
+            latestSecurityDepositPaymentDate: latestPaymentDate,
+            finalSecurityDepositPaidDate: finalPaidDate,
+            paymentHistory: history,
+            rent: t.rentAmount,
+            owner: t.owner,
+            manager: t.manager,
+          };
+        });
 
         // Calculate security deposit summary
         const depositSummary = {
@@ -3011,13 +3044,30 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
           paidDate: rent.lastPaymentDate || null,
           finalDate: rent.rentDueDate || rent.rentEndDate || null,
           // Security Deposit with Payment History
-          securityDeposit: {
-            totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
-            paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
-            remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
-            depositStatus: rent.tenant?.securityDeposit?.paymentStatus || "Pending",
-            paymentHistory: paymentsByTenant[rent.tenant?._id?.toString()] || [],
-          },
+          securityDeposit: (() => {
+            const tenantId = rent.tenant?._id?.toString();
+            const history = paymentsByTenant[tenantId] || [];
+            const depositStatus = rent.tenant?.securityDeposit?.paymentStatus || "Pending";
+
+            // Latest payment date (most recent payment)
+            const latestPaymentDate = history.length > 0 ? history[0].paymentDate : null;
+
+            // Final paid date (when deposit status is "Paid")
+            let finalPaidDate = null;
+            if (depositStatus === "Paid" && history.length > 0) {
+              finalPaidDate = history[0].paymentDate;
+            }
+
+            return {
+              totalDeposit: rent.tenant?.securityDeposit?.totalDeposit || rent.flat?.securityDeposit || 0,
+              paidDeposit: rent.tenant?.securityDeposit?.paidDeposit || 0,
+              remainingDeposit: rent.tenant?.securityDeposit?.remainingDeposit || 0,
+              depositStatus: depositStatus,
+              latestSecurityDepositPaymentDate: latestPaymentDate,
+              finalSecurityDepositPaidDate: finalPaidDate,
+              paymentHistory: history,
+            };
+          })(),
         }));
 
         return {
