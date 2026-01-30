@@ -1370,8 +1370,9 @@ const unassignTenant = asyncHandler(async (req, res) => {
     console.log(`📦 Archived ${archivedRentsResult.modifiedCount} rent records for tenant ${tenant.fullName || tenant._id}`);
 
     // ✅ Check if this is the PRIMARY tenant being unassigned
-    const isPrimaryTenant = tenant.tenantType === "Primary" ||
-      !tenant.tenantType ||
+    // STRICT CHECK: Only if explicitly marked as Primary or is the main tenant on Flat record
+    const isPrimaryTenant =
+      (tenant.tenantType === "Primary") ||
       (flat.tenant && flat.tenant.toString() === tenant._id.toString());
 
     // ✅ If primary tenant is being unassigned, also unassign all roommates
