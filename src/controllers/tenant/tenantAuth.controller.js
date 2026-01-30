@@ -293,7 +293,66 @@ const tenantProfile = asyncHandler(async (req, res) => {
       })() : {},
 
       // Rent Details - Enhanced with totalLeaseMonths and full rent history
-      rentDetails: {
+      rentDetails: !tenant.isActiveTenant ? {
+        rentAmount: 0,
+        maintenanceCharges: 0,
+        totalAmount: 0,
+        rentDueDay: 0,
+        rentDueDate: "",
+        rentStatus: "Inactive",
+        leaseStart: "",
+        leaseEnd: "",
+        totalLeaseMonths: 0,
+        currentMonthBreakdown: {
+          month: "",
+          year: 0,
+          baseRent: 0,
+          maintenanceCharges: 0,
+          expenses: 0,
+          expensesList: [],
+          securityDeposit: 0,
+          previousBalance: 0,
+          totalPayable: 0,
+          totalPaid: 0,
+          remainingBalance: 0,
+          totalPayableWithSecurityDeposit: 0,
+          totalRemainingWithSecurityDeposit: 0,
+          totalPaymentStatus: "Inactive",
+          carryForwardBalance: 0,
+          paymentStatus: "Inactive",
+          rentDueDate: null,
+          isRentHidden: true
+        },
+        securityDeposit: {
+          totalDeposit: 0,
+          paidDeposit: 0,
+          remainingDeposit: 0,
+          paymentStatus: "Inactive",
+          payments: [],
+        },
+        expensesBreakdown: {
+          totalMonthlyExpenses: 0,
+          totalOneTimeExpenses: 0,
+          totalExpensesCount: 0,
+          recurringExpenses: [],
+          oneTimeExpenses: [],
+          allExpenses: []
+        },
+        rentHistory: formattedRentRecords,
+        rentSummary: {
+          totalRecords: 0,
+          totalPaid: 0,
+          totalPayable: 0,
+          totalRemaining: 0,
+          carryForwardBalance: 0,
+          totalPayableWithSecurityDeposit: 0,
+          totalRemainingWithSecurityDeposit: 0,
+          paidRecords: 0,
+          pendingRecords: 0,
+          partiallyPaidRecords: 0,
+          overdueRecords: 0
+        }
+      } : {
         rentAmount: tenant.rentAmount || 0,
         maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service Charge
         totalAmount: (tenant.rentAmount || 0) + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)

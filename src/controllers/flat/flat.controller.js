@@ -806,7 +806,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
           moveOutDate: t.moveOutDate || "",
           rentAmount: t.rentAmount || "",
         }))
-        .filter((t) => t.id || t.name || t.rehotraID || t.phone); // Filter out completely empty entries
+        .filter((t) => t.id || t.name || t.rehotraID || t.phone)
+        .sort((a, b) => new Date(b.moveOutDate) - new Date(a.moveOutDate)); // Sort by moveOutDate descending
     }
 
     // If no previous tenants remain after filtering, return empty array (not placeholder object)
@@ -857,7 +858,14 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         phone: flat.tenant.phone || "",
         profilePhoto: flat.tenant.profilePhoto || "",
         tenantType: flat.tenant.tenantType || "Primary",
-      } : null,
+      } : (effectiveTenant ? {
+        id: effectiveTenant._id || "",
+        name: effectiveTenant.fullName || "",
+        rehotraID: effectiveTenant.rehotraID || "",
+        phone: effectiveTenant.phone || "",
+        profilePhoto: effectiveTenant.profilePhoto || "",
+        tenantType: effectiveTenant.tenantType || "Primary",
+      } : null),
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,
       // NEW: Roommates and capacity info

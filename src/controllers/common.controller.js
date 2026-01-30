@@ -1325,11 +1325,14 @@ const unassignTenant = asyncHandler(async (req, res) => {
     }
 
     // ✅ Add tenant to previousTenants history before unassigning
+    // Fallback to rentDetails if direct field is empty
+    const tenantRentAmount = tenant.rentAmount || (tenant.rentDetails && tenant.rentDetails.rentAmount) || 0;
+
     const previousTenantRecord = {
       tenant: tenant._id,
-      moveInDate: tenant.conditions?.moveInDate || tenant.leaseStart,
+      moveInDate: tenant.conditions?.moveInDate || tenant.leaseStart || tenant.createdAt,
       moveOutDate: moveOutDate ? new Date(moveOutDate) : new Date(), // Use custom date or current date
-      rentAmount: tenant.rentAmount,
+      rentAmount: tenantRentAmount,
       addedAt: new Date(),
     };
     flat.previousTenants.push(previousTenantRecord);
