@@ -277,12 +277,15 @@ const createRehotraid = asyncHandler(async (req, res) => {
     const existingRehotra = await Rehotraid.findOne({
       aaddharCard: aadharCard,
       role: mappedRole,
-    });
+    }).lean();
 
     if (existingRehotra) {
       return res
         .status(200)
-        .json(ApiResponse.success(existingRehotra, "Existing Rehotra ID already exists for this Aadhaar & role."));
+        .json(ApiResponse.success(
+          { ...existingRehotra, isAadharUsed: true },
+          "Existing Rehotra ID already exists for this Aadhaar & role."
+        ));
     }
 
     // Generate Rehotra ID
@@ -300,9 +303,15 @@ const createRehotraid = asyncHandler(async (req, res) => {
       createdBy: user._id,
     });
 
+    // Convert to object to append flag
+    const responseData = {
+      ...(newRehotraid.toObject ? newRehotraid.toObject() : newRehotraid),
+      isAadharUsed: false
+    };
+
     return res
       .status(201)
-      .json(ApiResponse.success(newRehotraid, "New Rehotra ID created successfully"));
+      .json(ApiResponse.success(responseData, "New Rehotra ID created successfully"));
   } catch (error) {
     console.error("❌ Error creating Rehotra ID:", error);
     return res
