@@ -2437,7 +2437,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(user._id)
       .populate("flat", "flatNumber floorLabel rent securityDeposit maintenanceCharges")
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
-      .populate("owner", "fullName phone rehotraID")
+      .populate("owner", "fullName phone rehotraID bankDetails.signature")
       .populate("manager", "fullName phone rehotraID")
       .populate("securityDeposit.payments") // ✅ Populate security deposit payment transactions
       .lean();
@@ -2459,7 +2459,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     const rentRecords = await Rent.find(rentFilter)
       .populate("flat", "flatNumber floorLabel")
       .populate("building", "buildingName")
-      .populate("owner", "fullName rehotraID")
+      .populate("owner", "fullName rehotraID bankDetails.signature")
       .populate("manager", "fullName rehotraID")
       .sort({ year: 1, createdAt: 1 })
       .lean();
