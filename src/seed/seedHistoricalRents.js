@@ -20,7 +20,7 @@ import Rent from "../models/rent.model.js";
 import Payment from "../models/payment.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 
-const MONTHS_TO_CREATE = 3; // How many months back to create
+const MONTHS_TO_CREATE = 5; // How many months back to create (Oct, Nov, Dec, Jan, Feb)
 
 // Get specific tenant ID from command line (optional)
 const SPECIFIC_TENANT_ID = process.argv[2] || null;
