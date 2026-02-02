@@ -15,7 +15,7 @@ import moment from "moment";
 dotenv.config();
 
 // Import models
-import Tenant from "../models/users/Tenant.model.js";
+import { Tenant } from "../models/users/Tenant.model.js";
 import Rent from "../models/rent.model.js";
 import Payment from "../models/payment.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
