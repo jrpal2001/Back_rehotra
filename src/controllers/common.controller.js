@@ -819,6 +819,35 @@ const getTenantById = asyncHandler(async (req, res) => {
       familyDetailsProvided = true;
     }
 
+    // 🛠️ FIX 1: Recalculate Total Members if Family
+    if (tenant.maritalStatus === "Family") {
+      const familyCount = Array.isArray(tenant.familyDetails) ? tenant.familyDetails.length : 0;
+      tenant.totalMembers = familyCount + 1; // +1 for the tenant themselves
+    } else {
+      tenant.totalMembers = 1; // Bachelor
+    }
+
+    // 🛠️ FIX 2: Reset Rent/Security details if Unassigned
+    if (!tenant.isActiveTenant) {
+      tenant.rentAmount = 0;
+      tenant.rentDueDay = 0; // or null/default
+      tenant.leaseStart = null;
+      tenant.leaseEnd = null;
+      tenant.rentStatus = null;
+      tenant.flat = null; // Ensure flat reference is cleared if unassigned
+      tenant.building = null;
+      tenant.owner = tenant.createdBy ? { _id: tenant.createdBy, role: tenant.createdByRole } : null; // Fallback to creator if owner link is cut
+
+      // Clear security deposit for unassigned
+      tenant.securityDeposit = {
+        totalDeposit: 0,
+        paidDeposit: 0,
+        remainingDeposit: 0,
+        paymentStatus: "Inactive", // ✅ Changed from "Pending" to "Inactive"
+        payments: []
+      };
+    }
+
     const responseData = {
       tenant,
       familyDetailsProvided,
