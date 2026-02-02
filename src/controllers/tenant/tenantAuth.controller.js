@@ -381,6 +381,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
           // ✅ Postpaid Logic: Hide Rent if not due yet
           let baseRentToCheck = latestActiveRent.baseRent || 0;
+          let maintenanceToCheck = latestActiveRent.maintenanceCharges || 0;
           let totalPayableVal = latestActiveRent.totalPayable || 0;
           let remainingBalanceVal = latestActiveRent.remainingBalance || 0;
 
@@ -394,14 +395,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
           if (paymentMode === "Postpaid" && now < dueDate) {
             isRentHidden = true;
 
-            // Remove base rent from totals
-            // (Assuming totalPayable = baseRent + maintenance + expenses + arrears?)
-            // We just subtract baseRent to "hide" it from the current liability view
-            totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
-            remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
+            // Remove base rent AND maintenance from totals
+            totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck - maintenanceToCheck);
+            remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck - maintenanceToCheck);
 
-            // Set displayed baseRent to 0
+            // Set displayed baseRent and maintenance to 0
             baseRentToCheck = 0;
+            maintenanceToCheck = 0;
           }
 
           // ✅ Calculate Arrears from previous months (Dynamic Calculation)
@@ -429,7 +429,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // ✅ Conditional Base Rent
             baseRent: baseRentToCheck,
 
-            maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
+            maintenanceCharges: maintenanceToCheck,
             expenses: latestActiveRent.expenses || 0, // Total expenses amount
             expensesList: currentMonthExpenses.map(exp => ({
               expenseId: exp._id || "",
