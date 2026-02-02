@@ -16,6 +16,10 @@ dotenv.config();
 
 // Import models
 import { Tenant } from "../models/users/Tenant.model.js";
+import { Owner } from "../models/users/Owner.model.js";
+import { Manager } from "../models/users/Manager.model.js";
+import Flat from "../models/flat.model.js";
+import Building from "../models/building.model.js";
 import Rent from "../models/rent.model.js";
 import Payment from "../models/payment.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
@@ -54,7 +58,9 @@ const getMonthName = (monthIndex) => {
 const seedHistoricalRents = async () => {
     try {
         console.log("🔗 Connecting to database...");
-        await mongoose.connect(process.env.MONGODB_URI);
+        const dbURI = `${process.env.MONGODB_URI}${process.env.DB_NAME}`;
+        console.log(`🔌 URI: ${process.env.MONGODB_URI}***${process.env.DB_NAME}`);
+        await mongoose.connect(`${process.env.MONGODB_URI}${process.env.DB_NAME}`);
         console.log("✅ Connected to MongoDB");
 
         // Build query
@@ -64,9 +70,18 @@ const seedHistoricalRents = async () => {
                 console.error("❌ Invalid tenant ID format");
                 process.exit(1);
             }
-            query._id = SPECIFIC_TENANT_ID;
+            query._id = new mongoose.Types.ObjectId(SPECIFIC_TENANT_ID);
             console.log(`🎯 Processing specific tenant: ${SPECIFIC_TENANT_ID}`);
+
+            // Debug: Check if tenant exists at all
+            const exists = await Tenant.findOne({ _id: SPECIFIC_TENANT_ID });
+            console.log(`🔍 Debug: Tenant exists by ID? ${exists ? "YES" : "NO"}`);
+            if (exists) {
+                console.log(`   Detailed Status: isActiveTenant=${exists.isActiveTenant}, Role=${exists.role}`);
+            }
         }
+
+        console.log("🔍 Executing Query:", JSON.stringify(query));
 
         // Get tenants
         const tenants = await Tenant.find(query)
@@ -143,8 +158,9 @@ const seedHistoricalRents = async () => {
             let previousBalance = 0;     // Unpaid balance from previous month
             let carryForwardCredit = 0;  // Overpayment credit from previous month
 
-            // Create rent records for past 3 months (oldest first for balance tracking)
-            for (let i = MONTHS_TO_CREATE; i >= 1; i--) {
+            // Create rent records for 5 months ending with CURRENT MONTH
+            // i=4 (Oct), i=3 (Nov), i=2 (Dec), i=1 (Jan), i=0 (Feb)
+            for (let i = MONTHS_TO_CREATE - 1; i >= 0; i--) {
                 const targetDate = moment().subtract(i, "months");
                 const month = getMonthName(targetDate.month());
                 const year = targetDate.year();
@@ -158,10 +174,10 @@ const seedHistoricalRents = async () => {
                 });
 
                 if (existingRent) {
-                    // Update carry forward from existing rent
-                    previousBalance = existingRent.remainingBalance || 0;
-                    console.log(`  ⏩ ${month} ${year} - Rent exists (Balance: ₹${previousBalance})`);
-                    continue;
+                    console.log(`  🗑️ Deleting existing rent for ${month} ${year} to regenerate...`);
+                    await Rent.findByIdAndDelete(existingRent._id);
+                    // Also delete associated payments
+                    await Payment.deleteMany({ rent: existingRent._id });
                 }
 
                 // ============================================================
@@ -330,7 +346,7 @@ const seedHistoricalRents = async () => {
                         paymentDate: lastPaymentDate,
                         paymentMethod: ["Cash", "UPI", "Bank Transfer"][Math.floor(Math.random() * 3)],
                         transactionId: `HIST-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-                        receivedBy: tenant.owner,
+                        receivedBy: "Owner",
                         remarks: paymentCarryForward > 0
                             ? `Historical payment with ₹${paymentCarryForward} carry forward`
                             : `Historical payment (${paymentMode})`,
