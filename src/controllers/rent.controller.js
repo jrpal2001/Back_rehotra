@@ -612,6 +612,7 @@ const getCurrentRent = async (req, res) => {
 
     // 3. Postpaid Hiding Logic
     let baseRentToCheck = rentData.baseRent || 0;
+    let maintenanceToCheck = rentData.maintenanceCharges || 0; // ✅ Add this
     let totalPayableVal = rentData.totalPayable || 0;
     let remainingBalanceVal = rentData.remainingBalance || 0;
     let isRentHidden = false;
@@ -621,10 +622,11 @@ const getCurrentRent = async (req, res) => {
       // Deduct baseRent logic
       const expenseAmount = rentData.expenses || 0;
       // Re-calculate strictly for display: Expenses only
-      // But we should stick to tenantProfile logic: Subtract baseRent from totals
-      totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
-      remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
+      // But we should stick to tenantProfile logic: Subtract baseRent AND maintenance from totals
+      totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck - maintenanceToCheck); // ✅ Subtract maintenance
+      remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck - maintenanceToCheck); // ✅ Subtract maintenance
       baseRentToCheck = 0;
+      maintenanceToCheck = 0; // ✅ Zero it out
     }
 
     // 4. Apply Arrears and Advance deduction
@@ -634,6 +636,7 @@ const getCurrentRent = async (req, res) => {
 
     // 5. Update Rent Data
     rentData.baseRent = baseRentToCheck;
+    rentData.maintenanceCharges = maintenanceToCheck; // ✅ Update display value
     rentData.previousBalance = finalPreviousBalance;
     rentData.totalPayable = finalTotalPayable;
     rentData.remainingBalance = finalRemainingBalance;
