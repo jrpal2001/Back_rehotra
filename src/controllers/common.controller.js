@@ -963,7 +963,11 @@ const assignTenant = asyncHandler(async (req, res) => {
 
     const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select("maritalStatus totalMembers");
     const currentMembers = activeTenants.reduce((sum, t) => sum + (Number(t.totalMembers) || 1), 0);
-    const incomingMembers = Number(conditions?.totalMembers) || 1;
+    let incomingMembers = Number(conditions?.totalMembers) || 1;
+    // 🛠️ FIX: Use actual family size if Family tenant
+    if (tenant.maritalStatus === "Family" && Array.isArray(tenant.familyDetails)) {
+      incomingMembers = tenant.familyDetails.length + 1;
+    }
     const newTotalMembers = currentMembers + incomingMembers;
 
     if (activeTenants.length > 0) {

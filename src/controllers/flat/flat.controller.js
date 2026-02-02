@@ -632,7 +632,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
     // Fetch flat with relations
     const flat = await Flat.findById(flatId)
-      .populate("tenant", "_id fullName phone rehotraID totalMembers maritalStatus profilePhoto idProof addressProof panCard conditions leaseStart")
+      .populate("tenant", "_id fullName phone rehotraID totalMembers maritalStatus profilePhoto idProof addressProof panCard conditions leaseStart familyDetails")
       .populate("owner", "_id fullName phone email")
       .populate("manager", "_id fullName phone email")
       .populate({
@@ -696,7 +696,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       flat: flatId,
       isActiveTenant: true,
     })
-      .select("_id fullName phone rehotraID profilePhoto maritalStatus tenantType conditions leaseStart totalMembers idProof addressProof panCard rentDueDay securityDeposit rentAmount leaseEnd")
+      .select("_id fullName phone rehotraID profilePhoto maritalStatus tenantType conditions leaseStart totalMembers idProof addressProof panCard rentDueDay securityDeposit rentAmount leaseEnd familyDetails")
       .lean();
 
     // Separate primary tenant and roommates
@@ -766,7 +766,9 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         phone: effectiveTenant.phone || "",
         profilePhoto: effectiveTenant.profilePhoto || "",
         maritalStatus: effectiveTenant.maritalStatus || "",
-        familyMembers: effectiveTenant.totalMembers || "",
+        familyMembers: effectiveTenant.maritalStatus === "Family"
+          ? (Array.isArray(effectiveTenant.familyDetails) ? effectiveTenant.familyDetails.length + 1 : effectiveTenant.totalMembers || 1)
+          : effectiveTenant.totalMembers || 1,
         idProofs: effectiveTenant.idProof || "",
         addressProof: effectiveTenant.addressProof || "",
         panCard: effectiveTenant.panCard || "",
