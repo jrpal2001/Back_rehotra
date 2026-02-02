@@ -289,17 +289,24 @@ const deleteMyNotification = asyncHandler(async (req, res) => {
     }
 
     // Delete only notifications that belong to this user
-    const result = await Notification.deleteMany({
-      _id: { $in: idsToDelete },
-      user: userId,  // Only delete if user is in the user array
-    });
+    // 🛠️ FIX: Don't hard delete the document, just remove the user from the 'user' array
+    // This allows the notification to persist for other users if it was a broadcast
+    const result = await Notification.updateMany(
+      {
+        _id: { $in: idsToDelete },
+        user: userId, // Ensure user is actually in the array before pulling
+      },
+      {
+        $pull: { user: userId }
+      }
+    );
 
-    console.log(`🗑️ Deleted ${result.deletedCount} notification(s) for user ${userId}`);
+    console.log(`🗑️ Removed notification(s) for user ${userId}. Modified count: ${result.modifiedCount}`);
 
     return res.status(200).json({
       success: true,
-      message: `${result.deletedCount} notification(s) deleted successfully`,
-      deletedCount: result.deletedCount,
+      message: `${result.modifiedCount} notification(s) deleted successfully`,
+      deletedCount: result.modifiedCount,
     });
   } catch (error) {
     console.error("❌ Error deleting notification:", error);
