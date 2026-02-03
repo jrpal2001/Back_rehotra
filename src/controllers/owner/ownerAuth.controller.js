@@ -2008,11 +2008,14 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
       const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
       const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
 
-      // Apply Postpaid Hiding Logic
-      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
-      const isDue = new Date() >= new Date(rent.rentDueDate);
-      const showTotalPayable = (paymentMode === "Postpaid" && !isDue) ? (rent.expenses || 0) : (rent.totalPayable || 0);
-      const showRemainingBalance = (paymentMode === "Postpaid" && !isDue) ? Math.max(0, (rent.expenses || 0) - (rent.totalPaid || 0)) : (rent.remainingBalance || 0);
+      // Apply Postpaid Hiding Logic - REMOVED per request to always show full amount
+      // const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+      // const isDue = new Date() >= new Date(rent.rentDueDate);
+      // const showTotalPayable = (paymentMode === "Postpaid" && !isDue) ? (rent.expenses || 0) : (rent.totalPayable || 0);
+      // const showRemainingBalance = (paymentMode === "Postpaid" && !isDue) ? Math.max(0, (rent.expenses || 0) - (rent.totalPaid || 0)) : (rent.remainingBalance || 0);
+
+      const showTotalPayable = rent.totalPayable || 0;
+      const showRemainingBalance = rent.remainingBalance || 0;
 
       return {
         flatId: flat?._id || "",
