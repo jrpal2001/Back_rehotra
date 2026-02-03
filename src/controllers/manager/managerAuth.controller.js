@@ -1192,15 +1192,9 @@ const getManagerTotalflatrents = asyncHandler(async (req, res) => {
           ownerName: safe(flat.building?.owner?.fullName),
         },
         rent: {
-          totalPayable: ((rentInfo?.tenant?.conditions?.paymentMode === "Postpaid" && new Date() < new Date(rentInfo?.rentDueDate))
-            ? (rentInfo?.expenses || 0) : (rentInfo?.totalPayable || 0)),
-
+          totalPayable: rentInfo?.totalPayable || 0,
           totalPaid: rentInfo?.totalPaid || 0,
-
-          remainingBalance: ((rentInfo?.tenant?.conditions?.paymentMode === "Postpaid" && new Date() < new Date(rentInfo?.rentDueDate))
-            ? Math.max(0, (rentInfo?.expenses || 0) - (rentInfo?.totalPaid || 0))
-            : (rentInfo?.remainingBalance || 0)),
-
+          remainingBalance: rentInfo?.remainingBalance || 0,
           paymentStatus: rentInfo?.paymentStatus || "No Record",
           dueDate: rentInfo?.rentDueDate || null,
         },
@@ -1619,11 +1613,6 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
 
       // Determine display status for cancelled rents
       const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-      // Apply Postpaid Logic
-      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
-      const isDue = new Date() >= new Date(rent.rentDueDate);
-      const showTotalPayable = (paymentMode === "Postpaid" && !isDue) ? (rent.expenses || 0) : (rent.totalPayable || 0);
-      const showRemainingBalance = (paymentMode === "Postpaid" && !isDue) ? Math.max(0, (rent.expenses || 0) - (rent.totalPaid || 0)) : (rent.remainingBalance || 0);
 
       const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
       const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
@@ -1652,9 +1641,9 @@ const getManagernotpaidflatrents = asyncHandler(async (req, res) => {
           tenantName: safe(rent.tenant?.fullName),
         },
         rent: {
-          totalPayable: showTotalPayable,
+          totalPayable: rent.totalPayable || 0,
           totalPaid: rent.totalPaid || 0,
-          remainingBalance: showRemainingBalance,
+          remainingBalance: rent.remainingBalance || 0,
           paymentStatus: rent.paymentStatus || "Pending",
           dueDate: rent.rentDueDate || null,
         },

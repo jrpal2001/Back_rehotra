@@ -867,7 +867,7 @@ const getTenantById = asyncHandler(async (req, res) => {
 const assignTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // owner or manager
-    const { buildingId, flatId, tenantId, rentAmount, leaseEnd, conditions, parking } = req.body;
+    const { buildingId, flatId, tenantId, rentAmount, leaseEnd, conditions, parking, securityDeposit, maintenanceCharges } = req.body;
 
     // Get agreement file URL from S3 upload middleware (if uploaded)
     const agreementUrl = req.s3Uploads?.agreement?.url || null;
@@ -936,12 +936,30 @@ const assignTenant = asyncHandler(async (req, res) => {
     // 💰 Handle Rent Negotiation
     // ==============================
     let finalRentAmount = rentAmount;
+    let finalSecurityDeposit = flat.securityDeposit;
+    let finalMaintenanceCharges = flat.maintenanceCharges;
 
     if (flat.rentNegotiable) {
+      // When negotiable, allow custom values for rent, security deposit, and maintenance
       finalRentAmount = Number(rentAmount);
       flat.rent = finalRentAmount;
+
+      // Allow security deposit negotiation if provided
+      if (securityDeposit !== undefined && securityDeposit !== null) {
+        finalSecurityDeposit = Number(securityDeposit);
+        flat.securityDeposit = finalSecurityDeposit;
+      }
+
+      // Allow maintenance charges negotiation if provided
+      if (maintenanceCharges !== undefined && maintenanceCharges !== null) {
+        finalMaintenanceCharges = Number(maintenanceCharges);
+        flat.maintenanceCharges = finalMaintenanceCharges;
+      }
     } else {
+      // When not negotiable, use flat's fixed values
       finalRentAmount = flat.rent;
+      finalSecurityDeposit = flat.securityDeposit;
+      finalMaintenanceCharges = flat.maintenanceCharges;
     }
 
     // ==============================
@@ -1043,7 +1061,7 @@ const assignTenant = asyncHandler(async (req, res) => {
       rentIncreaseType: conditions?.rentIncreaseType || "Percent",
       rentIncreaseValue: conditions?.rentIncreaseValue || 0,
       paymentMode,
-      securityDepositAmount: flat.securityDeposit,
+      securityDepositAmount: finalSecurityDeposit,
       securityDepositDate: conditions?.securityDepositDate || null,
       moveInDate: conditions?.moveInDate || new Date(),
       rentStartDate: conditions?.rentStartDate || new Date(),
@@ -1054,7 +1072,7 @@ const assignTenant = asyncHandler(async (req, res) => {
 
     // Initialize security deposit based on payment at assignment time
     // conditions.securityDepositPaid = amount paid at assignment (can be 0, partial, or full)
-    const depositTotal = flat.securityDeposit || 0;
+    const depositTotal = finalSecurityDeposit || 0;
     const depositPaid = Number(conditions?.securityDepositPaid) || 0;
     const depositRemaining = Math.max(0, depositTotal - depositPaid);
 
@@ -1127,11 +1145,12 @@ const assignTenant = asyncHandler(async (req, res) => {
       rentEndDate: firstPeriod.rentEndDate,
       rentDueDate: firstPeriod.rentDueDate,
       baseRent: finalRentAmount,
+      maintenanceCharges: finalMaintenanceCharges,
       previousBalance: 0,
       expenses: 0,
       totalPaid: 0,
-      totalPayable: finalRentAmount,
-      remainingBalance: finalRentAmount,
+      totalPayable: finalRentAmount + finalMaintenanceCharges,
+      remainingBalance: finalRentAmount + finalMaintenanceCharges,
       paymentStatus: "Pending"
     });
 
@@ -1158,6 +1177,8 @@ const assignTenant = asyncHandler(async (req, res) => {
           flatId: flat._id,
           buildingId: building._id,
           rentAmount: finalRentAmount,
+          securityDeposit: finalSecurityDeposit,
+          maintenanceCharges: finalMaintenanceCharges,
           rentNegotiated: flat.rentNegotiable,
           firstRent: {
             rentId: firstRent._id,
@@ -2850,7 +2871,7 @@ const getVacantFlats = asyncHandler(async (req, res) => {
     }
 
     const vacantFlats = await FlatModel.find(flatFilter)
-      .select("_id flatNumber floorNumber floorLabel flatType isAvailable rent securityDeposit")
+      .select("_id flatNumber floorNumber floorLabel flatType isAvailable rent securityDeposit rentNegotiable maintenanceCharges")
       .sort({ floorNumber: 1, flatNumber: 1 });
 
     // Group by floor
@@ -2867,6 +2888,8 @@ const getVacantFlats = asyncHandler(async (req, res) => {
             isAvailable: f.isAvailable,
             rent: f.rent,
             securityDeposit: f.securityDeposit,
+            rentNegotiable: f.rentNegotiable || false,
+            maintenanceCharges: f.maintenanceCharges || 0,
           })),
       };
     }).filter(floor => floor.flats.length > 0); // Only show floors with vacant flats
