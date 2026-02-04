@@ -2030,24 +2030,43 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       );
     }
 
-    // ✅ Filter expenses by CURRENT active tenant only
+    // ✅ Get tenant's current assignment info
+    const activeTenant = await Tenant.findById(activeTenantId)
+      .select("conditions.moveInDate leaseStart createdAt")
+      .lean();
+
+    // Get the LATEST Active rent for THIS tenant - this is the true source of current assignment
+    const latestActiveRent = await Rent.findOne({
+      flat: flatId,
+      tenant: activeTenantId,
+      status: "Active"
+    })
+      .sort({ createdAt: -1 })
+      .select("rentStartDate rentEndDate paymentStatus month year createdAt")
+      .lean();
+
+    // CRITICAL: Use the LATEST Active rent's createdAt as the assignment start
+    // This handles re-assignment correctly - when tenant is re-assigned, a new rent is created
+    const currentAssignmentStart = latestActiveRent?.createdAt
+      || activeTenant?.conditions?.moveInDate
+      || activeTenant?.leaseStart
+      || activeTenant?.createdAt
+      || new Date(0);
+
+    // ✅ Filter expenses by CURRENT active tenant AND created during THIS assignment
     const expenses = await FlatExpense.find({
       flat: flatId,
-      tenant: activeTenantId // STRICTLY current tenant
+      tenant: activeTenantId, // STRICTLY current tenant
+      // Only expenses created on or after current assignment start (latest rent createdAt)
+      createdAt: { $gte: currentAssignmentStart }
     })
       .populate("tenant", "fullName email phone")
       .populate("flat", "flatNumber rent")
       .populate("building", "buildingName buildingAddress")
       .sort({ createdAt: -1 });
 
-    // Get current rent for THIS tenant
-    const currentRent = await Rent.findOne({
-      flat: flatId,
-      tenant: activeTenantId
-    })
-      .sort({ createdAt: -1 })
-      .select("rentStartDate rentEndDate paymentStatus month year")
-      .lean();
+    // Already fetched, use the same rent for period calculations
+    const currentRent = latestActiveRent;
 
     // ✅ Determine which period to show expenses for
     // If current rent is paid, show NEXT month expenses

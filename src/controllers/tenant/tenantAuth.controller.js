@@ -58,10 +58,26 @@ const tenantProfile = asyncHandler(async (req, res) => {
       .sort({ year: -1, createdAt: -1 }) // Most recent first
       .lean();
 
-    // ✅ Fetch all flat expenses for this tenant (recurring monthly expenses)
+
+    // ✅ Get current rent status from the latest ACTIVE rent record (most accurate source)
+    // This ensures tenant module shows the same status as owner module
+    const latestActiveRent = rentRecords.find(rent => rent.status === "Active") || rentRecords[0];
+    const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
+
+    // CRITICAL: Use the LATEST Active rent's createdAt as the assignment start
+    // This handles re-assignment correctly - when tenant is re-assigned, a new rent is created
+    const currentAssignmentStart = latestActiveRent?.createdAt
+      || tenant.conditions?.moveInDate
+      || tenant.leaseStart
+      || tenant.createdAt
+      || new Date(0);
+
+    // ✅ Fetch flat expenses for this tenant from CURRENT assignment only
     const flatExpenses = await FlatExpense.find({
       tenant: tenant._id,
-      flat: tenant.flat?._id
+      flat: tenant.flat?._id,
+      // Only expenses created on or after current assignment start (latest rent createdAt)
+      createdAt: { $gte: currentAssignmentStart }
     })
       .select("serviceType amount includeInRent addEveryMonth remark expenseDate createdBy createdAt")
       .sort({ createdAt: -1 })
@@ -70,11 +86,6 @@ const tenantProfile = asyncHandler(async (req, res) => {
     // ✅ Separate recurring (monthly) expenses from one-time expenses
     const recurringExpenses = flatExpenses.filter(exp => exp.addEveryMonth === true);
     const oneTimeExpenses = flatExpenses.filter(exp => exp.addEveryMonth === false);
-
-    // ✅ Get current rent status from the latest ACTIVE rent record (most accurate source)
-    // This ensures tenant module shows the same status as owner module
-    const latestActiveRent = rentRecords.find(rent => rent.status === "Active") || rentRecords[0];
-    const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
     // Format rent records for response
     const formattedRentRecords = rentRecords.map((rent) => {
