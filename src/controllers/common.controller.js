@@ -1814,12 +1814,14 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     const expenseDateNormalized = new Date(parsedExpenseDate);
     expenseDateNormalized.setHours(0, 0, 0, 0);
 
-    // 1️⃣ Try to find a rent record that specifically covers this date
+    // 1️⃣ Try to find an ACTIVE rent record that specifically covers this date
+    // IMPORTANT: Only update Active rents - skip Cancelled ones (from previous assignments)
     let targetRent = await Rent.findOne({
       flat: flatId,
       tenant: tenantId,
       rentStartDate: { $lte: parsedExpenseDate },
       rentEndDate: { $gte: parsedExpenseDate },
+      status: "Active"  // ✅ CRITICAL: Only find Active rent records
     });
 
     let isFutureExpense = false;

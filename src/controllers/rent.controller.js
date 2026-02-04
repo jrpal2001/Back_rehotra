@@ -700,13 +700,28 @@ const getCurrentRent = async (req, res) => {
     // condition to show relevant expenses
     rentData.displayExpenses = populated.paymentStatus === "Paid" ? nextMonthExpensesList : currentExpensesList;
 
+    // ✅ ALWAYS calculate expenses dynamically from expense list (not stored rent.expenses)
+    // This ensures newly added expenses are included even if rent record wasn't updated
+    const dynamicCurrentExpenses = currentExpensesList.reduce((sum, item) => sum + (item.amount || 0), 0);
+
     // ✅ When rent is Paid, zero out current month charges (they are cleared)
     // But show next month's expenses total for preview
     if (populated.paymentStatus === "Paid") {
       rentData.baseRent = 0;
       rentData.maintenanceCharges = 0;
-      // ✅ Original logic: Sync "expenses" to next month's total from displayExpenses
+      // ✅ Sync "expenses" to next month's total from displayExpenses
       rentData.expenses = rentData.displayExpenses.reduce((sum, item) => sum + (item.amount || 0), 0);
+    } else {
+      // ✅ For non-paid rent, update expenses from dynamic calculation
+      rentData.expenses = dynamicCurrentExpenses;
+      // ✅ Also update totalPayable and remainingBalance to include dynamic expenses
+      // recalculate: totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
+      const storedExpenses = populated.expenses || 0;
+      const expenseDiff = dynamicCurrentExpenses - storedExpenses;
+      if (expenseDiff > 0) {
+        rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
+        rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
+      }
     }
 
     // Helper message (optional)

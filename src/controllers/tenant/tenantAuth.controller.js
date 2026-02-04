@@ -448,7 +448,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
             baseRent: baseRentToCheck,
 
             maintenanceCharges: maintenanceToCheck,
-            expenses: latestActiveRent.expenses || 0, // Total expenses amount
+            // ✅ Calculate expenses dynamically from currentMonthExpenses (not stored rent.expenses)
+            // This ensures newly added expenses are included even if rent record wasn't updated
+            expenses: currentMonthExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0),
             expensesList: currentMonthExpenses.map(exp => ({
               expenseId: exp._id || "",
               serviceType: exp.serviceType || "",
