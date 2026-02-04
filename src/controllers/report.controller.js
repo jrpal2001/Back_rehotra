@@ -2620,6 +2620,39 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       }));
     });
 
+    // ✅ Update formattedPayments with dynamic expense values from sortedRents
+    // Create a map of rentId -> dynamic values for quick lookup
+    const rentDynamicValues = {};
+    sortedRents.forEach(rent => {
+      rentDynamicValues[rent._id.toString()] = {
+        expenses: rent.expenses,
+        totalPayable: rent.totalPayable,
+        remainingBalance: rent.remainingBalance
+      };
+    });
+
+    // Update each payment's rent and rentPayableBreakdown with dynamic values
+    formattedPayments.forEach(payment => {
+      const rentId = payment.rent?._id?.toString();
+      if (rentId && rentDynamicValues[rentId]) {
+        const dynamicVals = rentDynamicValues[rentId];
+
+        // Update rent object inside payment
+        if (payment.rent) {
+          payment.rent.expenses = dynamicVals.expenses;
+          payment.rent.totalPayable = dynamicVals.totalPayable;
+          payment.rent.remainingBalance = dynamicVals.remainingBalance;
+        }
+
+        // Update rentPayableBreakdown
+        if (payment.rentPayableBreakdown) {
+          payment.rentPayableBreakdown.expenses = dynamicVals.expenses;
+          payment.rentPayableBreakdown.totalPayable = dynamicVals.totalPayable;
+          payment.rentPayableBreakdown.totalRemaining = dynamicVals.remainingBalance;
+        }
+      }
+    });
+
     // 9️⃣ Calculate yearly payment statistics (on-time vs late)
     let onTimePayments = 0;
     let latePayments = 0;
