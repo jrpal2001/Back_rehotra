@@ -2447,11 +2447,11 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     }
 
     // 4️⃣ Build rent filter - if month provided filter by month, else get all months of year
-    // ✅ CRITICAL: Only show Active rent records (not Cancelled from previous assignments)
+    // ✅ Show ALL rent records (Active + Cancelled) for complete assignment history
     const rentFilter = {
       tenant: user._id,
       year: requestedYear,
-      status: "Active"  // ✅ Filter out Cancelled rents
+      // No status filter - show complete history including Cancelled assignments
     };
     if (requestedMonth) {
       rentFilter.month = requestedMonth;
@@ -2546,17 +2546,17 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     });
 
     // 8️⃣ Fetch expenses with serviceType
-    // ✅ Only show expenses created after the earliest Active rent was created (current assignment)
-    const earliestActiveRent = rentRecords.length > 0
+    // ✅ Show ALL expenses across all assignments (for complete history)
+    const earliestRent = rentRecords.length > 0
       ? rentRecords.reduce((earliest, r) => new Date(r.createdAt) < new Date(earliest.createdAt) ? r : earliest, rentRecords[0])
       : null;
-    // ✅ Use the latest Active rent's rentEndDate as the expense end date (not calendar month end)
-    const latestActiveRent = rentRecords.length > 0
+    // ✅ Use the latest rent's rentEndDate as the expense end date
+    const latestRent = rentRecords.length > 0
       ? rentRecords.reduce((latest, r) => new Date(r.rentEndDate) > new Date(latest.rentEndDate) ? r : latest, rentRecords[0])
       : null;
 
-    const expenseStartDate = earliestActiveRent ? new Date(earliestActiveRent.createdAt) : startDate;
-    const expenseEndDate = latestActiveRent ? new Date(latestActiveRent.rentEndDate) : endDate;
+    const expenseStartDate = earliestRent ? new Date(earliestRent.createdAt) : startDate;
+    const expenseEndDate = latestRent ? new Date(latestRent.rentEndDate) : endDate;
 
     const expenses = await FlatExpense.find({
       tenant: user._id,
@@ -2579,6 +2579,46 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       building: expense.building,
       status: expense.includeInRent ? "Included in Rent" : "Paid",
     }));
+
+    // ✅ Calculate dynamic expenses for each rent record
+    // Sort rent records by createdAt to determine expense periods
+    const sortedRents = [...rentRecords].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+    // For each rent, calculate expenses that belong to its period
+    sortedRents.forEach((rent, index) => {
+      const rentCreatedAt = new Date(rent.createdAt);
+      // End of this rent's expense period is when the next rent starts (or now if last rent)
+      const nextRent = sortedRents[index + 1];
+      const rentPeriodEnd = nextRent ? new Date(nextRent.createdAt) : new Date();
+
+      // Filter expenses that were created during THIS rent's period
+      const rentExpenses = expenses.filter(exp => {
+        const expCreatedAt = new Date(exp.createdAt);
+        return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+      });
+
+      // Calculate dynamic expense total for this rent
+      const dynamicExpenses = rentExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+
+      // Update rent record with dynamic values
+      rent.expenses = dynamicExpenses;
+      rent.totalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
+      rent.remainingBalance = rent.totalPayable - (rent.totalPaid || 0);
+
+      // ✅ Add boolean indicators for easy UI checks
+      rent.hasPayments = Array.isArray(rent.payments) && rent.payments.length > 0;
+      rent.hasExpenses = rentExpenses.length > 0;
+
+      // Add expense details for this rent
+      rent.expenseDetails = rentExpenses.map(exp => ({
+        expenseId: exp._id,
+        serviceType: exp.serviceType,
+        amount: exp.amount,
+        expenseDate: exp.expenseDate,
+        createdAt: exp.createdAt,
+        remark: exp.remark || ""
+      }));
+    });
 
     // 9️⃣ Calculate yearly payment statistics (on-time vs late)
     let onTimePayments = 0;
@@ -2763,7 +2803,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       // If month selected, show flat list; if only year, show monthly breakdown
       ...(requestedMonth
         ? {
-          rentDetails: rentRecords,
+          rentDetails: sortedRents,  // ✅ Use sortedRents with dynamic expenses
           paymentDetails: formattedPayments,
           expenseDetails: formattedExpenses,
         }
