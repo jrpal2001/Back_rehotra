@@ -727,6 +727,9 @@ const getCurrentRent = async (req, res) => {
       if (expenseDiff > 0) {
         rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
         rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
+        // ✅ CRITICAL: Recalculate security deposit totals with updated values
+        rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + (rentData.securityDepositRemaining || 0);
+        rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + (rentData.securityDepositRemaining || 0);
       }
     }
 
