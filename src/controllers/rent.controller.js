@@ -587,7 +587,10 @@ const getCurrentRent = async (req, res) => {
     const paymentMode = tenant?.conditions?.paymentMode || "Postpaid";
     const now = new Date();
     const dueDate = new Date(populated.rentDueDate);
-    const isDueDateReached = now >= dueDate;
+    // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
+    const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+    const isDueDateReached = nowDateOnly >= dueDateOnly;
 
     const rentData = populated.toObject();
 
