@@ -2447,9 +2447,11 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     }
 
     // 4️⃣ Build rent filter - if month provided filter by month, else get all months of year
+    // ✅ CRITICAL: Only show Active rent records (not Cancelled from previous assignments)
     const rentFilter = {
       tenant: user._id,
       year: requestedYear,
+      status: "Active"  // ✅ Filter out Cancelled rents
     };
     if (requestedMonth) {
       rentFilter.month = requestedMonth;
@@ -2476,12 +2478,15 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       endDate = new Date(requestedYear, 11, 31, 23, 59, 59, 999);
     }
 
-    // 7️⃣ Fetch payment records
+    // 7️⃣ Fetch payment records - Only payments linked to Active rents
+    // ✅ Get IDs of Active rents to filter payments
+    const activeRentIds = rentRecords.map(r => r._id);
+
     const payments = await Payment.find({
       tenant: user._id,
-      paymentDate: { $gte: startDate, $lte: endDate },
+      rent: { $in: activeRentIds }  // ✅ Only payments for Active rents
     })
-      .populate("rent", "month year baseRent maintenanceCharges expenses totalPayable totalPaid remainingBalance paymentStatus")
+      .populate("rent", "month year baseRent maintenanceCharges expenses totalPayable totalPaid remainingBalance paymentStatus status")
       .populate("flat", "flatNumber floorLabel")
       .sort({ paymentDate: -1 })
       .lean();
@@ -2541,9 +2546,21 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     });
 
     // 8️⃣ Fetch expenses with serviceType
+    // ✅ Only show expenses created after the earliest Active rent was created (current assignment)
+    const earliestActiveRent = rentRecords.length > 0
+      ? rentRecords.reduce((earliest, r) => new Date(r.createdAt) < new Date(earliest.createdAt) ? r : earliest, rentRecords[0])
+      : null;
+    // ✅ Use the latest Active rent's rentEndDate as the expense end date (not calendar month end)
+    const latestActiveRent = rentRecords.length > 0
+      ? rentRecords.reduce((latest, r) => new Date(r.rentEndDate) > new Date(latest.rentEndDate) ? r : latest, rentRecords[0])
+      : null;
+
+    const expenseStartDate = earliestActiveRent ? new Date(earliestActiveRent.createdAt) : startDate;
+    const expenseEndDate = latestActiveRent ? new Date(latestActiveRent.rentEndDate) : endDate;
+
     const expenses = await FlatExpense.find({
       tenant: user._id,
-      createdAt: { $gte: startDate, $lte: endDate },
+      createdAt: { $gte: expenseStartDate, $lte: expenseEndDate },
     })
       .populate("flat", "flatNumber floorLabel")
       .populate("building", "buildingName")
@@ -2588,10 +2605,16 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
 
     // 🔟 Calculate overall summary
     const totalBaseRent = rentRecords.reduce((sum, rent) => sum + (rent.baseRent || 0), 0);
-    const totalExpensesAmount = rentRecords.reduce((sum, rent) => sum + (rent.expenses || 0), 0);
-    const totalPayable = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
+    // ✅ Calculate expenses from fetched FlatExpense records (not stored rent.expenses which may be 0)
+    const totalExpensesAmount = formattedExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+    // ✅ Calculate totalPayable dynamically: baseRent + maintenance + expenses
+    const totalMaintenance = rentRecords.reduce((sum, rent) => sum + (rent.maintenanceCharges || 0), 0);
+    const storedTotalPayable = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
+    const storedExpenses = rentRecords.reduce((sum, rent) => sum + (rent.expenses || 0), 0);
+    const expenseDiff = totalExpensesAmount - storedExpenses;
+    const totalPayable = storedTotalPayable + Math.max(0, expenseDiff);
     const totalPaid = rentRecords.reduce((sum, rent) => sum + (rent.totalPaid || 0), 0);
-    const remainingBalance = rentRecords.reduce((sum, rent) => sum + (rent.remainingBalance || 0), 0);
+    const remainingBalance = totalPayable - totalPaid;
     const totalPaymentsAmount = payments.reduce((sum, payment) => sum + (payment.amount || 0), 0);
     const totalServiceCharges = formattedExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
 
