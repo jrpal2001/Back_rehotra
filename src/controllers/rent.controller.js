@@ -175,10 +175,15 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     }
   } else {
     // ✅ Calculate expenses (Recurring + One-time for this period)
+    // CRITICAL FIX: Only include expenses created AFTER current assignment start (moveInDate)
+    const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
+
     const expensesList = await FlatExpense.find({
       flat: tenant.flat._id || tenant.flat,
       tenant: tenant._id,
       includeInRent: true,
+      // Date Filter: Must be created during THIS tenancy period
+      expenseDate: { $gte: currentAssignmentStart },
       $or: [
         { addEveryMonth: true },
         {
@@ -465,10 +470,15 @@ export const generateNextMonthRent = async (req, res) => {
     const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
 
     // ✅ Calculate expenses (Recurring + One-time for next period)
+    // CRITICAL FIX: Only include expenses created AFTER current assignment start (moveInDate)
+    const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
+
     const expensesList = await FlatExpense.find({
       flat: tenant.flat._id || tenant.flat,
       tenant: tenant._id,
       includeInRent: true,
+      // Date Filter: Must be created during THIS tenancy period
+      expenseDate: { $gte: currentAssignmentStart },
       $or: [
         { addEveryMonth: true },
         {

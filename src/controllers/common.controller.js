@@ -2015,14 +2015,36 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("flatId is required."));
     }
 
-    const expenses = await FlatExpense.find({ flat: flatId })
+    // ✅ Fetch flat to identify current active tenant
+    const flat = await FlatModel.findById(flatId);
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    const activeTenantId = flat.tenant;
+
+    // If no active tenant, return empty expenses (vacant flat)
+    if (!activeTenantId) {
+      return res.status(200).json(
+        ApiResponse.success([], "No active tenant in this flat.")
+      );
+    }
+
+    // ✅ Filter expenses by CURRENT active tenant only
+    const expenses = await FlatExpense.find({
+      flat: flatId,
+      tenant: activeTenantId // STRICTLY current tenant
+    })
       .populate("tenant", "fullName email phone")
       .populate("flat", "flatNumber rent")
       .populate("building", "buildingName buildingAddress")
       .sort({ createdAt: -1 });
 
-    // Get current rent and determine target period
-    const currentRent = await Rent.findOne({ flat: flatId })
+    // Get current rent for THIS tenant
+    const currentRent = await Rent.findOne({
+      flat: flatId,
+      tenant: activeTenantId
+    })
       .sort({ createdAt: -1 })
       .select("rentStartDate rentEndDate paymentStatus month year")
       .lean();
