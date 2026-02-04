@@ -87,9 +87,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
       const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
       const now = new Date();
       const dueDate = new Date(rent.rentDueDate);
+      // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
+      const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
 
       // If Postpaid AND Before Due Date -> Hide Rent Component
-      if (paymentMode === "Postpaid" && now < dueDate) {
+      if (paymentMode === "Postpaid" && nowDateOnly < dueDateOnly) {
         isRentHidden = true;
         // Remove base rent from totals
         totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
@@ -357,7 +360,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
         maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service Charge
         totalAmount: (tenant.rentAmount || 0) + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
         rentDueDay: tenant.rentDueDay || 0,
-        rentDueDate: tenant.rentDueDay ? new Date(new Date().getFullYear(), new Date().getDate() > tenant.rentDueDay ? new Date().getMonth() + 1 : new Date().getMonth(), tenant.rentDueDay, 23, 59, 59, 999).toISOString() : "",
+        // ✅ Use actual rent record's rentDueDate (not calculated) to match owner view
+        rentDueDate: latestActiveRent?.rentDueDate || "",
         rentStatus: currentRentStatus,  // ✅ Use latest rent record's status (not stale tenant.rentStatus)
         leaseStart: tenant.leaseStart || "",
         leaseEnd: tenant.leaseEnd || "",
@@ -388,11 +392,14 @@ const tenantProfile = asyncHandler(async (req, res) => {
           const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
           const now = new Date();
           const dueDate = new Date(latestActiveRent.rentDueDate);
+          // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
+          const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
 
           let isRentHidden = false;
 
           // If Postpaid AND Before Due Date -> Hide Rent Component
-          if (paymentMode === "Postpaid" && now < dueDate) {
+          if (paymentMode === "Postpaid" && nowDateOnly < dueDateOnly) {
             isRentHidden = true;
 
             // Remove base rent AND maintenance from totals
