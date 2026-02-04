@@ -2695,7 +2695,8 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     let monthlyBreakdown = null;
     if (!requestedMonth) {
       monthlyBreakdown = validMonths.map((month) => {
-        const monthRents = rentRecords.filter((r) => r.month === month);
+        // ✅ Use sortedRents which has dynamic expenses calculated
+        const monthRents = sortedRents.filter((r) => r.month === month);
         const monthPayments = formattedPayments.filter((p) => p.rent?.month === month);
         const monthExpenses = formattedExpenses.filter((e) => {
           const expMonth = new Date(e.date).toLocaleString('en-US', { month: 'long' });
@@ -2740,16 +2741,16 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
             status: e.status,
             remark: e.remark,
           })),
-          rentRecords: monthRents,
+          rentRecords: monthRents,  // ✅ Already has dynamic expenses, hasPayments, hasExpenses, expenseDetails
           payments: monthPayments,
           expenses: monthExpenses,
           summary: {
             baseRent: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
-            expenses: monthRents.reduce((sum, r) => sum + (r.expenses || 0), 0),
+            expenses: monthRents.reduce((sum, r) => sum + (r.expenses || 0), 0),  // ✅ Uses dynamic expenses
             serviceCharges: monthExpenses.reduce((sum, e) => sum + (e.amount || 0), 0),
-            totalPayable: monthRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0),
+            totalPayable: monthRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0),  // ✅ Uses dynamic totalPayable
             totalPaid: monthRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0),
-            remainingBalance: monthRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),
+            remainingBalance: monthRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),  // ✅ Uses dynamic remainingBalance
             paymentStatus: monthPaymentStatus,
           },
         };
