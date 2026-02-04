@@ -666,12 +666,18 @@ const getCurrentRent = async (req, res) => {
     // 🧾 EXPENSES LIST RETRIEVAL
     // ============================================================
 
-    // Helper to fetch expenses for a date range
+    // ✅ CRITICAL: Only show expenses created during THIS assignment
+    // Use the current rent's createdAt as the filter to exclude old assignment expenses
+    const currentAssignmentStart = new Date(populated.createdAt);
+
+    // Helper to fetch expenses for a date range (filtered by current assignment)
     const fetchExpensesForPeriod = async (startDate, endDate) => {
       return FlatExpense.find({
         flat: rent.flat,
         tenant: tenantId,
         includeInRent: true,
+        // ✅ Only expenses created on or after current rent was created
+        createdAt: { $gte: currentAssignmentStart },
         $or: [
           { addEveryMonth: true },
           {

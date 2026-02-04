@@ -397,8 +397,15 @@ const tenantProfile = asyncHandler(async (req, res) => {
           // ✅ Postpaid Logic: Hide Rent if not due yet
           let baseRentToCheck = latestActiveRent.baseRent || 0;
           let maintenanceToCheck = latestActiveRent.maintenanceCharges || 0;
-          let totalPayableVal = latestActiveRent.totalPayable || 0;
-          let remainingBalanceVal = latestActiveRent.remainingBalance || 0;
+
+          // ✅ Calculate dynamic expenses vs stored expenses
+          const dynamicExpenses = currentMonthExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+          const storedExpenses = latestActiveRent.expenses || 0;
+          const expenseDiff = dynamicExpenses - storedExpenses;
+
+          // ✅ Add expense difference to totalPayable and remainingBalance
+          let totalPayableVal = (latestActiveRent.totalPayable || 0) + Math.max(0, expenseDiff);
+          let remainingBalanceVal = (latestActiveRent.remainingBalance || 0) + Math.max(0, expenseDiff);
 
           const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
           const now = new Date();
