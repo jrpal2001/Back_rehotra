@@ -1923,7 +1923,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       tenant: tenantId,
       owner: tenant.owner, // ✅ Added required field
       building: flat.building, // ✅ Added required field
-      createdBy: user._id, // ✅ Added required field
+      createdBy: user.role, // ✅ Fixed: Schema expects String Enum ("Owner" | "Manager")
       serviceType,
       amount,
       remark,
