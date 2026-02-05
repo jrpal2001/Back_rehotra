@@ -727,8 +727,8 @@ const getCurrentRent = async (req, res) => {
     // ============================================================
 
     // ✅ CRITICAL: Only show expenses created during THIS assignment
-    // Use the current rent's createdAt as the filter to exclude old assignment expenses
-    const currentAssignmentStart = new Date(populated.createdAt);
+    // Use the tenant's moveInDate (or fallback) to exclude old assignment expenses
+    const currentAssignmentStart = tenant?.conditions?.moveInDate || tenant.leaseStart || new Date(0);
 
     // Helper to fetch expenses for a date range (filtered by current assignment)
     const fetchExpensesForPeriod = async (startDate, endDate) => {
