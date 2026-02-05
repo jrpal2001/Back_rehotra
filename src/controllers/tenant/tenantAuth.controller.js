@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import moment from "moment-timezone";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -387,10 +388,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
             if (!exp.includeInRent) return false;
             // Always include recurring
             if (exp.addEveryMonth) return true;
-            // Include one-time if within rent period
-            const expDate = new Date(exp.expenseDate || exp.createdAt);
-            expDate.setHours(0, 0, 0, 0);
-            return expDate >= rentStart && expDate <= rentEnd;
+
+            // Include one-time if within rent period (using IST dates)
+            const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata").startOf('day');
+            const rentStartIST = moment(latestActiveRent.rentStartDate).tz("Asia/Kolkata").startOf('day');
+            const rentEndIST = moment(latestActiveRent.rentEndDate).tz("Asia/Kolkata").endOf('day');
+
+            return expenseIST.isSameOrAfter(rentStartIST) && expenseIST.isSameOrBefore(rentEndIST);
           });
 
           // ✅ Postpaid Logic: Hide Rent if not due yet
