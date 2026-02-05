@@ -825,9 +825,8 @@ const getCurrentRent = async (req, res) => {
     }
 
     // Helper message (optional)
-    rentData.paymentStatusMessage = isRentHidden
-      ? "Only expenses are due now. Rent will be added on due date."
-      : "Total pending amount including arrears.";
+    // Helper message (optional)
+    rentData.paymentStatusMessage = "Total pending amount including arrears.";
 
     // ============================================================
     // 🗓️ IST FORMATTED DATES (for Flutter display - no conversion needed)
