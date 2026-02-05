@@ -1362,6 +1362,7 @@ const rentdetails = asyncHandler(async (req, res) => {
         maintenanceCharges: rent.maintenanceCharges || 0,
         // ✅ Use dynamic expense calculation
         expenses: rent.dynamicExpenses ?? rent.expenses ?? 0,
+        previousBalance: rent.previousBalance || 0, // ✅ Expose previous balance
         totalAmount: rent.dynamicTotalPayable ?? rent.totalPayable,
         totalPaid: rent.totalPaid,
         remainingAmount: rent.dynamicRemainingBalance ?? rent.remainingBalance,

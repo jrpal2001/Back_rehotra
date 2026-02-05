@@ -9,6 +9,13 @@ import { User } from "../../models/users/User.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
+import {
+  calculatePaymentDeadline,
+  isPaymentLate,
+  isPaymentOnTime,
+  calculateDaysLate,
+  isDeadlinePassed
+} from "../../utils/rentUtils.js";
 
 const MONTH_NAMES = [
   "January",
@@ -407,6 +414,9 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   // ================================
   // 5.1️⃣ On-time vs Late payments (count UNIQUE FLATS, not rent records)
+  // Using proper deadline based on payment mode:
+  // - Prepaid: Must pay within rent period (by rentEndDate)
+  // - Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
   // ================================
   const onTimeFlatIds = new Set();
   const lateFlatIds = new Set();
@@ -417,7 +427,9 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   paidRents.forEach((r) => {
     const flatIdStr = r.flat?.toString();
-    if (r.lastPaymentDate <= r.rentDueDate) {
+    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+
+    if (isPaymentOnTime(r, paymentMode)) {
       onTimeFlatIds.add(flatIdStr);
       onTimeAmount += r.totalPaid || 0;
     } else {

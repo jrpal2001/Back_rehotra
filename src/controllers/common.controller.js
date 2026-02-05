@@ -1056,11 +1056,13 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.foodPreference = conditions?.foodPreference || "No Preference";
 
     const paymentMode = conditions?.paymentMode || "Postpaid";
+    const paidDateForEveryMonth = conditions?.paidDateForEveryMonth || 5; // Default to 5th of month
     tenant.conditions = {
       rentIncreaseAfterMonths: conditions?.rentIncreaseAfterMonths || 12,
       rentIncreaseType: conditions?.rentIncreaseType || "Percent",
       rentIncreaseValue: conditions?.rentIncreaseValue || 0,
       paymentMode,
+      paidDateForEveryMonth,
       securityDepositAmount: finalSecurityDeposit,
       securityDepositDate: conditions?.securityDepositDate || null,
       moveInDate: conditions?.moveInDate || new Date(),
@@ -1275,6 +1277,7 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
         rentIncreaseType: conditions.rentIncreaseType ?? tenant.conditions?.rentIncreaseType,
         rentIncreaseValue: conditions.rentIncreaseValue ?? tenant.conditions?.rentIncreaseValue,
         paymentMode: conditions.paymentMode ?? tenant.conditions?.paymentMode,
+        paidDateForEveryMonth: conditions.paidDateForEveryMonth ?? tenant.conditions?.paidDateForEveryMonth,
         securityDepositAmount: conditions.securityDepositAmount ?? tenant.conditions?.securityDepositAmount,
         securityDepositDate: conditions.securityDepositDate ?? tenant.conditions?.securityDepositDate,
         moveInDate: conditions.moveInDate ?? tenant.conditions?.moveInDate,
@@ -1814,20 +1817,72 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     const expenseDateNormalized = new Date(parsedExpenseDate);
     expenseDateNormalized.setHours(0, 0, 0, 0);
 
-    // 1️⃣ Try to find an ACTIVE rent record that specifically covers this date
-    // IMPORTANT: Only update Active rents - skip Cancelled ones (from previous assignments)
+    // ----------------------------------------------------------------------
+    // ⭐ LOGIC: AUTOMATICALLY ROLLOVER EXPENSE IF PERIOD IS PAID
+    // ----------------------------------------------------------------------
+    // If we try to add an expense to a "Paid" period, we automatically shift
+    // the expense date to the START of the Next Period.
+    // We repeat this check until we find a "Pending" period or a future date with no rent.
+
+    let finalExpenseDate = new Date(expenseDateNormalized);
+    let attempts = 0;
+    const MAX_ATTEMPTS = 12; // Prevent infinite loops (max 1 year lookahead)
+
+    while (attempts < MAX_ATTEMPTS) {
+      // Find Active rent covering this date
+      const targetRent = await Rent.findOne({
+        flat: flatId,
+        tenant: tenantId,
+        rentStartDate: { $lte: finalExpenseDate },
+        rentEndDate: { $gte: finalExpenseDate },
+        status: "Active"
+      });
+
+      if (!targetRent) {
+        // No active rent found for this date.
+        // It might be a future date (rent not generated yet)
+        // OR a gap period.
+        // In either case, we accept this date.
+        break;
+      }
+
+      // Rent found. Check if it is PAID.
+      if (targetRent.paymentStatus === "Paid") {
+        // ❌ This period is closed. We cannot add expense here.
+        // Action: Move date to the NEXT day after this rent ends.
+        const nextPeriodStart = new Date(targetRent.rentEndDate);
+        nextPeriodStart.setDate(nextPeriodStart.getDate() + 1);
+        nextPeriodStart.setHours(0, 0, 0, 0);
+
+        finalExpenseDate = nextPeriodStart;
+        attempts++;
+      } else {
+        // ✅ Rent is Pending/Overdue/Partially Paid.
+        // We can add expense to this open bill.
+        break;
+      }
+    }
+
+    if (attempts >= MAX_ATTEMPTS) {
+      // Failsafe
+      return res.status(400).json(
+        ApiResponse.error("Cannot add expense: All future rent periods seem to be paid.")
+      );
+    }
+
+    // 2️⃣ If not found (or after rollover logic), check if it's a future expense relative to the latest rent
+    // We re-query Rent because we might have shifted the date
     let targetRent = await Rent.findOne({
       flat: flatId,
       tenant: tenantId,
-      rentStartDate: { $lte: parsedExpenseDate },
-      rentEndDate: { $gte: parsedExpenseDate },
-      status: "Active"  // ✅ CRITICAL: Only find Active rent records
+      rentStartDate: { $lte: finalExpenseDate },
+      rentEndDate: { $gte: finalExpenseDate },
+      status: "Active"
     });
 
     let isFutureExpense = false;
     let allowedPeriodInfo = null;
 
-    // 2️⃣ If not found, check if it's a future expense relative to the latest rent
     if (!targetRent) {
       const latestRent = await Rent.findOne({
         flat: flatId,
@@ -1835,7 +1890,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       }).sort({ rentEndDate: -1 });
 
       if (latestRent) {
-        if (expenseDateNormalized > latestRent.rentEndDate) {
+        if (finalExpenseDate > latestRent.rentEndDate) {
           isFutureExpense = true;
           // Ideally we would set targetRent = latestRent IF we want to attach it to the latest rent as "future expense"
           // But usually future expenses are stored and added when the next rent is generated.
@@ -1845,106 +1900,49 @@ const addFlatExpense = asyncHandler(async (req, res) => {
           return res.status(400).json(
             ApiResponse.success(
               {
-                expenseDate: parsedExpenseDate.toLocaleDateString("en-IN"),
+                isPeriodMismatch: true,
+                message: "Expense date does not fall within any active rent period.",
               },
-              `No active rent period found covering ${parsedExpenseDate.toLocaleDateString("en-IN")}.`
+              "Expense date mismatch."
             )
           );
         }
-      } else {
-        // No rent records at all - allow (will be stored as unattached expense)
       }
+    } else {
+      // Rent found (and guaranteed NOT PAID due to loop above)
+      allowedPeriodInfo = {
+        month: targetRent.month,
+        year: targetRent.year,
+        period: `${moment(targetRent.rentStartDate).format("MMM DD")} - ${moment(targetRent.rentEndDate).format("MMM DD")}`
+      };
     }
 
-    // ----------------------------------------------------------------------
-    // ⭐ Create flat expense
-    // ----------------------------------------------------------------------
-    const flatExpense = await FlatExpense.create({
-      owner: flat.owner,
-      manager: flat.manager || null,
-      building: building._id,
+    // Create Expense
+    const newExpense = await FlatExpense.create({
       flat: flatId,
       tenant: tenantId,
       serviceType,
-      amount: Number(amount),
-      includeInRent: true,
+      amount,
+      remark,
       addEveryMonth: addEveryMonth || false,
-      remark: remark || "",
-      expenseDate: parsedExpenseDate,
-      createdBy: user.role === "Owner" ? "Owner" : "Manager"
+      expenseDate: finalExpenseDate // ✅ Use the Adjusted Date
     });
-
-    // ----------------------------------------------------------------------
-    // ⭐ Add expense to appropriate rent
-    // ----------------------------------------------------------------------
-    let addedToRentMonth = null;
-    let rentWasPaid = false;
-
-    if (targetRent) {
-      // ✅ Found specific rent for this date
-      if (targetRent.paymentStatus === "Paid") {
-        // Rent already paid - add to NEXT rent instead
-        rentWasPaid = true;
-        const nextRent = await Rent.findOne({
-          flat: flatId,
-          tenant: tenantId,
-          rentStartDate: { $gt: targetRent.rentEndDate }
-        }).sort({ rentStartDate: 1 });
-
-        if (nextRent) {
-          nextRent.expenses = (nextRent.expenses || 0) + Number(amount);
-          nextRent.totalPayable = (nextRent.baseRent || 0) + (nextRent.previousBalance || 0) + (nextRent.maintenanceCharges || 0) + nextRent.expenses;
-          nextRent.remainingBalance = Math.max(0, nextRent.totalPayable - (nextRent.totalPaid || 0));
-          await nextRent.save();
-          addedToRentMonth = nextRent.rentStartDate;
-        }
-      } else {
-        // Rent NOT paid - add to THIS rent
-        targetRent.expenses = (targetRent.expenses || 0) + Number(amount);
-        targetRent.totalPayable = (targetRent.baseRent || 0) + (targetRent.previousBalance || 0) + (targetRent.maintenanceCharges || 0) + targetRent.expenses;
-        targetRent.remainingBalance = Math.max(0, targetRent.totalPayable - (targetRent.totalPaid || 0));
-        await targetRent.save();
-        addedToRentMonth = targetRent.rentStartDate;
-      }
-    } else if (isFutureExpense) {
-      // Future expense - try to find next rent if exists
-      const futureRent = await Rent.findOne({
-        flat: flatId,
-        tenant: tenantId,
-        rentStartDate: { $lte: parsedExpenseDate }, // Re-check if valid next rent appeared? No.
-        // If isFutureExpense is true, it means > latestRent.rentEndDate.
-        // It might be for a rent period not yet generated.
-        // We leave it as unattached (addedToRentMonth = null).
-        // The rent generation logic should pick it up later.
-      });
-    }
-
     // ----------------------------------------------------------------------
     // ⭐ Convert all null → "" only for API response
     // ----------------------------------------------------------------------
     const cleanedExpense = JSON.parse(
-      JSON.stringify(flatExpense, (key, value) => (value === null ? "" : value))
+      JSON.stringify(newExpense, (key, value) => (value === null ? "" : value))
     );
 
-    // Prepare response message
     let message = "Flat expense added successfully";
-    if (rentWasPaid && addedToRentMonth) {
-      message = `Current month rent is already paid. Expense added to next month (${new Date(addedToRentMonth).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })})`;
-    } else if (rentWasPaid && !addedToRentMonth) {
-      message = "Current month rent is already paid. Expense saved and will be added to next month's rent when generated.";
+    // Check if we shifted the date
+    if (finalExpenseDate.getTime() !== expenseDateNormalized.getTime()) {
+      message = `Current month rent is already paid. Expense automatically moved to next unpaid period (${moment(finalExpenseDate).format("MMM DD, YYYY")}).`;
     }
-
-    const responseData = {
-      expense: cleanedExpense,
-      addedToRent: addedToRentMonth !== null,
-      addedToRentMonth: addedToRentMonth,
-      currentRentWasPaid: rentWasPaid,
-      recurring: addEveryMonth || false
-    };
 
     return res.status(201).json(
       ApiResponse.success(
-        responseData,
+        cleanedExpense,
         message
       )
     );
@@ -2047,13 +2045,21 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       .select("rentStartDate rentEndDate paymentStatus month year createdAt")
       .lean();
 
-    // CRITICAL: Use the tenant's moveInDate for consistent assignment start
-    // Don't use rent.createdAt as it changes when rent is regenerated
-    // Priority: moveInDate > leaseStart > tenant.createdAt
-    const currentAssignmentStart = activeTenant?.conditions?.moveInDate
-      || activeTenant?.leaseStart
-      || activeTenant?.createdAt
-      || new Date(0);
+    // ✅ Get the OLDEST Active rent for THIS tenant - this marks the start of the current session
+    // We use this to filter out expenses from previous sessions (even if dates overlap)
+    const oldestActiveRent = await Rent.findOne({
+      flat: flatId,
+      tenant: activeTenantId,
+      status: "Active"
+    })
+      .sort({ createdAt: 1 }) // Oldest first
+      .select("createdAt")
+      .lean();
+
+    // CRITICAL: Use the System Creation Time of the assignment (via first rent)
+    // This prevents picking up "trash" expenses from a previous session if the user
+    // re-assigns the same tenant with the same backdated move-in date.
+    const currentAssignmentStart = oldestActiveRent?.createdAt || activeTenant?.createdAt || new Date(0);
 
     // ✅ Filter expenses by CURRENT active tenant AND created during THIS assignment
     const expenses = await FlatExpense.find({
@@ -2070,115 +2076,90 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
     // Already fetched, use the same rent for period calculations
     const currentRent = latestActiveRent;
 
-    // ✅ Determine which period to show expenses for
-    // If current rent is paid, show NEXT month expenses
-    let targetPeriodStart = null;
-    let targetPeriodEnd = null;
-    let targetPeriodInfo = null;
-    let showingNextMonth = false;
+    // ✅ Determine target periods for expenses
+    // Prepaid: single period (current or next if paid)
+    // Postpaid: potentially multiple periods (current + previous if unpaid)
+    let targetPeriods = [];
+    const paymentMode = activeTenant?.conditions?.paymentMode || "Postpaid";
 
     if (currentRent) {
       const currentRentStart = new Date(currentRent.rentStartDate);
       const currentRentEnd = new Date(currentRent.rentEndDate);
 
       if (currentRent.paymentStatus === "Paid") {
-        // ✅ Current rent is paid - show NEXT month expenses
-        showingNextMonth = true;
+        // ✅ Current rent is paid - show NEXT month expenses (same for both modes)
+        // Calculate next month period logic (same as existing) ...
+        const nextMonthStart = new Date(currentRentEnd);
+        nextMonthStart.setDate(nextMonthStart.getDate() + 1);
+        nextMonthStart.setHours(0, 0, 0, 0);
 
-        // Calculate next month period
-        const nextRent = await Rent.findOne({
-          flat: flatId,
-          rentStartDate: { $gt: currentRent.rentEndDate }
-        }).sort({ rentStartDate: 1 }).lean();
+        const nextMonthEnd = new Date(nextMonthStart);
+        nextMonthEnd.setMonth(nextMonthEnd.getMonth() + 1);
+        nextMonthEnd.setDate(nextMonthEnd.getDate() - 1);
+        nextMonthEnd.setHours(23, 59, 59, 999);
 
-        if (nextRent) {
-          targetPeriodStart = new Date(nextRent.rentStartDate);
-          targetPeriodEnd = new Date(nextRent.rentEndDate);
-          targetPeriodInfo = {
-            month: nextRent.month,
-            year: nextRent.year,
-            periodStart: targetPeriodStart,
-            periodEnd: targetPeriodEnd,
-            status: nextRent.paymentStatus,
-            message: "Current month rent is paid. Showing next month's expenses."
-          };
-        } else {
-          // No next rent created yet, calculate next period manually
-          const nextMonthStart = new Date(currentRentEnd);
-          nextMonthStart.setDate(nextMonthStart.getDate() + 1);
-          nextMonthStart.setHours(0, 0, 0, 0);
-
-          const nextMonthEnd = new Date(nextMonthStart);
-          nextMonthEnd.setMonth(nextMonthEnd.getMonth() + 1);
-          nextMonthEnd.setDate(nextMonthEnd.getDate() - 1);
-          nextMonthEnd.setHours(23, 59, 59, 999);
-
-          targetPeriodStart = nextMonthStart;
-          targetPeriodEnd = nextMonthEnd;
-          targetPeriodInfo = {
-            month: nextMonthStart.toLocaleDateString('en-IN', { month: 'long' }),
-            year: nextMonthStart.getFullYear(),
-            periodStart: targetPeriodStart,
-            periodEnd: targetPeriodEnd,
-            status: "Pending",
-            message: "Current month rent is paid. Showing next month's expenses (rent not yet generated)."
-          };
-        }
+        targetPeriods.push({
+          start: nextMonthStart,
+          end: nextMonthEnd,
+          label: "Next Month"
+        });
       } else {
-        // Current rent is pending/partial - show current month expenses
-        targetPeriodStart = currentRentStart;
-        targetPeriodEnd = currentRentEnd;
-        targetPeriodInfo = {
-          month: currentRent.month,
-          year: currentRent.year,
-          periodStart: targetPeriodStart,
-          periodEnd: targetPeriodEnd,
-          status: currentRent.paymentStatus,
-          message: "Showing current month's expenses."
-        };
+        // ✅ Current rent is pending/partial
+
+        // Always add Current Period
+        targetPeriods.push({
+          start: currentRentStart,
+          end: currentRentEnd,
+          label: "Current Month"
+        });
+
+        // 🌟 POSTPAID SPECIAL LOGIC: Also show PREVIOUS period if unpaid
+        // This corresponds to logic: "for post paid show the jan expcencess and the fab expcencess"
+        // if we are in valid view window.
+        // Actually, let's keep it simple: Show expenses for ALL periods that are effectively "current" relative to payment cycle
+
+        // If Postpaid, we might be in a "waiting" period where previous rent is due but current is accruing
+        // Let's add previous rent period if it exists and is unpaid
+        if (paymentMode === "Postpaid") {
+          // Find previous rent
+          const previousRent = await Rent.findOne({
+            flat: flatId,
+            rentStartDate: { $lt: currentRentStart },
+            status: "Active"
+          }).sort({ rentStartDate: -1 }).lean();
+
+          // ✅ CHECK: Only show previous month if it is NOT PAID
+          // "if i paid the total rent of that month then dont show that month expcencess"
+          if (previousRent && previousRent.paymentStatus !== "Paid") {
+            targetPeriods.push({
+              start: new Date(previousRent.rentStartDate),
+              end: new Date(previousRent.rentEndDate),
+              label: "Previous Month"
+            });
+          }
+        }
       }
     }
 
-    // Get all rent records to check which months are paid
-    const allRents = await Rent.find({ flat: flatId })
-      .select("rentStartDate rentEndDate paymentStatus")
-      .lean();
-
-    // Create a map of paid months (month-year -> isPaid)
-    const paidMonths = new Map();
-    allRents.forEach(rent => {
-      if (rent.paymentStatus === "Paid") {
-        const monthYear = new Date(rent.rentStartDate).toISOString().slice(0, 7); // "2026-01"
-        paidMonths.set(monthYear, true);
-      }
-    });
-
-    // ✅ Filter expenses: Only show current month expenses (using IST dates)
-    // - Recurring: Always show
-    // - One-time: Only if within target period
+    // ✅ Filter expenses: Include if it falls in ANY of the target periods
     const filteredExpenses = expenses.filter(exp => {
       // Always show recurring expenses
       if (exp.addEveryMonth) {
         return true;
       }
 
-      // For one-time expenses, only show if within target period (using IST)
-      if (targetPeriodStart && targetPeriodEnd) {
-        // Convert all dates to IST for consistent comparison
-        const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata");
-        const startIST = moment(targetPeriodStart).tz("Asia/Kolkata");
-        const endIST = moment(targetPeriodEnd).tz("Asia/Kolkata");
+      // For one-time expenses, check against all target periods
+      const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata");
+      const expenseDateStr = expenseIST.format("YYYY-MM-DD");
 
-        // Compare IST dates (date only, ignore time)
-        const expenseDateStr = expenseIST.format("YYYY-MM-DD");
+      return targetPeriods.some(period => {
+        const startIST = moment(period.start).tz("Asia/Kolkata");
+        const endIST = moment(period.end).tz("Asia/Kolkata");
         const startStr = startIST.format("YYYY-MM-DD");
         const endStr = endIST.format("YYYY-MM-DD");
 
         return expenseDateStr >= startStr && expenseDateStr <= endStr;
-      }
-
-      // No target period, hide by default
-      return false;
+      });
     });
 
     // Format expenses with date/month information

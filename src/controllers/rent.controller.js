@@ -13,9 +13,9 @@ import { notifyRentPaymentReceived } from "../services/notification.service.js";
    
    Uses rentStartDate based CONTIGUOUS periods:
    - Both Prepaid and Postpaid have the SAME living period
-   - Only the DUE DATE differs:
-     - Prepaid: Due on period START (pay before living)
-     - Postpaid: Due on period END (pay after living)
+   - Due date is now based on paidDateForEveryMonth:
+     - Prepaid: paidDateForEveryMonth of the SAME month as period start
+     - Postpaid: paidDateForEveryMonth of the NEXT month after period start
    
    End-of-month handling:
    - If rentStartDate falls on 29th/30th/31st (last day of month),
@@ -26,6 +26,7 @@ import { notifyRentPaymentReceived } from "../services/notification.service.js";
 ============================================================ */
 export function makePeriod(tenant, baseDate = new Date()) {
   const mode = tenant?.conditions?.paymentMode || "Postpaid";
+  const paidDateForEveryMonth = tenant?.conditions?.paidDateForEveryMonth || 5; // Default to 5th of month
   const originalRentStartDate = tenant?.conditions?.rentStartDate || tenant?.leaseStart || new Date();
 
   const rentStart = moment(originalRentStartDate).startOf("day");
@@ -64,12 +65,28 @@ export function makePeriod(tenant, baseDate = new Date()) {
     }
   }
 
+  // Helper: Calculate due date based on paidDateForEveryMonth
+  function calculateDueDate(periodStart, isPrePaid) {
+    // Get the month for due date calculation
+    // Prepaid: Same month as period start
+    // Postpaid: Next month after period start
+    const dueMonth = isPrePaid
+      ? moment(periodStart).clone()
+      : moment(periodStart).clone().add(1, "month");
+
+    // Handle months with fewer days than paidDateForEveryMonth
+    const daysInDueMonth = dueMonth.daysInMonth();
+    const actualDueDay = Math.min(paidDateForEveryMonth, daysInDueMonth);
+
+    return dueMonth.date(actualDueDay).startOf("day").toDate();
+  }
+
   // Edge case: If baseDate is before rentStartDate, use period 0 (first period)
   if (base.isBefore(rentStart)) {
     const periodStart = rentStart.clone();
     const periodEnd = calculatePeriodStart(1).subtract(1, "day").endOf("day");
 
-    const dueDate = mode === "Prepaid" ? periodStart.toDate() : periodEnd.toDate();
+    const dueDate = calculateDueDate(periodStart, mode === "Prepaid");
 
     return {
       month: periodStart.format("MMMM"),
@@ -93,21 +110,27 @@ export function makePeriod(tenant, baseDate = new Date()) {
   const nextPeriodStart = calculatePeriodStart(periodOffset + 1);
   const periodEnd = nextPeriodStart.clone().subtract(1, "day").endOf("day");
 
-  // Due date logic:
-  // - Prepaid: Due on period START date (pay in advance)
-  // - Postpaid: Due on period END date (pay after living)
-  const dueDate = mode === "Prepaid"
-    ? periodStart.toDate()
-    : periodEnd.toDate();
+  // Due date based on paidDateForEveryMonth:
+  // - Prepaid: paidDateForEveryMonth of the SAME month as period start
+  // - Postpaid: paidDateForEveryMonth of the NEXT month after period start
+  const dueDate = calculateDueDate(periodStart, mode === "Prepaid");
+
+  // ✅ Month Naming Logic (Matches Spreadsheet Headers)
+  // - Prepaid: Month = Period Start Month (e.g., Jan period -> "January")
+  // - Postpaid: Month = Billing Month (Next Month) (e.g., Jan period -> "February")
+  const namingDate = mode === "Prepaid"
+    ? periodStart.clone()
+    : periodStart.clone().add(1, "month");
 
   return {
-    month: periodStart.format("MMMM"),
-    year: periodStart.year(),
+    month: namingDate.format("MMMM"),
+    year: namingDate.year(),
     rentStartDate: periodStart.toDate(),
     rentEndDate: periodEnd.toDate(),
     rentDueDate: dueDate,
   };
 }
+
 
 /* ============================================================
    🏠 Ensure rent doc exists (for current month and current flat)
@@ -503,13 +526,9 @@ export const generateNextMonthRent = async (req, res) => {
       status: "Active",
     });
 
-    let previousBalance = 0;
-    let adjustedBaseRent = tenant.rentAmount;
-
-    if (lastRent) {
-      if (lastRent.remainingBalance > 0) {
-        previousBalance = lastRent.remainingBalance;
-      }
+    let arrears = 0;
+    if (lastRent && lastRent.remainingBalance > 0) {
+      arrears = lastRent.remainingBalance;
     }
 
     // ✅ Check for advance payments (carryForward amounts) from all previous payments
@@ -523,12 +542,17 @@ export const generateNextMonthRent = async (req, res) => {
       0
     );
 
+    // ✅ Logic Update: Apply advance as negative previous balance for visualization
+    const consolidatedPreviousBalance = arrears - totalAdvance;
+
+    let previousBalance = consolidatedPreviousBalance; // Variable used in create
+    let adjustedBaseRent = tenant.rentAmount;
+
     // Get flat and building details for denormalization
     const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
     const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
 
     // ✅ Calculate expenses (Recurring + One-time for next period)
-    // CRITICAL FIX: Only include expenses created AFTER current assignment start (moveInDate)
     const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
 
     const expensesList = await FlatExpense.find({
@@ -558,11 +582,10 @@ export const generateNextMonthRent = async (req, res) => {
     // ✅ Get maintenanceCharges from Flat model (kept separate)
     const maintenanceCharges = flatDoc?.maintenanceCharges || 0;
 
-    // ✅ Create next month rent
-    // totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
-    const totalPayable = adjustedBaseRent + previousBalance + maintenanceCharges + flatExpenseTotal;
-    const initialTotalPaid = Math.min(totalAdvance, totalPayable); // Apply advance to this rent
-    const initialRemainingBalance = totalPayable - initialTotalPaid;
+    // ✅ Create next month rent - Logic updated to match spreadsheet
+    const totalPayable = Math.max(0, adjustedBaseRent + previousBalance + maintenanceCharges + flatExpenseTotal);
+    const initialTotalPaid = 0; // consumed in previousBalance
+    const initialRemainingBalance = totalPayable;
 
     const newRent = await Rent.create({
       tenant: tenant._id,
@@ -575,26 +598,22 @@ export const generateNextMonthRent = async (req, res) => {
       buildingName: buildingDoc?.buildingName || null,
       ...nextPeriod,
       baseRent: adjustedBaseRent,
-      previousBalance,
-      maintenanceCharges: maintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
-      expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
-      totalPaid: initialTotalPaid, // Apply advance payment
-      totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
+      previousBalance, // ✅ Can be negative
+      maintenanceCharges: maintenanceCharges,
+      expenses: flatExpenseTotal,
+      totalPaid: initialTotalPaid,
+      totalPayable,
       remainingBalance: initialRemainingBalance,
-      paymentStatus: initialRemainingBalance <= 0 ? "Paid" : (initialTotalPaid > 0 ? "Partially Paid" : "Pending"),
+      paymentStatus: initialRemainingBalance <= 0 ? "Paid" : "Pending",
       status: "Active",
     });
 
-    // ✅ Clear used carryForward amounts
-    if (totalAdvance > 0 && initialTotalPaid > 0) {
-      let remainingToDeduct = initialTotalPaid;
+    // ✅ Clear used carryForward amounts from Payments
+    if (totalAdvance > 0) {
       for (const payment of advancePayments) {
-        if (remainingToDeduct <= 0) break;
-        const deductAmount = Math.min(payment.carryForwardAmount, remainingToDeduct);
         await Payment.findByIdAndUpdate(payment._id, {
-          $inc: { carryForwardAmount: -deductAmount },
+          $set: { carryForwardAmount: 0 },
         });
-        remainingToDeduct -= deductAmount;
       }
     }
 
@@ -688,7 +707,12 @@ const getCurrentRent = async (req, res) => {
     let remainingBalanceVal = rentData.remainingBalance || 0;
     let isRentHidden = false;
 
-    if (paymentMode === "Postpaid" && !isDueDateReached) {
+    // Postpaid: Rent is hidden WHILE the period is active. Shows up AFTER period ends.
+    const rentEnd = new Date(rentData.rentEndDate);
+    const rentEndOnly = new Date(rentEnd.getFullYear(), rentEnd.getMonth(), rentEnd.getDate());
+    const isStillInPeriod = nowDateOnly <= rentEndOnly;
+
+    if (paymentMode === "Postpaid" && isStillInPeriod) {
       isRentHidden = true;
       // Deduct baseRent logic
       const expenseAmount = rentData.expenses || 0;
@@ -700,20 +724,27 @@ const getCurrentRent = async (req, res) => {
       maintenanceToCheck = 0; // ✅ Zero it out
     }
 
-    // 4. Apply Advance deduction only (NO previousArrears - already included in rent.previousBalance)
-    // ✅ FIX: Removed previousArrears addition to avoid double-counting
-    // The rent record's previousBalance already contains the carried-over balance from previous rent
-    const finalPreviousBalance = rentData.previousBalance || 0;  // ✅ No more doubling
-    const finalTotalPayable = Math.max(0, totalPayableVal - totalAdvanceAvailable);
-    const finalRemainingBalance = Math.max(0, remainingBalanceVal - totalAdvanceAvailable);
+    // 4. Apply Advance deduction and consolidate into previousBalance
+    // ✅ CONSOLIDATED: carryForwardBalance is now shown as NEGATIVE previousBalance
+    // - Positive previousBalance: Amount owed from previous months
+    // - Negative previousBalance: Credit/overpayment (e.g., -750 means ₹750 credit)
+    const rawPreviousBalance = rentData.previousBalance || 0;
+    // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
+    // If overpaid, this will be negative (credit)
+    const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+
+    // Total payable considers the consolidated previousBalance
+    const finalTotalPayable = Math.max(0, totalPayableVal + finalPreviousBalance);
+    const finalRemainingBalance = Math.max(0, remainingBalanceVal + finalPreviousBalance);
 
     // 5. Update Rent Data
     rentData.baseRent = baseRentToCheck;
     rentData.maintenanceCharges = maintenanceToCheck; // ✅ Update display value
-    rentData.previousBalance = finalPreviousBalance;
+    rentData.previousBalance = finalPreviousBalance; // ✅ Can be negative for credit
     rentData.totalPayable = finalTotalPayable;
     rentData.remainingBalance = finalRemainingBalance;
-    rentData.carryForwardBalance = totalAdvanceAvailable;
+    // ✅ DEPRECATED: carryForwardBalance is now consolidated into previousBalance (as negative)
+    rentData.carryForwardBalance = totalAdvanceAvailable; // Kept for backward compatibility
     rentData.isRentHidden = isRentHidden;
 
     // 6. Security Deposit info

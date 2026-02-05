@@ -416,11 +416,14 @@ const tenantProfile = asyncHandler(async (req, res) => {
           // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
           const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
           const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+          const rentPeriodEnd = new Date(latestActiveRent.rentEndDate);
+          const rentEndOnly = new Date(rentPeriodEnd.getFullYear(), rentPeriodEnd.getMonth(), rentPeriodEnd.getDate());
 
           let isRentHidden = false;
 
-          // If Postpaid AND Before Due Date -> Hide Rent Component
-          if (paymentMode === "Postpaid" && nowDateOnly < dueDateOnly) {
+          // If Postpaid AND Still in Period -> Hide Rent Component
+          // (Shows up immediately after period ends, before due date)
+          if (paymentMode === "Postpaid" && nowDateOnly <= rentEndOnly) {
             isRentHidden = true;
 
             // Remove base rent AND maintenance from totals
@@ -446,10 +449,15 @@ const tenantProfile = asyncHandler(async (req, res) => {
           }, 0);
 
           // ✅ FIX: Don't add previousArrears - rent.previousBalance already contains carried-over amount
-          const finalPreviousBalance = latestActiveRent.previousBalance || 0;
+          const rawPreviousBalance = latestActiveRent.previousBalance || 0;
+
+          // CONSOLIDATE: previousBalance = rawPreviousBalance - totalAdvanceAvailable
+          // If overpaid, this will be negative (credit)
+          const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+
           // Deduct advance from payable (don't add previousArrears since it's already included)
-          const finalTotalPayable = Math.max(0, totalPayableVal - totalAdvanceAvailable);
-          const finalRemainingBalance = Math.max(0, remainingBalanceVal - totalAdvanceAvailable);
+          const finalTotalPayable = Math.max(0, totalPayableVal + finalPreviousBalance);
+          const finalRemainingBalance = Math.max(0, remainingBalanceVal + finalPreviousBalance);
 
           return {
             month: latestActiveRent.month || "",

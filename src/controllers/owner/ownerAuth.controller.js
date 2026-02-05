@@ -14,6 +14,13 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
 import { NotificationSetting, NOTIFICATION_KEYS } from "../../models/notification.model.js";
+import {
+  calculatePaymentDeadline,
+  isPaymentLate,
+  isPaymentOnTime,
+  calculateDaysLate,
+  isDeadlinePassed
+} from "../../utils/rentUtils.js";
 
 
 // Helper: map 1-12 → month name used in Rent.month
@@ -200,6 +207,9 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   // =========================
   // 4️⃣ On-time vs Late payments (count UNIQUE FLATS, not rent records)
+  // Using proper deadline based on payment mode:
+  // - Prepaid: Must pay within rent period (by rentEndDate)
+  // - Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
   // =========================
   const onTimeFlatIds = new Set();
   const lateFlatIds = new Set();
@@ -210,7 +220,9 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   paidRents.forEach((r) => {
     const flatIdStr = r.flat?.toString();
-    if (r.lastPaymentDate <= r.rentDueDate) {
+    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+
+    if (isPaymentOnTime(r, paymentMode)) {
       onTimeFlatIds.add(flatIdStr);
       onTimeAmount += r.totalPaid || 0;
     } else {
@@ -2658,10 +2670,14 @@ const getLatePayments = asyncHandler(async (req, res) => {
       .populate("owner", "fullName phone rehotraID")
       .lean();
 
-    // Filter only LATE payments (lastPaymentDate > rentDueDate)
-    const latePayments = allRents.filter(r =>
-      r.lastPaymentDate && r.rentDueDate && new Date(r.lastPaymentDate) > new Date(r.rentDueDate)
-    );
+    // Filter only LATE payments based on payment mode deadline
+    // Prepaid: Must pay within rent period (by rentEndDate)
+    // Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
+    const latePayments = allRents.filter(r => {
+      if (!r.lastPaymentDate || !r.rentEndDate) return false;
+      const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+      return isPaymentLate(r, paymentMode);
+    });
 
     const totalRecords = latePayments.length;
     const paginatedPayments = latePayments.slice(skip, skip + limit);
@@ -2670,18 +2686,16 @@ const getLatePayments = asyncHandler(async (req, res) => {
     const totalLateAmount = latePayments.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
     const totalBaseRent = latePayments.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
 
-    // Calculate days late for each payment
-    const calculateDaysLate = (lastPaymentDate, rentDueDate) => {
-      if (!lastPaymentDate || !rentDueDate) return 0;
-      const diff = new Date(lastPaymentDate) - new Date(rentDueDate);
-      return Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24)));
-    };
+    // Note: calculateDaysLate is now imported from rentUtils.js
+
 
     // Format response
     const payments = paginatedPayments.map((rent) => {
       const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
       const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
       const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
+      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+      const deadline = calculatePaymentDeadline(rent, paymentMode);
 
       return {
         rentId: rent._id,
@@ -2723,9 +2737,11 @@ const getLatePayments = asyncHandler(async (req, res) => {
         totalPaid: rent.totalPaid,
         remainingBalance: rent.remainingBalance,
         paymentStatus: rent.paymentStatus,
+        paymentMode: paymentMode,
         dueDate: rent.rentDueDate,
+        paymentDeadline: deadline,
         paidDate: rent.lastPaymentDate,
-        daysLate: calculateDaysLate(rent.lastPaymentDate, rent.rentDueDate),
+        daysLate: calculateDaysLate(rent, paymentMode),
         assignedDate: assignedDate,
         unassignedDate: unassignedDate,
         status: rentStatus,
@@ -2864,10 +2880,14 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
       .populate("building", "buildingName")
       .lean();
 
-    // Filter only on-time payments
-    const onTimeRents = allRents.filter(r =>
-      r.lastPaymentDate && r.rentDueDate && new Date(r.lastPaymentDate) <= new Date(r.rentDueDate)
-    );
+    // Filter only ON-TIME payments based on payment mode deadline
+    // Prepaid: Must pay within rent period (by rentEndDate)
+    // Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
+    const onTimeRents = allRents.filter(r => {
+      if (!r.lastPaymentDate || !r.rentEndDate) return false;
+      const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+      return isPaymentOnTime(r, paymentMode);
+    });
 
     const totalRecords = onTimeRents.length;
     const paginatedRents = onTimeRents.slice(skip, skip + limit);
@@ -2880,6 +2900,8 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
       const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
       const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
       const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
+      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+      const deadline = calculatePaymentDeadline(rent, paymentMode);
 
       return {
         rentId: rent._id,
@@ -2907,6 +2929,8 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
         totalPaid: rent.totalPaid,
         paidDate: rent.lastPaymentDate,
         dueDate: rent.rentDueDate,
+        paymentDeadline: deadline,
+        paymentMode: paymentMode,
         paymentStatus: rent.paymentStatus,
         assignedDate: assignedDate,
         unassignedDate: unassignedDate,

@@ -81,3 +81,95 @@ export const generateRentPeriod = (tenant, baseDate = new Date()) => {
   };
 };
 
+/**
+ * 📅 Calculate Payment Deadline based on Payment Mode
+ * 
+ * PREPAID MODE:
+ * - Deadline = rentEndDate (must pay within the rent period)
+ * - Example: Rent Period 05-01 to 04-02, must pay by 04-02
+ * 
+ * POSTPAID MODE:
+ * - Deadline = Next Period's rentEndDate (can pay within next month's cycle)
+ * - Example: Rent Period 05-01 to 04-02, can pay by 04-03 (next period's end)
+ * 
+ * @param {Object} rent - Rent document with rentStartDate, rentEndDate
+ * @param {string} paymentMode - "Prepaid" or "Postpaid"
+ * @returns {Date} - The payment deadline
+ */
+export const calculatePaymentDeadline = (rent, paymentMode = "Postpaid") => {
+  const rentEndDate = moment(rent.rentEndDate);
+
+  if (paymentMode === "Prepaid") {
+    // Prepaid: Must pay within the rent period (by rentEndDate)
+    return rentEndDate.endOf("day").toDate();
+  } else {
+    // Postpaid: Can pay within the NEXT month's cycle
+    // Next period ends 1 month after current rentEndDate
+    const nextPeriodEnd = rentEndDate.clone().add(1, "month");
+    return nextPeriodEnd.endOf("day").toDate();
+  }
+};
+
+/**
+ * 🔴 Check if payment was made LATE
+ * 
+ * @param {Object} rent - Rent document
+ * @param {string} paymentMode - "Prepaid" or "Postpaid"
+ * @returns {boolean|null} - true if late, false if on-time, null if no payment made
+ */
+export const isPaymentLate = (rent, paymentMode = "Postpaid") => {
+  if (!rent.lastPaymentDate) return null; // No payment made yet
+
+  const deadline = calculatePaymentDeadline(rent, paymentMode);
+  const paymentDate = new Date(rent.lastPaymentDate);
+
+  return paymentDate > deadline;
+};
+
+/**
+ * 🟢 Check if payment was made ON-TIME
+ * 
+ * @param {Object} rent - Rent document
+ * @param {string} paymentMode - "Prepaid" or "Postpaid"
+ * @returns {boolean} - true if on-time, false otherwise
+ */
+export const isPaymentOnTime = (rent, paymentMode = "Postpaid") => {
+  if (!rent.lastPaymentDate) return false;
+
+  const deadline = calculatePaymentDeadline(rent, paymentMode);
+  const paymentDate = new Date(rent.lastPaymentDate);
+
+  return paymentDate <= deadline;
+};
+
+/**
+ * 📊 Calculate days late (past deadline)
+ * 
+ * @param {Object} rent - Rent document
+ * @param {string} paymentMode - "Prepaid" or "Postpaid"
+ * @returns {number} - Days late (0 if on-time or no payment)
+ */
+export const calculateDaysLate = (rent, paymentMode = "Postpaid") => {
+  if (!rent.lastPaymentDate) return 0;
+
+  const deadline = calculatePaymentDeadline(rent, paymentMode);
+  const paymentDate = new Date(rent.lastPaymentDate);
+
+  const diff = paymentDate - deadline;
+  return diff > 0 ? Math.ceil(diff / (1000 * 60 * 60 * 24)) : 0;
+};
+
+/**
+ * ⏰ Check if rent deadline has passed (for previous balance calculation)
+ * 
+ * @param {Object} rent - Rent document
+ * @param {string} paymentMode - "Prepaid" or "Postpaid"
+ * @returns {boolean} - true if deadline has passed
+ */
+export const isDeadlinePassed = (rent, paymentMode = "Postpaid") => {
+  const deadline = calculatePaymentDeadline(rent, paymentMode);
+  const now = new Date();
+
+  return now > deadline;
+};
+

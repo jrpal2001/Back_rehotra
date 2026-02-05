@@ -130,6 +130,7 @@ const TenantSchema = new mongoose.Schema(
       rentIncreaseType: { type: String, enum: ["Flat", "Percent"] },
       rentIncreaseValue: { type: Number }, // e.g., 500 or 5%
       paymentMode: { type: String, enum: ["Prepaid", "Postpaid"] },
+      paidDateForEveryMonth: { type: Number, min: 1, max: 31, default: 5 }, // Day of month when rent is due
       securityDepositAmount: { type: Number }, // Security deposit amount (from flat)
       securityDepositDate: { type: Date }, // Date when security deposit was paid
       moveInDate: { type: Date },
