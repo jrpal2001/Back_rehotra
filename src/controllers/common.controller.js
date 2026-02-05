@@ -1921,11 +1921,14 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     const newExpense = await FlatExpense.create({
       flat: flatId,
       tenant: tenantId,
+      owner: tenant.owner, // ✅ Added required field
+      building: flat.building, // ✅ Added required field
+      createdBy: user._id, // ✅ Added required field
       serviceType,
       amount,
       remark,
       addEveryMonth: addEveryMonth || false,
-      expenseDate: finalExpenseDate // ✅ Use the Adjusted Date
+      expenseDate: finalExpenseDate
     });
     // ----------------------------------------------------------------------
     // ⭐ Convert all null → "" only for API response
