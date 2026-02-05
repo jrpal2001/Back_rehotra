@@ -737,21 +737,48 @@ const getCurrentRent = async (req, res) => {
     const finalTotalPayable = Math.max(0, totalPayableVal + finalPreviousBalance);
     const finalRemainingBalance = Math.max(0, remainingBalanceVal + finalPreviousBalance);
 
+    // ----------------------------------------------------------------------
+    // 🙈 isRentHidden Logic (Postpaid - Living Month)
+    // ----------------------------------------------------------------------
+    // If Postpaid AND we are inside the rent period (e.g. Living in Jan, Bill due Feb)
+    // Then we HIDE the Base Rent & Maintenance (show as 0)
+    // But we SHOW the Expenses.
+    const currentTime = new Date();
+    const isPostpaid = tenant?.conditions?.paymentMode === "Postpaid";
+    const livingMonthStart = new Date(rentData.rentStartDate);
+    const livingMonthEnd = new Date(rentData.rentEndDate);
+
+    // Check if "Now" is between Start and End (Active Living Month)
+    // And it is Postpaid
+    const isLivingMonth = isPostpaid && (currentTime >= livingMonthStart && currentTime <= livingMonthEnd);
+    const shouldHideRent = isLivingMonth && populated.paymentStatus !== "Paid"; // Only hide if not already paid? Usually paid means logic handled above.
+
     // 5. Update Rent Data
-    rentData.baseRent = baseRentToCheck;
-    rentData.maintenanceCharges = maintenanceToCheck; // ✅ Update display value
+    if (shouldHideRent) {
+      // Hide Rent Components
+      rentData.baseRent = 0;
+      rentData.maintenanceCharges = 0;
+      // Recalculate Total (Only Expenses + Previous Balance)
+      rentData.totalPayable = Math.max(0, (rentData.expenses || 0) + finalPreviousBalance);
+      rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
+    } else {
+      // Show Everything
+      rentData.baseRent = baseRentToCheck;
+      rentData.maintenanceCharges = maintenanceToCheck;
+      rentData.totalPayable = finalTotalPayable;
+      rentData.remainingBalance = finalRemainingBalance;
+    }
+
     rentData.previousBalance = finalPreviousBalance; // ✅ Can be negative for credit
-    rentData.totalPayable = finalTotalPayable;
-    rentData.remainingBalance = finalRemainingBalance;
     // ✅ DEPRECATED: carryForwardBalance is now consolidated into previousBalance (as negative)
-    rentData.carryForwardBalance = totalAdvanceAvailable; // Kept for backward compatibility
-    rentData.isRentHidden = isRentHidden;
+    rentData.carryForwardBalance = totalAdvanceAvailable;
+    rentData.isRentHidden = shouldHideRent;
 
     // 6. Security Deposit info
     const securityDepositRemaining = tenant?.securityDeposit?.remainingDeposit || 0;
     rentData.securityDepositRemaining = securityDepositRemaining;
-    rentData.totalPayableWithSecurityDeposit = finalTotalPayable + securityDepositRemaining;
-    rentData.totalRemainingWithSecurityDeposit = finalRemainingBalance + securityDepositRemaining;
+    rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositRemaining;
+    rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositRemaining;
 
     // ============================================================
     // 🧾 EXPENSES LIST RETRIEVAL
@@ -815,18 +842,32 @@ const getCurrentRent = async (req, res) => {
       // recalculate: totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
       const storedExpenses = populated.expenses || 0;
       const expenseDiff = dynamicCurrentExpenses - storedExpenses;
+
+      // Update totals (Logic duplicated inside isRentHidden check above, but we need raw totals first)
+      // Actually, if we are Hidden, we ignore these raw totals for display.
+      // But we should update the DB values correctly? No, this is GET api. We manipulate response data.
+
+      // Simpler approach: Calculate Full Totals first, THEN apply Hidden Mask at end.
       if (expenseDiff > 0) {
-        rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
-        rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
-        // ✅ CRITICAL: Recalculate security deposit totals with updated values
+        // This logic updates the valid totals in memory
+        if (!isRentHidden) {
+          rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
+          rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
+        } else {
+          // If Hidden, we already set totalPayable = Expenses + PrevBalance above.
+          // We just need to ensure Expenses component is updated.
+          rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
+          rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
+        }
         rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + (rentData.securityDepositRemaining || 0);
         rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + (rentData.securityDepositRemaining || 0);
       }
     }
 
     // Helper message (optional)
-    // Helper message (optional)
-    rentData.paymentStatusMessage = "Total pending amount including arrears.";
+    rentData.paymentStatusMessage = shouldHideRent
+      ? "Rent is not due yet. Showing only expenses."
+      : "Total pending amount including arrears.";
 
     // ============================================================
     // 🗓️ IST FORMATTED DATES (for Flutter display - no conversion needed)
