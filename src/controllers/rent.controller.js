@@ -196,7 +196,21 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
       console.log(`✅ Updated rent ${rent._id}: maintenanceCharges=${currentMaintenanceCharges}, totalPayable=${newTotalPayable}`);
     }
-  } else {
+
+    // ✅ FIX: Self-correct invalid "Overdue" status if due date hasn't passed
+    // (Handles stale data from before logic fix)
+    const now = new Date();
+    if (rent.paymentStatus === "Overdue" && rent.rentDueDate && now <= rent.rentDueDate) {
+      console.log(`🔄 Correcting invalid Overdue status for rent ${rent._id}`);
+      let correctStatus = "Pending";
+      if (rent.totalPaid > 0) correctStatus = "Partially Paid";
+
+      rent = await Rent.findByIdAndUpdate(
+        rent._id,
+        { paymentStatus: correctStatus },
+        { new: true }
+      );
+    }
     // ✅ Calculate expenses (Recurring + One-time for this period)
     // CRITICAL FIX: Only include expenses created AFTER current assignment start (moveInDate)
     const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
@@ -775,7 +789,8 @@ const getCurrentRent = async (req, res) => {
     rentData.isRentHidden = shouldHideRent;
 
     // 6. Security Deposit info
-    const securityDepositRemaining = tenant?.securityDeposit?.remainingDeposit || 0;
+    // ✅ Logic Update: Hide security deposit amount if rent is hidden
+    const securityDepositRemaining = shouldHideRent ? 0 : (tenant?.securityDeposit?.remainingDeposit || 0);
     rentData.securityDepositRemaining = securityDepositRemaining;
     rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositRemaining;
     rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositRemaining;
@@ -859,9 +874,14 @@ const getCurrentRent = async (req, res) => {
           rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
           rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
         }
-        rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + (rentData.securityDepositRemaining || 0);
-        rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + (rentData.securityDepositRemaining || 0);
+        rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
       }
+
+      // ✅ RE-APPLY Logic Update: If Rent is Hidden, do NOT add Security Deposit
+      const securityDepositToAdd = shouldHideRent ? 0 : (rentData.securityDepositRemaining || 0);
+
+      rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositToAdd;
+      rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositToAdd;
     }
 
     // Helper message (optional)

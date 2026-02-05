@@ -83,9 +83,19 @@ rentSchema.pre("save", function (next) {
     this.remainingBalance = Math.max(0, this.totalPayable - this.totalPaid);
 
     // Update payment status
-    if (this.totalPaid >= this.totalPayable) this.paymentStatus = "Paid";
-    else if (this.totalPaid > 0) this.paymentStatus = "Partially Paid";
-    else this.paymentStatus = "Pending";
+    if (this.totalPaid >= this.totalPayable) {
+      this.paymentStatus = "Paid";
+    } else if (this.totalPaid > 0) {
+      this.paymentStatus = "Partially Paid";
+    } else {
+      // Check for Overdue (Only if totalPaid is 0)
+      const now = new Date();
+      if (this.rentDueDate && now > this.rentDueDate) {
+        this.paymentStatus = "Overdue";
+      } else {
+        this.paymentStatus = "Pending";
+      }
+    }
 
     // Delay days (if rent was paid after due date)
     if (this.lastPaymentDate && this.rentDueDate) {

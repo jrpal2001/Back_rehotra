@@ -1128,6 +1128,7 @@ const assignTenant = asyncHandler(async (req, res) => {
       conditions: {
         rentStartDate: conditions?.rentStartDate || new Date(),
         paymentMode: paymentMode,
+        paidDateForEveryMonth: paidDateForEveryMonth // ✅ Fix: Pass custom due date
       },
       leaseStart: conditions?.rentStartDate || new Date(),
     };
@@ -1428,6 +1429,16 @@ const unassignTenant = asyncHandler(async (req, res) => {
       }
     );
     console.log(`📦 Archived ${archivedRentsResult.modifiedCount} rent records for tenant ${tenant.fullName || tenant._id}`);
+
+    // ✅ FIXED: Persist rent increase to Flat model
+    // If tenant's rent was increased (e.g. 100 -> 110), update flat.rent so next tenant sees 110
+    if (tenant.rentAmount > 0) {
+      if (flat.rent !== tenant.rentAmount) {
+        console.log(`📈 Persisting rent increase: Flat rent updated from ${flat.rent} to ${tenant.rentAmount}`);
+        flat.rent = tenant.rentAmount;
+        // Don't save yet, will save at end of function
+      }
+    }
 
     // ✅ Check if this is the PRIMARY tenant being unassigned
     // STRICT CHECK: Only if explicitly marked as Primary or is the main tenant on Flat record

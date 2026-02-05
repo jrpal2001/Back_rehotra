@@ -478,7 +478,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
               addEveryMonth: exp.addEveryMonth || false,
               remark: exp.remark || ""
             })),
-            securityDeposit: tenant.securityDeposit?.remainingDeposit || 0, // Showing remaining to pay
+            securityDeposit: isRentHidden ? 0 : (tenant.securityDeposit?.remainingDeposit || 0), // Showing remaining to pay
 
             // ✅ Updated Previous Balance (Includes Calculated Arrears)
             previousBalance: finalPreviousBalance,
@@ -489,8 +489,14 @@ const tenantProfile = asyncHandler(async (req, res) => {
             remainingBalance: finalRemainingBalance,
 
             // ✅ Security Deposit Totals (Requested)
-            totalPayableWithSecurityDeposit: finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
-            totalRemainingWithSecurityDeposit: finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
+            // ✅ FIX: Hide security deposit if rent is hidden (Postpaid first month)
+            totalPayableWithSecurityDeposit: isRentHidden
+              ? finalTotalPayable // Just expenses + arrears (since SD is excluded)
+              : finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
+
+            totalRemainingWithSecurityDeposit: isRentHidden
+              ? finalRemainingBalance
+              : finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
 
             // ✅ Total Payment Status (Based on totalRemainingWithSecurityDeposit)
             totalPaymentStatus: (() => {
