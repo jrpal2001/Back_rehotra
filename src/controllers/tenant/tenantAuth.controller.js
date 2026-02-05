@@ -64,10 +64,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const latestActiveRent = rentRecords.find(rent => rent.status === "Active") || rentRecords[0];
     const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
-    // CRITICAL: Use the LATEST Active rent's createdAt as the assignment start
-    // This handles re-assignment correctly - when tenant is re-assigned, a new rent is created
-    const currentAssignmentStart = latestActiveRent?.createdAt
-      || tenant.conditions?.moveInDate
+    // CRITICAL: Use the tenant's moveInDate for consistent assignment start
+    // Don't use rent.createdAt as it changes when rent is regenerated
+    const currentAssignmentStart = tenant.conditions?.moveInDate
       || tenant.leaseStart
       || tenant.createdAt
       || new Date(0);
@@ -352,7 +351,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           oneTimeExpenses: [],
           allExpenses: []
         },
-        rentHistory: formattedRentRecords,
+        rentHistory: formattedRentRecords.filter(r => r.status === "Active"),
         rentSummary: {
           totalRecords: 0,
           totalPaid: 0,
@@ -442,10 +441,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
             return total + rAdvance;
           }, 0);
 
-          const finalPreviousBalance = (latestActiveRent.previousBalance || 0) + previousArrears;
-          // Deduct advance from payable
-          const finalTotalPayable = Math.max(0, totalPayableVal + previousArrears - totalAdvanceAvailable);
-          const finalRemainingBalance = Math.max(0, remainingBalanceVal + previousArrears - totalAdvanceAvailable);
+          // ✅ FIX: Don't add previousArrears - rent.previousBalance already contains carried-over amount
+          const finalPreviousBalance = latestActiveRent.previousBalance || 0;
+          // Deduct advance from payable (don't add previousArrears since it's already included)
+          const finalTotalPayable = Math.max(0, totalPayableVal - totalAdvanceAvailable);
+          const finalRemainingBalance = Math.max(0, remainingBalanceVal - totalAdvanceAvailable);
 
           return {
             month: latestActiveRent.month || "",
@@ -578,8 +578,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
             createdAt: exp.createdAt || "",
           })),
         },
-        // Full rent history with all records
-        rentHistory: formattedRentRecords,
+        // Full rent history with Active records only (exclude Cancelled)
+        rentHistory: formattedRentRecords.filter(r => r.status === "Active"),
         // Summary statistics (only count Active rents, exclude Cancelled)
         rentSummary: (() => {
           const activeRents = formattedRentRecords.filter(r => r.status === "Active");

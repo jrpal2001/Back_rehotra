@@ -1,4 +1,4 @@
-import moment from "moment";
+import moment from "moment-timezone";
 import Rent from "../models/rent.model.js";
 import Payment from "../models/payment.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
@@ -202,8 +202,66 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       0
     );
 
-    // ✅ totalPayable = baseRent + maintenanceCharges + expenses
-    const totalPayable = tenant.rentAmount + currentMaintenanceCharges + flatExpenseTotal;
+    // ✅ FIX: Calculate previousBalance from last rent's remainingBalance
+    const lastRent = await Rent.findOne({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+      rentStartDate: { $lt: period.rentStartDate }, // Any rent before this period
+    }).sort({ rentStartDate: -1 });
+
+    let previousBalance = 0;
+    if (lastRent) {
+      const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+      if (lastRemaining > 0) previousBalance = lastRemaining;
+    }
+    console.log(`📝 Previous balance from last rent: ₹${previousBalance}`);
+
+    // ✅ FIX: Apply rent increase if conditions are met
+    let baseRent = tenant.rentAmount || 0;
+    const conditions = tenant.conditions || {};
+    const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate, lastIncreaseDate } = conditions;
+
+    if (rentIncreaseAfterMonths && rentIncreaseValue) {
+      const lastDate = lastIncreaseDate || rentStartDate;
+      if (lastDate) {
+        // ✅ Use IST timezone for consistent rent increase calculation
+        const nowIST = moment().tz("Asia/Kolkata");
+        const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
+        const monthsPassed = nowIST.diff(lastDateIST, "months");
+        console.log(`📅 Rent increase check: ${monthsPassed} months passed, need ${rentIncreaseAfterMonths}`);
+
+        if (monthsPassed >= rentIncreaseAfterMonths) {
+          const previousRent = baseRent;
+          if (rentIncreaseType === "Percent") {
+            baseRent = Math.round(baseRent * (1 + rentIncreaseValue / 100));
+          } else if (rentIncreaseType === "Flat") {
+            baseRent = baseRent + rentIncreaseValue;
+          }
+          console.log(`📈 Rent increase applied: ₹${previousRent} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
+
+          // Update tenant's rentAmount and lastIncreaseDate
+          await Tenant.findByIdAndUpdate(tenant._id, {
+            $set: {
+              rentAmount: baseRent,
+              "conditions.lastIncreaseDate": new Date(),
+            },
+            $push: {
+              rentIncreaseHistory: {
+                previousRent,
+                newRent: baseRent,
+                increaseType: rentIncreaseType,
+                increaseValue: rentIncreaseValue,
+                increasedOn: new Date(),
+              },
+            },
+          });
+        }
+      }
+    }
+
+    // ✅ totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
+    const totalPayable = baseRent + previousBalance + currentMaintenanceCharges + flatExpenseTotal;
 
     rent = await Rent.create({
       tenant: tenant._id,
@@ -215,12 +273,12 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       flatNumber: flatDoc?.flatNumber || null,
       buildingName: buildingDoc?.buildingName || null,
       ...period,
-      baseRent: tenant.rentAmount,
-      previousBalance: 0,
+      baseRent: baseRent,  // ✅ May include rent increase
+      previousBalance: previousBalance,  // ✅ FIX: From last rent's remainingBalance
       maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
       expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
       totalPaid: 0,
-      totalPayable: totalPayable, // baseRent + maintenanceCharges + expenses
+      totalPayable: totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
       remainingBalance: totalPayable,
       paymentStatus: "Pending",
       status: "Active",
@@ -642,10 +700,12 @@ const getCurrentRent = async (req, res) => {
       maintenanceToCheck = 0; // ✅ Zero it out
     }
 
-    // 4. Apply Arrears and Advance deduction
-    const finalPreviousBalance = (rentData.previousBalance || 0) + previousArrears;
-    const finalTotalPayable = Math.max(0, totalPayableVal + previousArrears - totalAdvanceAvailable);
-    const finalRemainingBalance = Math.max(0, remainingBalanceVal + previousArrears - totalAdvanceAvailable);
+    // 4. Apply Advance deduction only (NO previousArrears - already included in rent.previousBalance)
+    // ✅ FIX: Removed previousArrears addition to avoid double-counting
+    // The rent record's previousBalance already contains the carried-over balance from previous rent
+    const finalPreviousBalance = rentData.previousBalance || 0;  // ✅ No more doubling
+    const finalTotalPayable = Math.max(0, totalPayableVal - totalAdvanceAvailable);
+    const finalRemainingBalance = Math.max(0, remainingBalanceVal - totalAdvanceAvailable);
 
     // 5. Update Rent Data
     rentData.baseRent = baseRentToCheck;
@@ -737,6 +797,28 @@ const getCurrentRent = async (req, res) => {
     rentData.paymentStatusMessage = isRentHidden
       ? "Only expenses are due now. Rent will be added on due date."
       : "Total pending amount including arrears.";
+
+    // ============================================================
+    // 🗓️ IST FORMATTED DATES (for Flutter display - no conversion needed)
+    // ============================================================
+    const formatToIST = (date) => {
+      if (!date) return null;
+      return moment(date).tz("Asia/Kolkata");
+    };
+
+    const rentStartIST = formatToIST(rentData.rentStartDate);
+    const rentEndIST = formatToIST(rentData.rentEndDate);
+    const dueDateIST = formatToIST(rentData.rentDueDate);
+
+    // YYYY-MM-DD format (for easy parsing)
+    rentData.rentStartDateIST = rentStartIST?.format("YYYY-MM-DD") || null;
+    rentData.rentEndDateIST = rentEndIST?.format("YYYY-MM-DD") || null;
+    rentData.rentDueDateIST = dueDateIST?.format("YYYY-MM-DD") || null;
+
+    // Human-readable format (for direct display)
+    rentData.rentStartDateFormatted = rentStartIST?.format("D MMM YYYY") || null;
+    rentData.rentEndDateFormatted = rentEndIST?.format("D MMM YYYY") || null;
+    rentData.rentDueDateFormatted = dueDateIST?.format("D MMM YYYY") || null;
 
     return res.status(200).json(ApiResponse.success(rentData, "Current rent fetched successfully"));
 

@@ -16,7 +16,7 @@ import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
-import moment from "moment";
+import moment from "moment-timezone";
 import { notifyNewTenantAdded } from "../services/notification.service.js";
 import { makePeriod } from "./rent.controller.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
@@ -2047,10 +2047,10 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       .select("rentStartDate rentEndDate paymentStatus month year createdAt")
       .lean();
 
-    // CRITICAL: Use the LATEST Active rent's createdAt as the assignment start
-    // This handles re-assignment correctly - when tenant is re-assigned, a new rent is created
-    const currentAssignmentStart = latestActiveRent?.createdAt
-      || activeTenant?.conditions?.moveInDate
+    // CRITICAL: Use the tenant's moveInDate for consistent assignment start
+    // Don't use rent.createdAt as it changes when rent is regenerated
+    // Priority: moveInDate > leaseStart > tenant.createdAt
+    const currentAssignmentStart = activeTenant?.conditions?.moveInDate
       || activeTenant?.leaseStart
       || activeTenant?.createdAt
       || new Date(0);
@@ -2153,35 +2153,32 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       }
     });
 
-    // ✅ Filter expenses based on target period
+    // ✅ Filter expenses: Only show current month expenses (using IST dates)
+    // - Recurring: Always show
+    // - One-time: Only if within target period
     const filteredExpenses = expenses.filter(exp => {
-      const expenseDateObj = new Date(exp.expenseDate || exp.createdAt);
-      const expenseDateStr = expenseDateObj.toISOString().split('T')[0];
-      const expenseMonthYear = expenseDateStr.slice(0, 7); // YYYY-MM
-
       // Always show recurring expenses
       if (exp.addEveryMonth) {
         return true;
       }
 
-      // 1. If in target period (Current or Next), ALWAYS show it
+      // For one-time expenses, only show if within target period (using IST)
       if (targetPeriodStart && targetPeriodEnd) {
-        const startStr = new Date(targetPeriodStart).toISOString().split('T')[0];
-        const endStr = new Date(targetPeriodEnd).toISOString().split('T')[0];
+        // Convert all dates to IST for consistent comparison
+        const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata");
+        const startIST = moment(targetPeriodStart).tz("Asia/Kolkata");
+        const endIST = moment(targetPeriodEnd).tz("Asia/Kolkata");
 
-        if (expenseDateStr >= startStr && expenseDateStr <= endStr) {
-          return true;
-        }
+        // Compare IST dates (date only, ignore time)
+        const expenseDateStr = expenseIST.format("YYYY-MM-DD");
+        const startStr = startIST.format("YYYY-MM-DD");
+        const endStr = endIST.format("YYYY-MM-DD");
+
+        return expenseDateStr >= startStr && expenseDateStr <= endStr;
       }
 
-      // 2. If showing next month and not in target period, hide it
-      if (showingNextMonth) {
-        return false;
-      }
-
-      // 3. Fallback: hide one-time expenses from paid months
-      // (Using map check which relies on date matching too, but kept for legacy compat)
-      return !paidMonths.has(expenseMonthYear);
+      // No target period, hide by default
+      return false;
     });
 
     // Format expenses with date/month information
