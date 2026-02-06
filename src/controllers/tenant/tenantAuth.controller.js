@@ -10,6 +10,7 @@ import Rent from "../../models/rent.model.js";
 import FlatExpense from "../../models/flatExpense.model.js";
 import Payment from "../../models/payment.model.js";
 import { notifyMaintenanceRequest } from "../../services/notification.service.js";
+import { makePeriod } from "../rent.controller.js";
 
 
 // export const tenantLogin = asyncHandler(async (req, res) => {
@@ -61,8 +62,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
 
     // ✅ Get current rent status from the latest ACTIVE rent record (most accurate source)
-    // This ensures tenant module shows the same status as owner module
-    const latestActiveRent = rentRecords.find(rent => rent.status === "Active") || rentRecords[0];
+    // Sort by rentStartDate descending to get the most recent period
+    const activeRents = rentRecords.filter(rent => rent.status === "Active");
+    const latestActiveRent = activeRents.length > 0
+      ? activeRents.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0]
+      : rentRecords[0];
     const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
     // CRITICAL: Use the tenant's moveInDate for consistent assignment start
@@ -87,100 +91,201 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const recurringExpenses = flatExpenses.filter(exp => exp.addEveryMonth === true);
     const oneTimeExpenses = flatExpenses.filter(exp => exp.addEveryMonth === false);
 
-    // Format rent records for response
-    const formattedRentRecords = rentRecords.map((rent) => {
-      // ✅ Postpaid Logic: Hide Rent if not due yet
-      let baseRentToCheck = rent.baseRent || 0;
-      let totalPayableVal = rent.totalPayable || 0;
-      let remainingBalanceVal = rent.remainingBalance || 0;
-      let isRentHidden = false;
-
-      const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
-      const now = new Date();
-      const dueDate = new Date(rent.rentDueDate);
-      // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
-      const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
-
-      // If Postpaid AND Before Due Date -> Hide Rent Component
-      if (paymentMode === "Postpaid" && nowDateOnly < dueDateOnly) {
-        isRentHidden = true;
-        // Remove base rent from totals
-        totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
-        remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
-        // Set displayed baseRent to 0
-        baseRentToCheck = 0;
+    // ✅ Format rent records and filter duplicates by overlapping periods
+    // Sort by createdAt descending to keep the most recent record for each period
+    const sortedRentRecords = [...rentRecords].sort((a, b) => 
+      new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+    );
+    
+    const formattedRentRecords = [];
+    const seenPeriods = [];
+    
+    // Helper function to normalize dates for comparison (ignore time, only date)
+    const normalizeDate = (date) => {
+      if (!date) return null;
+      const d = new Date(date);
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    };
+    
+    for (const rent of sortedRentRecords) {
+      if (!rent.rentStartDate || !rent.rentEndDate) continue;
+      
+      // Normalize dates for accurate comparison (ignore time components)
+      const rentStart = normalizeDate(rent.rentStartDate);
+      const rentEnd = normalizeDate(rent.rentEndDate);
+      
+      if (!rentStart || !rentEnd) continue;
+      
+      // Check if this period overlaps with any already seen period
+      // Periods overlap if: (start1 <= end2) AND (start2 <= end1)
+      const isOverlapping = seenPeriods.some(seen => {
+        const seenStart = normalizeDate(seen.rentStartDate);
+        const seenEnd = normalizeDate(seen.rentEndDate);
+        
+        if (!seenStart || !seenEnd) return false;
+        
+        // Check for overlap: periods overlap if one starts before or on the other's end
+        // and one ends after or on the other's start
+        return rentStart <= seenEnd && seenStart <= rentEnd;
+      });
+      
+      if (!isOverlapping) {
+        seenPeriods.push({ rentStartDate: rent.rentStartDate, rentEndDate: rent.rentEndDate });
+        formattedRentRecords.push(rent);
       }
+    }
+    
+    // Now format the filtered records
+    const finalFormattedRentRecords = formattedRentRecords
+      .map((rent) => {
+        // ✅ Postpaid Logic: Hide Rent if not due yet
+        let baseRentToCheck = rent.baseRent || 0;
+        let totalPayableVal = rent.totalPayable || 0;
+        let remainingBalanceVal = rent.remainingBalance || 0;
+        let isRentHidden = false;
 
-      // ✅ When rent is Paid, zero out current month charges (they are cleared)
-      let maintenanceChargesToShow = rent.maintenanceCharges || 0;
-      let expensesToShow = rent.expenses || 0;
-      if (rent.paymentStatus === "Paid") {
-        baseRentToCheck = 0;
-        maintenanceChargesToShow = 0;
-        expensesToShow = 0;
-      }
+        const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
+        const now = new Date();
+        const dueDate = new Date(rent.rentDueDate);
+        // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
+        const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
 
-      return {
-        rentId: rent._id || "",
-        month: rent.month || "",
-        year: rent.year || 0,
-        rentStartDate: rent.rentStartDate || "",
-        rentEndDate: rent.rentEndDate || "",
-        rentDueDate: rent.rentDueDate || "",
-        baseRent: baseRentToCheck, // ✅ Conditional
-        previousBalance: rent.previousBalance || 0,
-        maintenanceCharges: maintenanceChargesToShow, // ✅ Zero if Paid
-        expenses: expensesToShow, // ✅ Zero if Paid
-        totalPayable: totalPayableVal, // ✅ Conditional
-        totalPaid: rent.totalPaid || 0,
-        remainingBalance: remainingBalanceVal, // ✅ Conditional
-        paymentStatus: rent.paymentStatus || "Pending",
-        status: rent.status || "Active",
-        lastPaymentDate: rent.lastPaymentDate || null,
-        delayDays: rent.delayDays || 0,
-        remarks: rent.remarks || "",
-        isRentHidden: isRentHidden, // ✅ Flag
-        flatNumber: rent.flatNumber || rent.flat?.flatNumber || "",
-        buildingName: rent.buildingName || rent.building?.buildingName || "",
-        flat: rent.flat ? {
-          flatId: rent.flat._id || "",
-          flatNumber: rent.flat.flatNumber || "",
-          floorLabel: rent.flat.floorLabel || "",
-          flatType: rent.flat.flatType || "",
-        } : null,
-        building: rent.building ? {
-          buildingId: rent.building._id || "",
-          buildingName: rent.building.buildingName || "",
-          buildingAddress: rent.building.buildingAddress || "",
-        } : null,
-        owner: rent.owner ? {
-          ownerId: rent.owner._id || "",
-          fullName: rent.owner.fullName || "",
-          phone: rent.owner.phone || "",
-          email: rent.owner.email || "",
-        } : null,
-        manager: rent.manager ? {
-          managerId: rent.manager._id || "",
-          fullName: rent.manager.fullName || "",
-          phone: rent.manager.phone || "",
-          email: rent.manager.email || "",
-        } : null,
-        payments: rent.payments ? rent.payments.map((payment) => ({
-          paymentId: payment._id || "",
-          paymentDate: payment.paymentDate || "",
-          amount: payment.amount || 0,
-          paymentMethod: payment.paymentMethod || "",
-          transactionId: payment.transactionId || "",
-          receivedBy: payment.receivedBy || "",
-          carryForwardAmount: payment.carryForwardAmount || 0,
-          remarks: payment.remarks || "",
-          createdAt: payment.createdAt || "",
-        })) : [],
-        createdAt: rent.createdAt || "",
-        updatedAt: rent.updatedAt || "",
-      };
-    });
+        // If Postpaid AND Before Due Date -> Hide Rent Component
+        if (paymentMode === "Postpaid" && nowDateOnly < dueDateOnly) {
+          isRentHidden = true;
+          // Remove base rent from totals
+          totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck);
+          remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck);
+          // Set displayed baseRent to 0
+          baseRentToCheck = 0;
+        }
+
+        // ✅ When rent is Paid, zero out current month charges (they are cleared)
+        let maintenanceChargesToShow = rent.maintenanceCharges || 0;
+        let expensesToShow = rent.expenses || 0;
+        if (rent.paymentStatus === "Paid") {
+          baseRentToCheck = 0;
+          maintenanceChargesToShow = 0;
+          expensesToShow = 0;
+        }
+
+        // ✅ Format dates to IST - correctly interpret UTC dates as IST dates
+        // For end dates, show as next day to represent "up to but not including"
+        const formatDateCorrectly = (date, isEndDate = false) => {
+          if (!date) return null;
+          const utcMoment = moment.utc(date);
+          const istMoment = utcMoment.tz("Asia/Kolkata");
+          const utcHour = utcMoment.hour();
+          
+          // ✅ FIX: For start dates and due dates, if UTC hour is 18-23, it means the date
+          // was stored as the previous day in UTC but is actually the next day in IST
+          // Example: "2026-01-07 00:00:00 IST" = "2026-01-06 18:30:00 UTC"
+          // We need to add 1 day to get the correct IST date
+          if (!isEndDate) {
+            // For start dates and due dates: if UTC hour is 18-23, add 1 day
+            if (utcHour >= 18) {
+              const correctDayIST = istMoment.clone().add(1, "day");
+              return moment.tz(
+                `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, '0')}-${String(correctDayIST.date()).padStart(2, '0')}`,
+                "YYYY-MM-DD",
+                "Asia/Kolkata"
+              );
+            }
+          }
+          
+          // For end dates: If it's the last moment of a day, display as next day
+          if (isEndDate) {
+            // If UTC hour >= 18, it represents end of day in IST, show next day
+            if (utcHour >= 18) {
+              const nextDayIST = istMoment.clone().add(1, "day");
+              return moment.tz(
+                `${nextDayIST.year()}-${String(nextDayIST.month() + 1).padStart(2, '0')}-${String(nextDayIST.date()).padStart(2, '0')}`,
+                "YYYY-MM-DD",
+                "Asia/Kolkata"
+              );
+            }
+          }
+          
+          // Normal case: Extract date components in IST
+          return moment.tz(
+            `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, '0')}-${String(istMoment.date()).padStart(2, '0')}`,
+            "YYYY-MM-DD",
+            "Asia/Kolkata"
+          );
+        };
+
+        const rentStartIST = formatDateCorrectly(rent.rentStartDate, false);
+        const rentEndIST = formatDateCorrectly(rent.rentEndDate, true); // End date: show as next day
+        const rentDueDateIST = formatDateCorrectly(rent.rentDueDate, false);
+
+        return {
+          rentId: rent._id || "",
+          month: rent.month || "",
+          year: rent.year || 0,
+          rentStartDate: rent.rentStartDate || "",
+          rentEndDate: rent.rentEndDate || "",
+          rentDueDate: rent.rentDueDate || "",
+          // ✅ IST formatted dates
+          rentStartDateIST: rentStartIST?.format("YYYY-MM-DD") || null,
+          rentEndDateIST: rentEndIST?.format("YYYY-MM-DD") || null,
+          rentDueDateIST: rentDueDateIST?.format("YYYY-MM-DD") || null,
+          rentStartDateFormatted: rentStartIST?.format("D MMM YYYY") || null,
+          rentEndDateFormatted: rentEndIST?.format("D MMM YYYY") || null,
+          rentDueDateFormatted: rentDueDateIST?.format("D MMM YYYY") || null,
+          baseRent: baseRentToCheck, // ✅ Conditional
+          previousBalance: rent.previousBalance || 0,
+          maintenanceCharges: maintenanceChargesToShow, // ✅ Zero if Paid
+          expenses: expensesToShow, // ✅ Zero if Paid
+          totalPayable: totalPayableVal, // ✅ Conditional
+          totalPaid: rent.totalPaid || 0,
+          remainingBalance: remainingBalanceVal, // ✅ Conditional
+          paymentStatus: rent.paymentStatus || "Pending",
+          status: rent.status || "Active",
+          lastPaymentDate: rent.lastPaymentDate || null,
+          delayDays: rent.delayDays || 0,
+          remarks: rent.remarks || "",
+          isRentHidden: isRentHidden, // ✅ Flag
+          flatNumber: rent.flatNumber || rent.flat?.flatNumber || "",
+          buildingName: rent.buildingName || rent.building?.buildingName || "",
+          flat: rent.flat ? {
+            flatId: rent.flat._id || "",
+            flatNumber: rent.flat.flatNumber || "",
+            floorLabel: rent.flat.floorLabel || "",
+            flatType: rent.flat.flatType || "",
+          } : null,
+          building: rent.building ? {
+            buildingId: rent.building._id || "",
+            buildingName: rent.building.buildingName || "",
+            buildingAddress: rent.building.buildingAddress || "",
+          } : null,
+          owner: rent.owner ? {
+            ownerId: rent.owner._id || "",
+            fullName: rent.owner.fullName || "",
+            phone: rent.owner.phone || "",
+            email: rent.owner.email || "",
+          } : null,
+          manager: rent.manager ? {
+            managerId: rent.manager._id || "",
+            fullName: rent.manager.fullName || "",
+            phone: rent.manager.phone || "",
+            email: rent.manager.email || "",
+          } : null,
+          payments: rent.payments ? rent.payments.map((payment) => ({
+            paymentId: payment._id || "",
+            paymentDate: payment.paymentDate || "",
+            amount: payment.amount || 0,
+            paymentMethod: payment.paymentMethod || "",
+            transactionId: payment.transactionId || "",
+            receivedBy: payment.receivedBy || "",
+            carryForwardAmount: payment.carryForwardAmount || 0,
+            remarks: payment.remarks || "",
+            createdAt: payment.createdAt || "",
+          })) : [],
+          createdAt: rent.createdAt || "",
+          updatedAt: rent.updatedAt || "",
+        };
+      });
 
     // Structure the response
     const profileData = {
@@ -352,7 +457,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           oneTimeExpenses: [],
           allExpenses: []
         },
-        rentHistory: formattedRentRecords.filter(r => r.status === "Active"),
+        rentHistory: finalFormattedRentRecords.filter(r => r.status === "Active"),
         rentSummary: {
           totalRecords: 0,
           totalPaid: 0,
@@ -370,7 +475,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         rentAmount: tenant.rentAmount || 0,
         maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service Charge
         totalAmount: (tenant.rentAmount || 0) + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
-        rentDueDay: tenant.rentDueDay || 0,
+        rentDueDay: tenant.conditions?.paidDateForEveryMonth || tenant.rentDueDay || 0,
         // ✅ Use actual rent record's rentDueDate (not calculated) to match owner view
         rentDueDate: latestActiveRent?.rentDueDate || "",
         rentStatus: currentRentStatus,  // ✅ Use latest rent record's status (not stale tenant.rentStatus)
@@ -379,17 +484,21 @@ const tenantProfile = asyncHandler(async (req, res) => {
         totalLeaseMonths: totalLeaseMonths,
         // ✅ Current Month Rent Breakdown
         currentMonthBreakdown: latestActiveRent ? (() => {
-          const rentStart = new Date(latestActiveRent.rentStartDate);
-          const rentEnd = new Date(latestActiveRent.rentEndDate);
+          // ✅ Recalculate period using makePeriod to ensure correct dates
+          // This overrides any wrong dates stored in the database
+          const currentPeriod = makePeriod(tenant, new Date());
+          
+          // Use recalculated period dates for consistency
+          const rentStart = new Date(currentPeriod.rentStartDate);
+          const rentEnd = new Date(currentPeriod.rentEndDate);
           rentStart.setHours(0, 0, 0, 0);
           rentEnd.setHours(23, 59, 59, 999);
 
+          // 1️⃣ Filter Expenses: Current Month vs Next Month
           const currentMonthExpenses = flatExpenses.filter(exp => {
             if (!exp.includeInRent) return false;
-            // Always include recurring
-            if (exp.addEveryMonth) return true;
+            if (exp.addEveryMonth) return true; // Recurring always shows in current
 
-            // Include one-time if within rent period (using IST dates)
             const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata").startOf('day');
             const rentStartIST = moment(latestActiveRent.rentStartDate).tz("Asia/Kolkata").startOf('day');
             const rentEndIST = moment(latestActiveRent.rentEndDate).tz("Asia/Kolkata").endOf('day');
@@ -397,80 +506,182 @@ const tenantProfile = asyncHandler(async (req, res) => {
             return expenseIST.isSameOrAfter(rentStartIST) && expenseIST.isSameOrBefore(rentEndIST);
           });
 
-          // ✅ Postpaid Logic: Hide Rent if not due yet
+          const nextMonthExpenses = flatExpenses.filter(exp => {
+            if (!exp.includeInRent) return false;
+            if (exp.addEveryMonth) return true; // Recurring always shows in next too
+
+            const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata").startOf('day');
+            const rentEndIST = moment(latestActiveRent.rentEndDate).tz("Asia/Kolkata").endOf('day');
+
+            return expenseIST.isAfter(rentEndIST);
+          });
+
+          // 2️⃣ Postpaid Logic: Hide Rent if not due yet
           let baseRentToCheck = latestActiveRent.baseRent || 0;
           let maintenanceToCheck = latestActiveRent.maintenanceCharges || 0;
 
-          // ✅ Calculate dynamic expenses vs stored expenses
+          // 3️⃣ Calculate dynamic expenses vs stored expenses
           const dynamicExpenses = currentMonthExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
           const storedExpenses = latestActiveRent.expenses || 0;
           const expenseDiff = dynamicExpenses - storedExpenses;
 
-          // ✅ Add expense difference to totalPayable and remainingBalance
-          let totalPayableVal = (latestActiveRent.totalPayable || 0) + Math.max(0, expenseDiff);
-          let remainingBalanceVal = (latestActiveRent.remainingBalance || 0) + Math.max(0, expenseDiff);
+          // 4️⃣ Add expense difference to totalPayable and remainingBalance
+          // NO - we will recalculate strictly from components to avoid double counting
 
           const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
-          const now = new Date();
-          const dueDate = new Date(latestActiveRent.rentDueDate);
-          // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
-          const nowDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-          const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
-          const rentPeriodEnd = new Date(latestActiveRent.rentEndDate);
-          const rentEndOnly = new Date(rentPeriodEnd.getFullYear(), rentPeriodEnd.getMonth(), rentPeriodEnd.getDate());
+
+          // ✅ POSTPAID Logic: Rent is hidden DURING the period, visible AFTER period ends
+          // For period 7 Jan - 6 Feb: Hidden until Feb 6, Visible from Feb 7 onwards
+          const nowIST = moment().tz("Asia/Kolkata").startOf('day');
+          // Parse the YYYY-MM-DD from the UTC string to strictly get the intended DATE
+          // This avoids the 5.5h shift pushing 23:59:59 into the next day
+          const rentEndDateUTC = moment.utc(latestActiveRent.rentEndDate).format("YYYY-MM-DD");
+          const rentEndISTStrict = moment.tz(rentEndDateUTC, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
 
           let isRentHidden = false;
 
-          // If Postpaid AND Still in Period -> Hide Rent Component
-          // (Shows up immediately after period ends, before due date)
-          if (paymentMode === "Postpaid" && nowDateOnly <= rentEndOnly) {
+          // If Postpaid AND Today is ON OR BEFORE Rent End Date (IST)
+          // Rent becomes visible AFTER the period ends (next day)
+          if (paymentMode === "Postpaid" && nowIST.isSameOrBefore(rentEndISTStrict, 'day')) {
             isRentHidden = true;
-
-            // Remove base rent AND maintenance from totals
-            totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck - maintenanceToCheck);
-            remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck - maintenanceToCheck);
-
-            // Set displayed baseRent and maintenance to 0
+            // Zero out Base Rent and Maintenance for display
             baseRentToCheck = 0;
             maintenanceToCheck = 0;
           }
 
-          // ✅ Calculate Arrears from previous months (Dynamic Calculation)
-          // Sum remainingBalance of all Active rents older than this one
-          const previousArrears = formattedRentRecords
-            .filter(r => r.status === "Active" && r.rentId.toString() !== latestActiveRent._id.toString())
-            .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+          // 5️⃣ Calculate Arrears (from other active rents) + Carry Forward logic
+          // ✅ FIX: Check if there are any previous rent records before this one
+          // If this is the first rent record, previousBalance should be 0
+          const currentRentStartDate = new Date(latestActiveRent.rentStartDate);
+          const currentRentId = latestActiveRent._id?.toString();
+          
+          // Check for previous rents by comparing rentStartDate (excluding current rent)
+          // Use the original rentRecords array (before formatting) for accurate ID comparison
+          // Normalize dates for comparison to avoid time component issues
+          const normalizeDateForComparison = (date) => {
+            if (!date) return null;
+            const d = new Date(date);
+            return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+          };
+          
+          const currentRentStartNormalized = normalizeDateForComparison(currentRentStartDate);
+          const hasPreviousRents = rentRecords.some(r => {
+            if (!r.rentStartDate) return false;
+            const rId = r._id?.toString();
+            // Exclude current rent record by ID
+            if (rId === currentRentId) return false;
+            
+            const otherRentStartDate = normalizeDateForComparison(r.rentStartDate);
+            if (!otherRentStartDate || !currentRentStartNormalized) return false;
+            
+            // Check if this rent starts before the current rent (strictly before)
+            return otherRentStartDate < currentRentStartNormalized;
+          });
 
-          // ✅ Calculate Available Advance (Carry Forward from Cancelled/Previous Rents)
-          const totalAdvanceAvailable = formattedRentRecords.reduce((total, r) => {
+          // Only use stored previousBalance if there are actually previous rent records
+          // Otherwise, it should be 0 for the first rent record
+          let rawPreviousBalance = 0;
+          if (hasPreviousRents) {
+            // Only use the stored value if there are previous rents
+            rawPreviousBalance = latestActiveRent.previousBalance || 0;
+          } else {
+            // Force to 0 if this is the first rent record (no previous rents exist)
+            rawPreviousBalance = 0;
+          }
+          
+          // Calculate Available Advance
+          const totalAdvanceAvailable = finalFormattedRentRecords.reduce((total, r) => {
             const rPayments = r.payments || [];
             const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
             return total + rAdvance;
           }, 0);
 
-          // ✅ FIX: Don't add previousArrears - rent.previousBalance already contains carried-over amount
-          const rawPreviousBalance = latestActiveRent.previousBalance || 0;
+          const finalPreviousBalance = Math.max(0, rawPreviousBalance - totalAdvanceAvailable);
 
-          // CONSOLIDATE: previousBalance = rawPreviousBalance - totalAdvanceAvailable
-          // If overpaid, this will be negative (credit)
-          const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+          // 6️⃣ RECALCULATE Totals from Scratch (Components)
+          // Total = Base + Maint + Expenses + Previous(Adjusted)
+          const finalTotalPayable = baseRentToCheck + maintenanceToCheck + dynamicExpenses + finalPreviousBalance;
 
-          // Deduct advance from payable (don't add previousArrears since it's already included)
-          const finalTotalPayable = Math.max(0, totalPayableVal + finalPreviousBalance);
-          const finalRemainingBalance = Math.max(0, remainingBalanceVal + finalPreviousBalance);
+          // Remaining = Total - Paid
+          const totalPaidSoFar = latestActiveRent.totalPaid || 0;
+          const finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
+
+          // ✅ Calculate month/year from recalculated period start for display
+          const rentStartMoment = moment(currentPeriod.rentStartDate).tz("Asia/Kolkata");
+          const displayMonth = rentStartMoment.format("MMMM");
+          const displayYear = rentStartMoment.year();
+
+          // ✅ Format dates to IST using the same function as rentHistory
+          // For end dates, show as next day to represent "up to but not including"
+          const formatDateCorrectly = (date, isEndDate = false) => {
+            if (!date) return null;
+            const utcMoment = moment.utc(date);
+            const istMoment = utcMoment.tz("Asia/Kolkata");
+            const utcHour = utcMoment.hour();
+            
+            // ✅ FIX: For start dates and due dates, if UTC hour is 18-23, it means the date
+            // was stored as the previous day in UTC but is actually the next day in IST
+            // Example: "2026-01-07 00:00:00 IST" = "2026-01-06 18:30:00 UTC"
+            // We need to add 1 day to get the correct IST date
+            if (!isEndDate) {
+              // For start dates and due dates: if UTC hour is 18-23, add 1 day
+              if (utcHour >= 18) {
+                const correctDayIST = istMoment.clone().add(1, "day");
+                return moment.tz(
+                  `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, '0')}-${String(correctDayIST.date()).padStart(2, '0')}`,
+                  "YYYY-MM-DD",
+                  "Asia/Kolkata"
+                );
+              }
+            }
+            
+            // For end dates: If it's the last moment of a day, display as next day
+            if (isEndDate) {
+              // If UTC hour >= 18, it represents end of day in IST, show next day
+              if (utcHour >= 18) {
+                const nextDayIST = istMoment.clone().add(1, "day");
+                return moment.tz(
+                  `${nextDayIST.year()}-${String(nextDayIST.month() + 1).padStart(2, '0')}-${String(nextDayIST.date()).padStart(2, '0')}`,
+                  "YYYY-MM-DD",
+                  "Asia/Kolkata"
+                );
+              }
+            }
+            
+            // Normal case: Extract date components in IST
+            return moment.tz(
+              `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, '0')}-${String(istMoment.date()).padStart(2, '0')}`,
+              "YYYY-MM-DD",
+              "Asia/Kolkata"
+            );
+          };
+
+          // Use recalculated period dates for consistency
+          const rentStartIST = formatDateCorrectly(currentPeriod.rentStartDate, false);
+          const rentEndIST = formatDateCorrectly(currentPeriod.rentEndDate, true); // End date: show as next day
+          const rentDueDateIST = formatDateCorrectly(currentPeriod.rentDueDate, false);
 
           return {
-            month: latestActiveRent.month || "",
-            year: latestActiveRent.year || 0,
+            month: displayMonth,
+            year: displayYear,
+            rentStartDate: currentPeriod.rentStartDate || "",
+            rentEndDate: currentPeriod.rentEndDate || "",
+            // ✅ IST formatted dates
+            rentStartDateIST: rentStartIST?.format("YYYY-MM-DD") || null,
+            rentEndDateIST: rentEndIST?.format("YYYY-MM-DD") || null,
+            rentStartDateFormatted: rentStartIST?.format("D MMM YYYY") || null,
+            rentEndDateFormatted: rentEndIST?.format("D MMM YYYY") || null,
 
-            // ✅ Conditional Base Rent
             baseRent: baseRentToCheck,
-
             maintenanceCharges: maintenanceToCheck,
-            // ✅ Calculate expenses dynamically from currentMonthExpenses (not stored rent.expenses)
-            // This ensures newly added expenses are included even if rent record wasn't updated
-            expenses: currentMonthExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0),
-            expensesList: currentMonthExpenses.map(exp => ({
+            // Calculate expenses dynamically from currentMonthExpenses
+            expenses: dynamicExpenses,
+
+            // ✅ Separate Lists
+            expensesList: undefined, // Removed
+
+            // Current Month Expenses (Used for Calculation)
+            displayExpenses: currentMonthExpenses.map(exp => ({
               expenseId: exp._id || "",
               serviceType: exp.serviceType || "",
               amount: exp.amount || 0,
@@ -478,46 +689,54 @@ const tenantProfile = asyncHandler(async (req, res) => {
               addEveryMonth: exp.addEveryMonth || false,
               remark: exp.remark || ""
             })),
-            securityDeposit: isRentHidden ? 0 : (tenant.securityDeposit?.remainingDeposit || 0), // Showing remaining to pay
 
-            // ✅ Updated Previous Balance (Includes Calculated Arrears)
+            // Next Month Expenses (Upcoming/Future)
+            nextMonthExpenses: nextMonthExpenses.map(exp => ({
+              expenseId: exp._id || "",
+              serviceType: exp.serviceType || "",
+              amount: exp.amount || 0,
+              expenseDate: exp.expenseDate || "",
+              addEveryMonth: exp.addEveryMonth || false,
+              remark: exp.remark || ""
+            })),
+
+            securityDeposit: isRentHidden ? 0 : (tenant.securityDeposit?.remainingDeposit || 0),
+
             previousBalance: finalPreviousBalance,
 
-            // ✅ Conditional Totals (Includes Arrears)
             totalPayable: finalTotalPayable,
             totalPaid: latestActiveRent.totalPaid || 0,
             remainingBalance: finalRemainingBalance,
 
-            // ✅ Security Deposit Totals (Requested)
-            // ✅ FIX: Hide security deposit if rent is hidden (Postpaid first month)
+            // ✅ Security Deposit Totals
             totalPayableWithSecurityDeposit: isRentHidden
-              ? finalTotalPayable // Just expenses + arrears (since SD is excluded)
+              ? finalTotalPayable
               : finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
 
             totalRemainingWithSecurityDeposit: isRentHidden
               ? finalRemainingBalance
               : finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
 
-            // ✅ Total Payment Status (Based on totalRemainingWithSecurityDeposit)
+            // ✅ Payment Status
             totalPaymentStatus: (() => {
-              const totalPayableWithSD = finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0);
-              const totalRemainingWithSD = finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0);
+              // Logic based on requested calculation
+              const payableWithSD = isRentHidden ? finalTotalPayable : finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0);
+              const remainingWithSD = isRentHidden ? finalRemainingBalance : finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0);
 
-              if (totalRemainingWithSD <= 0) return "Paid";
-              if (totalRemainingWithSD < totalPayableWithSD) return "Partially Paid";
+              if (remainingWithSD <= 0) return "Paid";
+              if (remainingWithSD < payableWithSD) return "Partially Paid";
               return "Pending";
             })(),
 
-            // ✅ Advance/Overpayment (Showing available credit)
             carryForwardBalance: totalAdvanceAvailable,
 
             paymentStatus: latestActiveRent.paymentStatus || "Pending",
-            rentDueDate: latestActiveRent.rentDueDate || null,
-
-            // Optional: Flag to tell UI that rent is hidden
+            rentDueDate: currentPeriod.rentDueDate || null,
+            // ✅ IST formatted rent due date (using recalculated period)
+            rentDueDateIST: rentDueDateIST?.format("YYYY-MM-DD") || null,
+            rentDueDateFormatted: rentDueDateIST?.format("D MMM YYYY") || null,
             isRentHidden: isRentHidden
           };
-
         })() : {
           month: "",
           year: 0,
@@ -597,13 +816,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
           })),
         },
         // Full rent history with Active records only (exclude Cancelled)
-        rentHistory: formattedRentRecords.filter(r => r.status === "Active"),
+        rentHistory: finalFormattedRentRecords.filter(r => r.status === "Active"),
         // Summary statistics (only count Active rents, exclude Cancelled)
         rentSummary: (() => {
-          const activeRents = formattedRentRecords.filter(r => r.status === "Active");
+          const activeRents = finalFormattedRentRecords.filter(r => r.status === "Active");
           const totalPaid = activeRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
           // ✅ Calculate Total Advance Available (from ALL records, including Cancelled)
-          const totalAdvanceAvailable = formattedRentRecords.reduce((total, r) => {
+          const totalAdvanceAvailable = finalFormattedRentRecords.reduce((total, r) => {
             const rPayments = r.payments || [];
             const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
             return total + rAdvance;
@@ -647,6 +866,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         rentIncreaseType: tenant.conditions?.rentIncreaseType || "",
         rentIncreaseValue: tenant.conditions?.rentIncreaseValue || 0,
         paymentMode: tenant.conditions?.paymentMode || "",
+        paidDateForEveryMonth: tenant.conditions?.paidDateForEveryMonth || 0,
         securityDepositAmount: tenant.conditions?.securityDepositAmount || 0,
         securityDepositDate: tenant.conditions?.securityDepositDate || "",
         moveInDate: tenant.conditions?.moveInDate || "",

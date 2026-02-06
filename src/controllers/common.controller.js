@@ -1133,8 +1133,11 @@ const assignTenant = asyncHandler(async (req, res) => {
       leaseStart: conditions?.rentStartDate || new Date(),
     };
 
-    // Use makePeriod to calculate first rent period (ensures consistency)
-    const firstPeriod = makePeriod(tempTenantForPeriod, tempTenantForPeriod.conditions.rentStartDate);
+    // ✅ Use makePeriod to calculate first rent period
+    // Pass current date (or rentStartDate) as baseDate - makePeriod will handle it correctly
+    // For the first period, we want to calculate based on rentStartDate
+    const rentStartDateForPeriod = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
+    const firstPeriod = makePeriod(tempTenantForPeriod, rentStartDateForPeriod);
 
     const firstRent = await Rent.create({
       tenant: tenant._id,

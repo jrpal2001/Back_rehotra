@@ -11,124 +11,217 @@ import { notifyRentPaymentReceived } from "../services/notification.service.js";
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
    
-   Uses rentStartDate based CONTIGUOUS periods:
-   - Both Prepaid and Postpaid have the SAME living period
-   - Due date is now based on paidDateForEveryMonth:
-     - Prepaid: paidDateForEveryMonth of the SAME month as period start
-     - Postpaid: paidDateForEveryMonth of the NEXT month after period start
+   ✅ SEPARATE FUNCTIONS for PREPAID and POSTPAID
+   - Uses IST timezone consistently to avoid UTC conversion issues
+   - Handles rentStartDate from tenant conditions
+   - Calculates due date based on paidDateForEveryMonth
    
    End-of-month handling:
    - If rentStartDate falls on 29th/30th/31st (last day of month),
      subsequent periods also use last day of their respective months
-   - Example: 31/01 → 28/02 → 31/03 → 30/04 (last day preserved)
-   
-   Performance: O(1) using math formula
 ============================================================ */
-export function makePeriod(tenant, baseDate = new Date()) {
-  const mode = tenant?.conditions?.paymentMode || "Postpaid";
-  const paidDateForEveryMonth = tenant?.conditions?.paidDateForEveryMonth || 5; // Default to 5th of month
+
+/**
+ * ✅ PREPAID Period Calculation
+ * - Period: rentStartDate to (rentStartDate + 1 month - 1 day)
+ * - Due Date: paidDateForEveryMonth of the SAME month as period start
+ * - Month Name: Period start month
+ */
+function makePrepaidPeriod(tenant, baseDate = new Date()) {
+  const paidDateForEveryMonth = tenant?.conditions?.paidDateForEveryMonth || 5;
   const originalRentStartDate = tenant?.conditions?.rentStartDate || tenant?.leaseStart || new Date();
 
-  const rentStart = moment(originalRentStartDate).startOf("day");
-  const base = moment(baseDate);
+  // ✅ Parse date correctly: Extract date components and create in IST timezone
+  // This avoids UTC conversion issues (e.g., "2026-01-07T00:00:00.000Z" should be Jan 7 IST, not Jan 6)
+  const originalMoment = moment(originalRentStartDate);
+  const rentStartIST = moment.tz(
+    `${originalMoment.year()}-${String(originalMoment.month() + 1).padStart(2, '0')}-${String(originalMoment.date()).padStart(2, '0')}`,
+    "YYYY-MM-DD",
+    "Asia/Kolkata"
+  ).startOf("day");
+  
+  const baseIST = moment(baseDate).tz("Asia/Kolkata");
 
   // Detect if original date was on the LAST day of its month
-  const originalDay = rentStart.date();
-  const originalDaysInMonth = rentStart.daysInMonth();
+  const originalDay = rentStartIST.date();
+  const originalDaysInMonth = rentStartIST.daysInMonth();
   const isLastDayOfMonth = originalDay === originalDaysInMonth;
 
-  // Helper: Calculate period start for a given offset, handling end-of-month
+  // Helper: Calculate period start for a given offset
   function calculatePeriodStart(offset) {
     if (offset === 0) {
-      return rentStart.clone();
+      return rentStartIST.clone();
     }
 
     if (isLastDayOfMonth) {
-      // If original was last day of month, use last day of target month
-      const targetMonth = rentStart.clone().add(offset, "months");
+      const targetMonth = rentStartIST.clone().add(offset, "months");
       return targetMonth.endOf("month").startOf("day");
     } else if (originalDay >= 29) {
-      // For 29th/30th in months that don't have those days, use last day
-      const targetMonth = rentStart.clone().add(offset, "months");
+      const targetMonth = rentStartIST.clone().add(offset, "months");
       const targetDaysInMonth = targetMonth.daysInMonth();
-
       if (originalDay > targetDaysInMonth) {
-        // Target month has fewer days, use last day
         return targetMonth.endOf("month").startOf("day");
       } else {
-        // Target month has enough days, use original day
         return targetMonth.date(originalDay).startOf("day");
       }
     } else {
-      // Normal case: just add months
-      return rentStart.clone().add(offset, "months");
+      return rentStartIST.clone().add(offset, "months");
     }
   }
 
-  // Helper: Calculate due date based on paidDateForEveryMonth
-  function calculateDueDate(periodStart, isPrePaid) {
-    // Get the month for due date calculation
-    // Prepaid: Same month as period start
-    // Postpaid: Next month after period start
-    const dueMonth = isPrePaid
-      ? moment(periodStart).clone()
-      : moment(periodStart).clone().add(1, "month");
-
-    // Handle months with fewer days than paidDateForEveryMonth
-    const daysInDueMonth = dueMonth.daysInMonth();
-    const actualDueDay = Math.min(paidDateForEveryMonth, daysInDueMonth);
-
-    return dueMonth.date(actualDueDay).startOf("day").toDate();
-  }
-
-  // Edge case: If baseDate is before rentStartDate, use period 0 (first period)
-  if (base.isBefore(rentStart)) {
-    const periodStart = rentStart.clone();
-    const periodEnd = calculatePeriodStart(1).subtract(1, "day").endOf("day");
-
-    const dueDate = calculateDueDate(periodStart, mode === "Prepaid");
+  // Edge case: If baseDate is before rentStartDate, use period 0
+  if (baseIST.isBefore(rentStartIST)) {
+    const periodStart = rentStartIST.clone();
+    // ✅ Period end: Same day next month minus 1 day (inclusive end)
+    // Example: Jan 7 → Feb 6 (inclusive), stored as Feb 6 23:59:59.999 IST
+    const periodEnd = calculatePeriodStart(1).clone().subtract(1, "day").endOf("day");
+    
+    // Due date: paidDateForEveryMonth of the SAME month as period start
+    const daysInMonth = periodStart.daysInMonth();
+    const actualDueDay = Math.min(paidDateForEveryMonth, daysInMonth);
+    const dueDateIST = periodStart.clone().date(actualDueDay).startOf("day");
 
     return {
       month: periodStart.format("MMMM"),
       year: periodStart.year(),
       rentStartDate: periodStart.toDate(),
       rentEndDate: periodEnd.toDate(),
-      rentDueDate: dueDate,
+      rentDueDate: dueDateIST.toDate(),
     };
   }
 
-  // Calculate how many months have passed since rentStartDate
-  const monthsDiff = Math.max(0, base.diff(rentStart, "months"));
-
-  // Both Prepaid and Postpaid use the SAME period
-  const periodOffset = monthsDiff;
-
-  // Calculate period start with end-of-month handling
-  const periodStart = calculatePeriodStart(periodOffset);
-
-  // Period end is the day before next period starts
-  const nextPeriodStart = calculatePeriodStart(periodOffset + 1);
+  // Calculate period offset
+  const monthsDiff = Math.max(0, baseIST.diff(rentStartIST, "months"));
+  const periodStart = calculatePeriodStart(monthsDiff);
+  const nextPeriodStart = calculatePeriodStart(monthsDiff + 1);
+  // ✅ Period end: Same day next month minus 1 day (inclusive end)
+  // Example: Jan 7 → Feb 6 (inclusive), stored as Feb 6 23:59:59.999 IST
   const periodEnd = nextPeriodStart.clone().subtract(1, "day").endOf("day");
 
-  // Due date based on paidDateForEveryMonth:
-  // - Prepaid: paidDateForEveryMonth of the SAME month as period start
-  // - Postpaid: paidDateForEveryMonth of the NEXT month after period start
-  const dueDate = calculateDueDate(periodStart, mode === "Prepaid");
+  // Due date: paidDateForEveryMonth of the SAME month as period start
+  const daysInMonth = periodStart.daysInMonth();
+  const actualDueDay = Math.min(paidDateForEveryMonth, daysInMonth);
+  const dueDateIST = periodStart.clone().date(actualDueDay).startOf("day");
 
-  // ✅ Month Naming Logic (Matches Spreadsheet Headers)
-  // - Prepaid: Month = Period Start Month (e.g., Jan period -> "January")
-  // - Postpaid: Month = Billing Month (Next Month) (e.g., Jan period -> "February")
-  const namingDate = mode === "Prepaid"
-    ? periodStart.clone()
-    : periodStart.clone().add(1, "month");
+  return {
+    month: periodStart.format("MMMM"),
+    year: periodStart.year(),
+    rentStartDate: periodStart.toDate(),
+    rentEndDate: periodEnd.toDate(),
+    rentDueDate: dueDateIST.toDate(),
+  };
+}
+
+/**
+ * ✅ POSTPAID Period Calculation
+ * - Period: rentStartDate to (rentStartDate + 1 month - 1 day)
+ * - Due Date: paidDateForEveryMonth of the NEXT month after period start
+ * - Month Name: Billing month (next month after period start)
+ */
+function makePostpaidPeriod(tenant, baseDate = new Date()) {
+  const paidDateForEveryMonth = tenant?.conditions?.paidDateForEveryMonth || 5;
+  const originalRentStartDate = tenant?.conditions?.rentStartDate || tenant?.leaseStart || new Date();
+
+  // ✅ Parse date correctly: Extract date components and create in IST timezone
+  // This avoids UTC conversion issues (e.g., "2026-01-07T00:00:00.000Z" should be Jan 7 IST, not Jan 6)
+  const originalMoment = moment(originalRentStartDate);
+  const rentStartIST = moment.tz(
+    `${originalMoment.year()}-${String(originalMoment.month() + 1).padStart(2, '0')}-${String(originalMoment.date()).padStart(2, '0')}`,
+    "YYYY-MM-DD",
+    "Asia/Kolkata"
+  ).startOf("day");
+  
+  const baseIST = moment(baseDate).tz("Asia/Kolkata");
+
+  // Detect if original date was on the LAST day of its month
+  const originalDay = rentStartIST.date();
+  const originalDaysInMonth = rentStartIST.daysInMonth();
+  const isLastDayOfMonth = originalDay === originalDaysInMonth;
+
+  // Helper: Calculate period start for a given offset
+  function calculatePeriodStart(offset) {
+    if (offset === 0) {
+      return rentStartIST.clone();
+    }
+
+    if (isLastDayOfMonth) {
+      const targetMonth = rentStartIST.clone().add(offset, "months");
+      return targetMonth.endOf("month").startOf("day");
+    } else if (originalDay >= 29) {
+      const targetMonth = rentStartIST.clone().add(offset, "months");
+      const targetDaysInMonth = targetMonth.daysInMonth();
+      if (originalDay > targetDaysInMonth) {
+        return targetMonth.endOf("month").startOf("day");
+      } else {
+        return targetMonth.date(originalDay).startOf("day");
+      }
+    } else {
+      return rentStartIST.clone().add(offset, "months");
+    }
+  }
+
+  // Edge case: If baseDate is before rentStartDate, use period 0
+  if (baseIST.isBefore(rentStartIST)) {
+    const periodStart = rentStartIST.clone();
+    // ✅ Period end: Same day next month minus 1 day (inclusive end)
+    // Example: Jan 7 → Feb 6 (inclusive), stored as Feb 6 23:59:59.999 IST
+    const periodEnd = calculatePeriodStart(1).clone().subtract(1, "day").endOf("day");
+    
+    // Due date: paidDateForEveryMonth of the NEXT month after period start
+    const dueMonth = periodStart.clone().add(1, "month");
+    const daysInDueMonth = dueMonth.daysInMonth();
+    const actualDueDay = Math.min(paidDateForEveryMonth, daysInDueMonth);
+    const dueDateIST = dueMonth.date(actualDueDay).startOf("day");
+
+    // Month name: Billing month (next month)
+    const namingDate = periodStart.clone().add(1, "month");
+
+    return {
+      month: namingDate.format("MMMM"),
+      year: namingDate.year(),
+      rentStartDate: periodStart.toDate(),
+      rentEndDate: periodEnd.toDate(),
+      rentDueDate: dueDateIST.toDate(),
+    };
+  }
+
+  // Calculate period offset
+  const monthsDiff = Math.max(0, baseIST.diff(rentStartIST, "months"));
+  const periodStart = calculatePeriodStart(monthsDiff);
+  const nextPeriodStart = calculatePeriodStart(monthsDiff + 1);
+  // ✅ Period end: Same day next month minus 1 day (inclusive end)
+  // Example: Jan 7 → Feb 6 (inclusive), stored as Feb 6 23:59:59.999 IST
+  const periodEnd = nextPeriodStart.clone().subtract(1, "day").endOf("day");
+
+  // Due date: paidDateForEveryMonth of the NEXT month after period start
+  const dueMonth = periodStart.clone().add(1, "month");
+  const daysInDueMonth = dueMonth.daysInMonth();
+  const actualDueDay = Math.min(paidDateForEveryMonth, daysInDueMonth);
+  const dueDateIST = dueMonth.date(actualDueDay).startOf("day");
+
+  // Month name: Billing month (next month)
+  const namingDate = periodStart.clone().add(1, "month");
 
   return {
     month: namingDate.format("MMMM"),
     year: namingDate.year(),
     rentStartDate: periodStart.toDate(),
     rentEndDate: periodEnd.toDate(),
-    rentDueDate: dueDate,
+    rentDueDate: dueDateIST.toDate(),
   };
+}
+
+/**
+ * Main function that routes to PREPAID or POSTPAID calculation
+ */
+export function makePeriod(tenant, baseDate = new Date()) {
+  const mode = tenant?.conditions?.paymentMode || "Postpaid";
+  
+  if (mode === "Prepaid") {
+    return makePrepaidPeriod(tenant, baseDate);
+  } else {
+    return makePostpaidPeriod(tenant, baseDate);
+  }
 }
 
 
@@ -148,14 +241,26 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
   const period = makePeriod(tenant, baseDate);
 
-  // Find rent for current tenant + current flat + current period (only Active rents)
-  // This ensures we don't return old rent records from previous flat assignments
+  // ✅ FIX: Find rent by overlapping date range to prevent duplicates
+  // Check if any existing rent period overlaps with the calculated period
+  // Periods overlap if: (start1 <= end2) AND (start2 <= end1)
   let rent = await Rent.findOne({
     tenant: tenant._id,
     flat: tenant.flat._id || tenant.flat, // Match current flat
-    month: period.month,
-    year: period.year,
     status: "Active", // Only find active rents
+    // Check for overlapping periods
+    $or: [
+      // Exact match
+      {
+        rentStartDate: period.rentStartDate,
+        rentEndDate: period.rentEndDate,
+      },
+      // Overlapping: existing period starts before calculated period ends AND existing period ends after calculated period starts
+      {
+        rentStartDate: { $lte: period.rentEndDate },
+        rentEndDate: { $gte: period.rentStartDate },
+      },
+    ],
   });
 
   // Get flat and building details
@@ -297,37 +402,151 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       }
     }
 
-    // ✅ totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
-    const totalPayable = baseRent + previousBalance + currentMaintenanceCharges + flatExpenseTotal;
-
-    rent = await Rent.create({
-      tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
-      building: tenant.building._id || tenant.building,
-      owner: tenant.owner._id || tenant.owner,
-      manager: tenant.manager?._id || tenant.manager || null,
-      // Denormalized fields for historical accuracy
-      flatNumber: flatDoc?.flatNumber || null,
-      buildingName: buildingDoc?.buildingName || null,
-      ...period,
-      baseRent: baseRent,  // ✅ May include rent increase
-      previousBalance: previousBalance,  // ✅ FIX: From last rent's remainingBalance
-      maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
-      expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
-      totalPaid: 0,
-      totalPayable: totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
-      remainingBalance: totalPayable,
-      paymentStatus: "Pending",
-      status: "Active",
-    });
-
-    // ✅ Add rent to tenant's rentHistory and update rentStatus
-    await Tenant.findByIdAndUpdate(tenant._id, {
-      $addToSet: { rentHistory: rent._id },  // Add rent ID (avoid duplicates)
-      rentStatus: "Pending",  // Set initial rent status
-    });
-    console.log(`📝 Added rent ${rent._id} to tenant ${tenant._id} rentHistory`);
+    // ✅ Return existing rent after updates
+    return rent;
   }
+
+  // ✅ Rent doesn't exist - create new one
+  // Calculate expenses (Recurring + One-time for this period)
+  const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
+
+  const expensesList = await FlatExpense.find({
+    flat: tenant.flat._id || tenant.flat,
+    tenant: tenant._id,
+    includeInRent: true,
+    // Date Filter: Must be created during THIS tenancy period
+    expenseDate: { $gte: currentAssignmentStart },
+    $or: [
+      { addEveryMonth: true },
+      {
+        addEveryMonth: false,
+        expenseDate: {
+          $gte: period.rentStartDate,
+          $lte: period.rentEndDate,
+        },
+      },
+    ],
+  }).lean();
+
+  // ✅ Sum of all applicable expenses
+  const flatExpenseTotal = expensesList.reduce(
+    (sum, exp) => sum + (exp.amount || 0),
+    0
+  );
+
+  // ✅ FIX: Calculate previousBalance from last rent's remainingBalance
+  const lastRent = await Rent.findOne({
+    tenant: tenant._id,
+    flat: tenant.flat._id || tenant.flat,
+    status: "Active",
+    rentStartDate: { $lt: period.rentStartDate }, // Any rent before this period
+  }).sort({ rentStartDate: -1 });
+
+  let previousBalance = 0;
+  if (lastRent) {
+    const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+    if (lastRemaining > 0) previousBalance = lastRemaining;
+  }
+  console.log(`📝 Previous balance from last rent: ₹${previousBalance}`);
+
+  // ✅ FIX: Apply rent increase if conditions are met
+  let baseRent = tenant.rentAmount || 0;
+  const conditions = tenant.conditions || {};
+  const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate, lastIncreaseDate } = conditions;
+
+  if (rentIncreaseAfterMonths && rentIncreaseValue) {
+    const lastDate = lastIncreaseDate || rentStartDate;
+    if (lastDate) {
+      // ✅ Use IST timezone for consistent rent increase calculation
+      const nowIST = moment().tz("Asia/Kolkata");
+      const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
+      const monthsPassed = nowIST.diff(lastDateIST, "months");
+      console.log(`📅 Rent increase check: ${monthsPassed} months passed, need ${rentIncreaseAfterMonths}`);
+
+      if (monthsPassed >= rentIncreaseAfterMonths) {
+        const previousRent = baseRent;
+        if (rentIncreaseType === "Percent") {
+          baseRent = Math.round(baseRent * (1 + rentIncreaseValue / 100));
+        } else if (rentIncreaseType === "Flat") {
+          baseRent = baseRent + rentIncreaseValue;
+        }
+        console.log(`📈 Rent increase applied: ₹${previousRent} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
+
+        // Update tenant's rentAmount and lastIncreaseDate
+        await Tenant.findByIdAndUpdate(tenant._id, {
+          $set: {
+            rentAmount: baseRent,
+            "conditions.lastIncreaseDate": new Date(),
+          },
+          $push: {
+            rentIncreaseHistory: {
+              previousRent,
+              newRent: baseRent,
+              increaseType: rentIncreaseType,
+              increaseValue: rentIncreaseValue,
+              increasedOn: new Date(),
+            },
+          },
+        });
+      }
+    }
+  }
+
+  // ✅ totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
+  const totalPayable = baseRent + previousBalance + currentMaintenanceCharges + flatExpenseTotal;
+
+  // ✅ Double-check no duplicate/overlapping rent exists (safety check)
+  const existingRentCheck = await Rent.findOne({
+    tenant: tenant._id,
+    flat: tenant.flat._id || tenant.flat,
+    status: "Active",
+    // Check for overlapping periods
+    $or: [
+      // Exact match
+      {
+        rentStartDate: period.rentStartDate,
+        rentEndDate: period.rentEndDate,
+      },
+      // Overlapping: existing period starts before calculated period ends AND existing period ends after calculated period starts
+      {
+        rentStartDate: { $lte: period.rentEndDate },
+        rentEndDate: { $gte: period.rentStartDate },
+      },
+    ],
+  });
+
+  if (existingRentCheck) {
+    console.log(`⚠️ Rent already exists for this period, returning existing: ${existingRentCheck._id}`);
+    return existingRentCheck;
+  }
+
+  rent = await Rent.create({
+    tenant: tenant._id,
+    flat: tenant.flat._id || tenant.flat,
+    building: tenant.building._id || tenant.building,
+    owner: tenant.owner._id || tenant.owner,
+    manager: tenant.manager?._id || tenant.manager || null,
+    // Denormalized fields for historical accuracy
+    flatNumber: flatDoc?.flatNumber || null,
+    buildingName: buildingDoc?.buildingName || null,
+    ...period,
+    baseRent: baseRent,  // ✅ May include rent increase
+    previousBalance: previousBalance,  // ✅ FIX: From last rent's remainingBalance
+    maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
+    expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
+    totalPaid: 0,
+    totalPayable: totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
+    remainingBalance: totalPayable,
+    paymentStatus: "Pending",
+    status: "Active",
+  });
+
+  // ✅ Add rent to tenant's rentHistory and update rentStatus
+  await Tenant.findByIdAndUpdate(tenant._id, {
+    $addToSet: { rentHistory: rent._id },  // Add rent ID (avoid duplicates)
+    rentStatus: "Pending",  // Set initial rent status
+  });
+  console.log(`📝 Added rent ${rent._id} to tenant ${tenant._id} rentHistory`);
 
   return rent;
 }
@@ -717,25 +936,22 @@ const getCurrentRent = async (req, res) => {
     // 3. Postpaid Hiding Logic
     let baseRentToCheck = rentData.baseRent || 0;
     let maintenanceToCheck = rentData.maintenanceCharges || 0; // ✅ Add this
-    let totalPayableVal = rentData.totalPayable || 0;
-    let remainingBalanceVal = rentData.remainingBalance || 0;
+    // ✅ POSTPAID Logic: Rent is hidden DURING the period, visible AFTER period ends
+    // For period 7 Jan - 6 Feb: Hidden until Feb 6, Visible from Feb 7 onwards
+    const nowISTCheck = moment().tz("Asia/Kolkata").startOf('day');
+    // Parse YYYY-MM-DD from UTC to avoid 5.5h shift into next day
+    const rentEndFormatted = moment.utc(rentData.rentEndDate).format("YYYY-MM-DD");
+    const rentEndISTCheck = moment.tz(rentEndFormatted, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
+
+    // Hidden if today is ON OR BEFORE the rent end date (Visible AFTER the end date)
+    const isStillInPeriod = nowISTCheck.isSameOrBefore(rentEndISTCheck, 'day');
+
     let isRentHidden = false;
-
-    // Postpaid: Rent is hidden WHILE the period is active. Shows up AFTER period ends.
-    const rentEnd = new Date(rentData.rentEndDate);
-    const rentEndOnly = new Date(rentEnd.getFullYear(), rentEnd.getMonth(), rentEnd.getDate());
-    const isStillInPeriod = nowDateOnly <= rentEndOnly;
-
     if (paymentMode === "Postpaid" && isStillInPeriod) {
       isRentHidden = true;
-      // Deduct baseRent logic
-      const expenseAmount = rentData.expenses || 0;
-      // Re-calculate strictly for display: Expenses only
-      // But we should stick to tenantProfile logic: Subtract baseRent AND maintenance from totals
-      totalPayableVal = Math.max(0, totalPayableVal - baseRentToCheck - maintenanceToCheck); // ✅ Subtract maintenance
-      remainingBalanceVal = Math.max(0, remainingBalanceVal - baseRentToCheck - maintenanceToCheck); // ✅ Subtract maintenance
+      // Hide Rent Components
       baseRentToCheck = 0;
-      maintenanceToCheck = 0; // ✅ Zero it out
+      maintenanceToCheck = 0;
     }
 
     // 4. Apply Advance deduction and consolidate into previousBalance
@@ -746,10 +962,6 @@ const getCurrentRent = async (req, res) => {
     // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
     // If overpaid, this will be negative (credit)
     const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
-
-    // Total payable considers the consolidated previousBalance
-    const finalTotalPayable = Math.max(0, totalPayableVal + finalPreviousBalance);
-    const finalRemainingBalance = Math.max(0, remainingBalanceVal + finalPreviousBalance);
 
     // ----------------------------------------------------------------------
     // 🙈 isRentHidden Logic (Postpaid - Living Month)
@@ -768,20 +980,16 @@ const getCurrentRent = async (req, res) => {
     const shouldHideRent = isLivingMonth && populated.paymentStatus !== "Paid"; // Only hide if not already paid? Usually paid means logic handled above.
 
     // 5. Update Rent Data
-    if (shouldHideRent) {
-      // Hide Rent Components
-      rentData.baseRent = 0;
-      rentData.maintenanceCharges = 0;
-      // Recalculate Total (Only Expenses + Previous Balance)
-      rentData.totalPayable = Math.max(0, (rentData.expenses || 0) + finalPreviousBalance);
-      rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
-    } else {
-      // Show Everything
-      rentData.baseRent = baseRentToCheck;
-      rentData.maintenanceCharges = maintenanceToCheck;
-      rentData.totalPayable = finalTotalPayable;
-      rentData.remainingBalance = finalRemainingBalance;
-    }
+    rentData.baseRent = baseRentToCheck;
+    rentData.maintenanceCharges = maintenanceToCheck;
+
+    // Recalculate Totals from scratch (Components) to avoid double-counting
+    // Total = Base + Maint + Expenses + Previous(Adjusted)
+    const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (rentData.expenses || 0) + finalPreviousBalance);
+    const finalRemainingBalance = Math.max(0, finalTotalPayable - (rentData.totalPaid || 0));
+
+    rentData.totalPayable = finalTotalPayable;
+    rentData.remainingBalance = finalRemainingBalance;
 
     rentData.previousBalance = finalPreviousBalance; // ✅ Can be negative for credit
     // ✅ DEPRECATED: carryForwardBalance is now consolidated into previousBalance (as negative)
@@ -890,16 +1098,64 @@ const getCurrentRent = async (req, res) => {
       : "Total pending amount including arrears.";
 
     // ============================================================
-    // 🗓️ IST FORMATTED DATES (for Flutter display - no conversion needed)
+    // 🗓️ IST FORMATTED DATES (for Flutter display - correct date display)
     // ============================================================
-    const formatToIST = (date) => {
+    // ✅ FIX: Format dates correctly - interpret UTC dates as IST dates
+    // Period end is stored as "Feb 6 23:59:59.999 IST" = "Feb 6 18:29:59.999 UTC"
+    // For display, we show it as "7 Feb" (the day after the inclusive end date)
+    // This represents "up to but not including Feb 7", which is the same as "Jan 7 to Feb 6 inclusive"
+    const formatDateCorrectly = (date, isEndDate = false) => {
       if (!date) return null;
-      return moment(date).tz("Asia/Kolkata");
+      // Convert UTC date to IST timezone to get the correct date
+      const utcMoment = moment.utc(date);
+      const istMoment = utcMoment.tz("Asia/Kolkata");
+      const utcHour = utcMoment.hour();
+      
+      // ✅ FIX: For start dates and due dates, if UTC hour is 18-23, it means the date
+      // was stored as the previous day in UTC but is actually the next day in IST
+      // Example: "2026-01-07 00:00:00 IST" = "2026-01-06 18:30:00 UTC"
+      // We need to add 1 day to get the correct IST date
+      if (!isEndDate) {
+        // For start dates and due dates: if UTC hour is 18-23, add 1 day
+        if (utcHour >= 18) {
+          const correctDayIST = istMoment.clone().add(1, "day");
+          return moment.tz(
+            `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, '0')}-${String(correctDayIST.date()).padStart(2, '0')}`,
+            "YYYY-MM-DD",
+            "Asia/Kolkata"
+          );
+        }
+      }
+      
+      // For end dates: If it's the last moment of a day (23:59:59.999 IST = 18:29:59.999 UTC),
+      // display it as the next day to show "up to but not including next day"
+      if (isEndDate) {
+        // Check if this represents end of day in IST (hour 18-23 UTC = 23:30-05:29 IST next day)
+        // OR if it's exactly end of day (23:59:59.999)
+        const utcMinute = utcMoment.minute();
+        
+        // If it's close to end of day in UTC (18:29:59.999 = 23:59:59.999 IST), show next day
+        if (utcHour >= 18 || (utcHour === 18 && utcMinute >= 29)) {
+          const nextDayIST = istMoment.clone().add(1, "day");
+          return moment.tz(
+            `${nextDayIST.year()}-${String(nextDayIST.month() + 1).padStart(2, '0')}-${String(nextDayIST.date()).padStart(2, '0')}`,
+            "YYYY-MM-DD",
+            "Asia/Kolkata"
+          );
+        }
+      }
+      
+      // Normal case: Extract date components in IST
+      return moment.tz(
+        `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, '0')}-${String(istMoment.date()).padStart(2, '0')}`,
+        "YYYY-MM-DD",
+        "Asia/Kolkata"
+      );
     };
 
-    const rentStartIST = formatToIST(rentData.rentStartDate);
-    const rentEndIST = formatToIST(rentData.rentEndDate);
-    const dueDateIST = formatToIST(rentData.rentDueDate);
+    const rentStartIST = formatDateCorrectly(rentData.rentStartDate, false);
+    const rentEndIST = formatDateCorrectly(rentData.rentEndDate, true); // End date: show as next day
+    const dueDateIST = formatDateCorrectly(rentData.rentDueDate, false);
 
     // YYYY-MM-DD format (for easy parsing)
     rentData.rentStartDateIST = rentStartIST?.format("YYYY-MM-DD") || null;
