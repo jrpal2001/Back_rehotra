@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import moment from "moment-timezone";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -8,6 +9,31 @@ import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+
+// 🗓️ Helper: format a stored UTC date into a stable IST calendar date for display
+// Example: 2026-02-09T18:30:00.000Z == 10 Feb 2026 00:00 IST, so we must display 10 Feb.
+const formatDateCorrectlyIST = (date) => {
+  if (!date) return null;
+  const utcMoment = moment.utc(date);
+  const istMoment = utcMoment.tz("Asia/Kolkata");
+  const utcHour = utcMoment.hour();
+
+  // If it's 18:00-23:59 UTC, it represents next-day midnight-ish in IST for "startOfDay IST" dates
+  if (utcHour >= 18) {
+    const correctDayIST = istMoment.clone().add(1, "day");
+    return moment.tz(
+      `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, "0")}-${String(correctDayIST.date()).padStart(2, "0")}`,
+      "YYYY-MM-DD",
+      "Asia/Kolkata"
+    );
+  }
+
+  return moment.tz(
+    `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, "0")}-${String(istMoment.date()).padStart(2, "0")}`,
+    "YYYY-MM-DD",
+    "Asia/Kolkata"
+  );
+};
 
 // 🧹 Helper: Remove empty string fields recursively
 const sanitizePayload = (obj) => {
@@ -1012,9 +1038,16 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         const latestRent = await Rent.findOne({
           flat: flat._id,
           tenant: flat.tenant._id,
+          status: "Active",
         })
-          .sort({ createdAt: -1 })
+          // ✅ Sort by rentStartDate (not createdAt) to always pick the latest period,
+          // even if old duplicates exist.
+          .sort({ rentStartDate: -1 })
           .lean();
+
+        const dueDateISTMoment = latestRent?.rentDueDate
+          ? formatDateCorrectlyIST(latestRent.rentDueDate)
+          : null;
 
         occupiedFlats.push({
           flatId: flat._id,
@@ -1026,6 +1059,9 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: latestRent ? latestRent.rentDueDate : "",
+          // ✅ New fields: avoid UTC date shift in UI
+          dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
+          dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
           paymentMode: flat.tenant?.conditions?.paymentMode || "",
@@ -1276,9 +1312,16 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
         const latestRent = await Rent.findOne({
           flat: flat._id,
           tenant: flat.tenant._id,
+          status: "Active",
         })
-          .sort({ createdAt: -1 })
+          // ✅ Sort by rentStartDate (not createdAt) to always pick the latest period,
+          // even if old duplicates exist.
+          .sort({ rentStartDate: -1 })
           .lean();
+
+        const dueDateISTMoment = latestRent?.rentDueDate
+          ? formatDateCorrectlyIST(latestRent.rentDueDate)
+          : null;
 
         occupiedFlats.push({
           flatId: flat._id,
@@ -1290,6 +1333,9 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: latestRent ? latestRent.rentDueDate : "",
+          // ✅ New fields: avoid UTC date shift in UI
+          dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
+          dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: latestRent ? latestRent.paymentStatus : "",
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
           paymentMode: flat.tenant?.conditions?.paymentMode || "",
