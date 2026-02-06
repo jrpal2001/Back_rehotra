@@ -728,7 +728,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         // Rent amount from tenant
         rentAmount: effectiveTenant.rentAmount || flat.rent || "",
         // Due date and day
-        rentDueDate: latestRent?.rentDueDate || "",
+        rentDueDate: formatDateCorrectlyIST(latestRent?.rentDueDate)?.format("YYYY-MM-DD") || "",
         rentDueDay: effectiveTenant.rentDueDay || "",
         // Due/remaining amount
         dueAmount: latestRent?.remainingBalance || "",
