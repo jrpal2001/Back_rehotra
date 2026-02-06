@@ -7,6 +7,7 @@ import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import { notifyRentPaymentReceived } from "../services/notification.service.js";
+import { formatDateCorrectlyIST } from "../utils/dateUtils.js";
 
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
@@ -317,15 +318,34 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       );
     }
     // ✅ Calculate expenses (Recurring + One-time for this period)
-    // CRITICAL FIX: Only include expenses created AFTER current assignment start (moveInDate)
-    const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
+    // CRITICAL FIX: Only include expenses created AFTER the current assignment's first ACTIVE rent
+    // We detect assignment start from the earliest Active rent.createdAt for this tenant+flat.
+    const activeRentsForFlat = await Rent.find({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+    })
+      .sort({ createdAt: 1 })
+      .select("createdAt")
+      .lean();
+
+    const fallbackAssignmentBase =
+      tenant.conditions?.rentStartDate ||
+      tenant.conditions?.moveInDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      new Date(0);
+
+    const currentAssignmentStart = activeRentsForFlat.length
+      ? activeRentsForFlat[0].createdAt
+      : fallbackAssignmentBase;
 
     const expensesList = await FlatExpense.find({
       flat: tenant.flat._id || tenant.flat,
       tenant: tenant._id,
       includeInRent: true,
-      // Date Filter: Must be created during THIS tenancy period
-      expenseDate: { $gte: currentAssignmentStart },
+      // Date Filter: Must be created during THIS tenancy period (this assignment)
+      createdAt: { $gte: currentAssignmentStart },
       $or: [
         { addEveryMonth: true },
         {
@@ -408,14 +428,22 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
   // ✅ Rent doesn't exist - create new one
   // Calculate expenses (Recurring + One-time for this period)
-  const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
+  // For the very first rent of this assignment, assignment start is "now" (this rent's creation),
+  // but we still fall back to conditions if needed.
+  const fallbackAssignmentBase =
+    tenant.conditions?.rentStartDate ||
+    tenant.conditions?.moveInDate ||
+    tenant.leaseStart ||
+    tenant.createdAt ||
+    new Date(0);
+  const currentAssignmentStart = fallbackAssignmentBase;
 
   const expensesList = await FlatExpense.find({
     flat: tenant.flat._id || tenant.flat,
     tenant: tenant._id,
     includeInRent: true,
-    // Date Filter: Must be created during THIS tenancy period
-    expenseDate: { $gte: currentAssignmentStart },
+    // Date Filter: Must be created during THIS tenancy period (this assignment)
+    createdAt: { $gte: currentAssignmentStart },
     $or: [
       { addEveryMonth: true },
       {
@@ -1008,8 +1036,25 @@ const getCurrentRent = async (req, res) => {
     // ============================================================
 
     // ✅ CRITICAL: Only show expenses created during THIS assignment
-    // Use the tenant's moveInDate (or fallback) to exclude old assignment expenses
-    const currentAssignmentStart = tenant?.conditions?.moveInDate || tenant.leaseStart || new Date(0);
+    // Detect assignment start from earliest ACTIVE rent for this tenant+flat
+    const activeRentsForFlat = rentRecords.filter((r) => {
+      if (r.status !== "Active") return false; // ignore cancelled/archived rents
+      const rentFlatId = r.flat?._id || r.flat;
+      return String(rentFlatId) === String(rent.flat);
+    });
+
+    const fallbackAssignmentBase =
+      tenant?.conditions?.rentStartDate ||
+      tenant?.conditions?.moveInDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      new Date(0);
+
+    const currentAssignmentStart = activeRentsForFlat.length
+      ? activeRentsForFlat
+          .map((r) => r.createdAt || new Date(0))
+          .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0))
+      : fallbackAssignmentBase;
 
     // Helper to fetch expenses for a date range (filtered by current assignment)
     const fetchExpensesForPeriod = async (startDate, endDate) => {
@@ -1100,62 +1145,9 @@ const getCurrentRent = async (req, res) => {
     // ============================================================
     // 🗓️ IST FORMATTED DATES (for Flutter display - correct date display)
     // ============================================================
-    // ✅ FIX: Format dates correctly - interpret UTC dates as IST dates
-    // Period end is stored as "Feb 6 23:59:59.999 IST" = "Feb 6 18:29:59.999 UTC"
-    // For display, we show it as "7 Feb" (the day after the inclusive end date)
-    // This represents "up to but not including Feb 7", which is the same as "Jan 7 to Feb 6 inclusive"
-    const formatDateCorrectly = (date, isEndDate = false) => {
-      if (!date) return null;
-      // Convert UTC date to IST timezone to get the correct date
-      const utcMoment = moment.utc(date);
-      const istMoment = utcMoment.tz("Asia/Kolkata");
-      const utcHour = utcMoment.hour();
-      
-      // ✅ FIX: For start dates and due dates, if UTC hour is 18-23, it means the date
-      // was stored as the previous day in UTC but is actually the next day in IST
-      // Example: "2026-01-07 00:00:00 IST" = "2026-01-06 18:30:00 UTC"
-      // We need to add 1 day to get the correct IST date
-      if (!isEndDate) {
-        // For start dates and due dates: if UTC hour is 18-23, add 1 day
-        if (utcHour >= 18) {
-          const correctDayIST = istMoment.clone().add(1, "day");
-          return moment.tz(
-            `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, '0')}-${String(correctDayIST.date()).padStart(2, '0')}`,
-            "YYYY-MM-DD",
-            "Asia/Kolkata"
-          );
-        }
-      }
-      
-      // For end dates: If it's the last moment of a day (23:59:59.999 IST = 18:29:59.999 UTC),
-      // display it as the next day to show "up to but not including next day"
-      if (isEndDate) {
-        // Check if this represents end of day in IST (hour 18-23 UTC = 23:30-05:29 IST next day)
-        // OR if it's exactly end of day (23:59:59.999)
-        const utcMinute = utcMoment.minute();
-        
-        // If it's close to end of day in UTC (18:29:59.999 = 23:59:59.999 IST), show next day
-        if (utcHour >= 18 || (utcHour === 18 && utcMinute >= 29)) {
-          const nextDayIST = istMoment.clone().add(1, "day");
-          return moment.tz(
-            `${nextDayIST.year()}-${String(nextDayIST.month() + 1).padStart(2, '0')}-${String(nextDayIST.date()).padStart(2, '0')}`,
-            "YYYY-MM-DD",
-            "Asia/Kolkata"
-          );
-        }
-      }
-      
-      // Normal case: Extract date components in IST
-      return moment.tz(
-        `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, '0')}-${String(istMoment.date()).padStart(2, '0')}`,
-        "YYYY-MM-DD",
-        "Asia/Kolkata"
-      );
-    };
-
-    const rentStartIST = formatDateCorrectly(rentData.rentStartDate, false);
-    const rentEndIST = formatDateCorrectly(rentData.rentEndDate, true); // End date: show as next day
-    const dueDateIST = formatDateCorrectly(rentData.rentDueDate, false);
+    const rentStartIST = formatDateCorrectlyIST(rentData.rentStartDate);
+    const rentEndIST = formatDateCorrectlyIST(rentData.rentEndDate);
+    const dueDateIST = formatDateCorrectlyIST(rentData.rentDueDate);
 
     // YYYY-MM-DD format (for easy parsing)
     rentData.rentStartDateIST = rentStartIST?.format("YYYY-MM-DD") || null;

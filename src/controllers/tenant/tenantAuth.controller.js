@@ -11,6 +11,7 @@ import FlatExpense from "../../models/flatExpense.model.js";
 import Payment from "../../models/payment.model.js";
 import { notifyMaintenanceRequest } from "../../services/notification.service.js";
 import { makePeriod } from "../rent.controller.js";
+import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
 
 
 // export const tenantLogin = asyncHandler(async (req, res) => {
@@ -69,18 +70,34 @@ const tenantProfile = asyncHandler(async (req, res) => {
       : rentRecords[0];
     const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
-    // CRITICAL: Use the tenant's moveInDate for consistent assignment start
-    // Don't use rent.createdAt as it changes when rent is regenerated
-    const currentAssignmentStart = tenant.conditions?.moveInDate
-      || tenant.leaseStart
-      || tenant.createdAt
-      || new Date(0);
+    // CRITICAL: Detect current assignment start based on rent records,
+    // so reassigning the same flat on the same day does NOT reuse old expenses.
+    const activeRentsForFlat = activeRents.filter((r) => {
+      if (!tenant.flat) return false;
+      const rentFlatId = r.flat?._id || r.flat; // handle populated or ObjectId
+      return String(rentFlatId) === String(tenant.flat._id);
+    });
+
+    // Earliest Active rent.createdAt for this tenant+flat = assignment start
+    let currentAssignmentStart =
+      tenant.conditions?.rentStartDate ||
+      tenant.conditions?.moveInDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      new Date(0);
+
+    if (activeRentsForFlat.length > 0) {
+      const earliestCreated = activeRentsForFlat
+        .map((r) => r.createdAt || new Date(0))
+        .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0));
+      currentAssignmentStart = earliestCreated;
+    }
 
     // ✅ Fetch flat expenses for this tenant from CURRENT assignment only
     const flatExpenses = await FlatExpense.find({
       tenant: tenant._id,
       flat: tenant.flat?._id,
-      // Only expenses created on or after current assignment start (latest rent createdAt)
+      // Only expenses created on or after current assignment start
       createdAt: { $gte: currentAssignmentStart }
     })
       .select("serviceType amount includeInRent addEveryMonth remark expenseDate createdBy createdAt")
@@ -170,54 +187,10 @@ const tenantProfile = asyncHandler(async (req, res) => {
           expensesToShow = 0;
         }
 
-        // ✅ Format dates to IST - correctly interpret UTC dates as IST dates
-        // For end dates, show as next day to represent "up to but not including"
-        const formatDateCorrectly = (date, isEndDate = false) => {
-          if (!date) return null;
-          const utcMoment = moment.utc(date);
-          const istMoment = utcMoment.tz("Asia/Kolkata");
-          const utcHour = utcMoment.hour();
-          
-          // ✅ FIX: For start dates and due dates, if UTC hour is 18-23, it means the date
-          // was stored as the previous day in UTC but is actually the next day in IST
-          // Example: "2026-01-07 00:00:00 IST" = "2026-01-06 18:30:00 UTC"
-          // We need to add 1 day to get the correct IST date
-          if (!isEndDate) {
-            // For start dates and due dates: if UTC hour is 18-23, add 1 day
-            if (utcHour >= 18) {
-              const correctDayIST = istMoment.clone().add(1, "day");
-              return moment.tz(
-                `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, '0')}-${String(correctDayIST.date()).padStart(2, '0')}`,
-                "YYYY-MM-DD",
-                "Asia/Kolkata"
-              );
-            }
-          }
-          
-          // For end dates: If it's the last moment of a day, display as next day
-          if (isEndDate) {
-            // If UTC hour >= 18, it represents end of day in IST, show next day
-            if (utcHour >= 18) {
-              const nextDayIST = istMoment.clone().add(1, "day");
-              return moment.tz(
-                `${nextDayIST.year()}-${String(nextDayIST.month() + 1).padStart(2, '0')}-${String(nextDayIST.date()).padStart(2, '0')}`,
-                "YYYY-MM-DD",
-                "Asia/Kolkata"
-              );
-            }
-          }
-          
-          // Normal case: Extract date components in IST
-          return moment.tz(
-            `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, '0')}-${String(istMoment.date()).padStart(2, '0')}`,
-            "YYYY-MM-DD",
-            "Asia/Kolkata"
-          );
-        };
-
-        const rentStartIST = formatDateCorrectly(rent.rentStartDate, false);
-        const rentEndIST = formatDateCorrectly(rent.rentEndDate, true); // End date: show as next day
-        const rentDueDateIST = formatDateCorrectly(rent.rentDueDate, false);
+        // ✅ Format dates to IST using shared helper
+        const rentStartIST = formatDateCorrectlyIST(rent.rentStartDate);
+        const rentEndIST = formatDateCorrectlyIST(rent.rentEndDate);
+        const rentDueDateIST = formatDateCorrectlyIST(rent.rentDueDate);
 
         return {
           rentId: rent._id || "",
@@ -611,55 +584,10 @@ const tenantProfile = asyncHandler(async (req, res) => {
           const displayMonth = rentStartMoment.format("MMMM");
           const displayYear = rentStartMoment.year();
 
-          // ✅ Format dates to IST using the same function as rentHistory
-          // For end dates, show as next day to represent "up to but not including"
-          const formatDateCorrectly = (date, isEndDate = false) => {
-            if (!date) return null;
-            const utcMoment = moment.utc(date);
-            const istMoment = utcMoment.tz("Asia/Kolkata");
-            const utcHour = utcMoment.hour();
-            
-            // ✅ FIX: For start dates and due dates, if UTC hour is 18-23, it means the date
-            // was stored as the previous day in UTC but is actually the next day in IST
-            // Example: "2026-01-07 00:00:00 IST" = "2026-01-06 18:30:00 UTC"
-            // We need to add 1 day to get the correct IST date
-            if (!isEndDate) {
-              // For start dates and due dates: if UTC hour is 18-23, add 1 day
-              if (utcHour >= 18) {
-                const correctDayIST = istMoment.clone().add(1, "day");
-                return moment.tz(
-                  `${correctDayIST.year()}-${String(correctDayIST.month() + 1).padStart(2, '0')}-${String(correctDayIST.date()).padStart(2, '0')}`,
-                  "YYYY-MM-DD",
-                  "Asia/Kolkata"
-                );
-              }
-            }
-            
-            // For end dates: If it's the last moment of a day, display as next day
-            if (isEndDate) {
-              // If UTC hour >= 18, it represents end of day in IST, show next day
-              if (utcHour >= 18) {
-                const nextDayIST = istMoment.clone().add(1, "day");
-                return moment.tz(
-                  `${nextDayIST.year()}-${String(nextDayIST.month() + 1).padStart(2, '0')}-${String(nextDayIST.date()).padStart(2, '0')}`,
-                  "YYYY-MM-DD",
-                  "Asia/Kolkata"
-                );
-              }
-            }
-            
-            // Normal case: Extract date components in IST
-            return moment.tz(
-              `${istMoment.year()}-${String(istMoment.month() + 1).padStart(2, '0')}-${String(istMoment.date()).padStart(2, '0')}`,
-              "YYYY-MM-DD",
-              "Asia/Kolkata"
-            );
-          };
-
           // Use recalculated period dates for consistency
-          const rentStartIST = formatDateCorrectly(currentPeriod.rentStartDate, false);
-          const rentEndIST = formatDateCorrectly(currentPeriod.rentEndDate, true); // End date: show as next day
-          const rentDueDateIST = formatDateCorrectly(currentPeriod.rentDueDate, false);
+          const rentStartIST = formatDateCorrectlyIST(currentPeriod.rentStartDate);
+          const rentEndIST = formatDateCorrectlyIST(currentPeriod.rentEndDate);
+          const rentDueDateIST = formatDateCorrectlyIST(currentPeriod.rentDueDate);
 
           return {
             month: displayMonth,
