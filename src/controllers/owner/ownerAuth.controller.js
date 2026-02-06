@@ -1976,7 +1976,8 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
 
     const total = await Rent.countDocuments(rentFilter);
 
-    const rentRecords = await Rent.find(rentFilter)
+    // First, get all rent records without pagination to deduplicate
+    const allRentRecords = await Rent.find(rentFilter)
       .populate({
         path: "flat",
         select: "_id flatNumber flatType floorNumber floorLabel layoutDetails building manager",
@@ -1990,9 +1991,27 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
         select: "_id fullName conditions leaseStart",
       })
       .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(perPage)
       .lean();
+
+    // ✅ Deduplicate by flat+tenant combination - keep only the latest (first due to sort) rent record
+    const uniqueRentMap = new Map();
+    allRentRecords.forEach((rent) => {
+      const flatId = rent.flat?._id?.toString() || rent.flat?.toString() || "";
+      const tenantId = rent.tenant?._id?.toString() || rent.tenant?.toString() || "";
+      const uniqueKey = `${flatId}_${tenantId}`;
+
+      if (!uniqueRentMap.has(uniqueKey)) {
+        uniqueRentMap.set(uniqueKey, rent);
+      }
+    });
+
+    const uniqueRentRecords = Array.from(uniqueRentMap.values());
+
+    // ✅ Update total count to reflect deduplicated count
+    const deduplicatedTotal = uniqueRentRecords.length;
+
+    // Apply pagination on deduplicated records
+    const rentRecords = uniqueRentRecords.slice(skip, skip + perPage);
 
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
@@ -2066,8 +2085,8 @@ const getTotalflatrents = asyncHandler(async (req, res) => {
       ApiResponse.success(list, `Flat rents for ${monthName} ${selectedYear} fetched successfully`, {
         page: currentPage,
         limit: perPage,
-        total,
-        totalPages: Math.ceil(total / perPage),
+        total: deduplicatedTotal,
+        totalPages: Math.ceil(deduplicatedTotal / perPage),
         selectedMonth: monthName,
         selectedYear,
       })
@@ -2148,9 +2167,8 @@ const getOwnerReceivedflatrents = asyncHandler(async (req, res) => {
       rentFilter.flat = { $in: flatIdsFromSearch };
     }
 
-    const total = await Rent.countDocuments(rentFilter);
-
-    const rentRecords = await Rent.find(rentFilter)
+    // First, get all rent records without pagination to deduplicate
+    const allRentRecords = await Rent.find(rentFilter)
       .populate({
         path: "flat",
         select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
@@ -2167,10 +2185,29 @@ const getOwnerReceivedflatrents = asyncHandler(async (req, res) => {
         path: "manager",
         select: "_id fullName",
       })
-      .sort({ lastPaymentDate: -1 })
-      .skip(skip)
-      .limit(perPage)
+      .sort({ createdAt: -1 })
       .lean();
+
+    // ✅ Deduplicate by flat+tenant combination - keep only the latest rent record
+    const uniqueRentMap = new Map();
+    allRentRecords.forEach((rent) => {
+      const flatId = rent.flat?._id?.toString() || rent.flat?.toString() || "";
+      const tenantId = rent.tenant?._id?.toString() || rent.tenant?.toString() || "";
+      const uniqueKey = `${flatId}_${tenantId}`;
+
+      if (!uniqueRentMap.has(uniqueKey)) {
+        uniqueRentMap.set(uniqueKey, rent);
+      }
+    });
+
+    const uniqueRentRecords = Array.from(uniqueRentMap.values());
+
+    // ✅ Update total count to reflect deduplicated count
+    const deduplicatedTotal = uniqueRentRecords.length;
+
+    // Sort by lastPaymentDate for display and apply pagination
+    uniqueRentRecords.sort((a, b) => new Date(b.lastPaymentDate || 0) - new Date(a.lastPaymentDate || 0));
+    const rentRecords = uniqueRentRecords.slice(skip, skip + perPage);
 
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
@@ -2231,15 +2268,15 @@ const getOwnerReceivedflatrents = asyncHandler(async (req, res) => {
       };
     });
 
-    // Calculate total received amount for the month
-    const totalReceived = rentRecords.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
+    // Calculate total received amount from DEDUPLICATED records
+    const totalReceived = uniqueRentRecords.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
 
     return res.status(200).json(
       ApiResponse.success(list, `Received rents for ${monthName} ${selectedYear} fetched successfully`, {
         page: currentPage,
         limit: perPage,
-        total,
-        totalPages: Math.ceil(total / perPage),
+        total: deduplicatedTotal,
+        totalPages: Math.ceil(deduplicatedTotal / perPage),
         selectedMonth: monthName,
         selectedYear,
         totalReceivedAmount: totalReceived,
@@ -2336,13 +2373,8 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
       rentFilter.flat = { $in: flatMatches.map((f) => f._id) };
     }
 
-    const total = await Rent.countDocuments(rentFilter);
-
-    // Calculate total pending amount from ALL matching records (not just current page)
-    const allMatchingRents = await Rent.find(rentFilter).select("remainingBalance").lean();
-    const totalPending = allMatchingRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
-
-    const rentRecords = await Rent.find(rentFilter)
+    // First, get all rent records without pagination to deduplicate
+    const allRentRecords = await Rent.find(rentFilter)
       .populate({
         path: "flat",
         select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
@@ -2359,10 +2391,32 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
         path: "manager",
         select: "_id fullName",
       })
-      .sort({ rentDueDate: 1 })
-      .skip(skip)
-      .limit(perPage)
+      .sort({ createdAt: -1 })
       .lean();
+
+    // ✅ Deduplicate by flat+tenant combination - keep only the latest rent record
+    const uniqueRentMap = new Map();
+    allRentRecords.forEach((rent) => {
+      const flatId = rent.flat?._id?.toString() || rent.flat?.toString() || "";
+      const tenantId = rent.tenant?._id?.toString() || rent.tenant?.toString() || "";
+      const uniqueKey = `${flatId}_${tenantId}`;
+
+      if (!uniqueRentMap.has(uniqueKey)) {
+        uniqueRentMap.set(uniqueKey, rent);
+      }
+    });
+
+    const uniqueRentRecords = Array.from(uniqueRentMap.values());
+
+    // ✅ Calculate total pending from DEDUPLICATED records only
+    const totalPending = uniqueRentRecords.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+
+    // ✅ Update total count to reflect deduplicated count
+    const deduplicatedTotal = uniqueRentRecords.length;
+
+    // Sort by rentDueDate for display and apply pagination
+    uniqueRentRecords.sort((a, b) => new Date(a.rentDueDate) - new Date(b.rentDueDate));
+    const rentRecords = uniqueRentRecords.slice(skip, skip + perPage);
 
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
@@ -2427,8 +2481,8 @@ const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
       ApiResponse.success(list, `Unpaid rents for ${monthName} ${selectedYear} fetched successfully`, {
         page: currentPage,
         limit: perPage,
-        total,
-        totalPages: Math.ceil(total / perPage),
+        total: deduplicatedTotal,
+        totalPages: Math.ceil(deduplicatedTotal / perPage),
         selectedMonth: monthName,
         selectedYear,
         totalPendingAmount: totalPending,
