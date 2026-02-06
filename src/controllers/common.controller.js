@@ -2097,6 +2097,9 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
     // Prepaid: single period (current or next if paid)
     // Postpaid: potentially multiple periods (current + previous if unpaid)
     let targetPeriods = [];
+    // ✅ Response helpers (were previously referenced but never defined)
+    let showingNextMonth = false;
+    let targetPeriodInfo = null;
     const paymentMode = activeTenant?.conditions?.paymentMode || "Postpaid";
 
     if (currentRent) {
@@ -2104,6 +2107,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       const currentRentEnd = new Date(currentRent.rentEndDate);
 
       if (currentRent.paymentStatus === "Paid") {
+        showingNextMonth = true;
         // ✅ Current rent is paid - show NEXT month expenses (same for both modes)
         // Calculate next month period logic (same as existing) ...
         const nextMonthStart = new Date(currentRentEnd);
@@ -2121,6 +2125,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
           label: "Next Month"
         });
       } else {
+        showingNextMonth = false;
         // ✅ Current rent is pending/partial
 
         // Always add Current Period
@@ -2156,6 +2161,28 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
           }
         }
       }
+    }
+
+    // ✅ Build targetPeriodInfo for response (keeps API stable and prevents crash)
+    if (targetPeriods.length === 1) {
+      const p = targetPeriods[0];
+      targetPeriodInfo = {
+        label: p.label,
+        start: p.start,
+        end: p.end,
+        message: `Showing ${p.label} expenses`,
+      };
+    } else if (targetPeriods.length > 1) {
+      targetPeriodInfo = {
+        label: "Multiple Periods",
+        periods: targetPeriods,
+        message: "Showing expenses for multiple periods",
+      };
+    } else {
+      targetPeriodInfo = {
+        label: "No Period",
+        message: "No rent period found for this tenant",
+      };
     }
 
     // ✅ Filter expenses: Include if it falls in ANY of the target periods
