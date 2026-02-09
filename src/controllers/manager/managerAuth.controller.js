@@ -212,6 +212,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
     return {
       flatId: flat?._id || "",
       flatNumber: safe(flat?.flatNumber),
+      flatType: safe(flat?.flatType), // ✅ Added flatType
       roomType: getBhkLabel(flat),
       ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
       floorNumber: safe(flat?.floorNumber, 0),

@@ -105,7 +105,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
     .populate({
       path: "flat",
       select: "flatNumber floorNumber building flatType layoutDetails",
-      populate: { path: "building", select: "buildingName" }
+      populate: { path: "building", select: "buildingName floors" } // ✅ Added 'floors' to get labels
     })
     .populate("tenant", "fullName phone profilePhoto conditions leaseStart")
     .lean();
@@ -184,35 +184,45 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
   // Helper for safe strings
   const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
-  const list = paginatedRents.map(r => ({
-    rentId: r._id,
-    flatId: r.flat?._id,
-    flatNumber: safe(r.flat?.flatNumber),
-    buildingName: safe(r.flat?.building?.buildingName),
-    tenantId: r.tenant?._id,
-    tenantName: safe(r.tenant?.fullName),
-    tenantPhone: r.tenant?.phone,
-    tenantProfilePhoto: r.tenant?.profilePhoto,
+  const list = paginatedRents.map(r => {
+    const flat = r.flat;
+    const floorMeta = flat?.building?.floors?.find(
+      (floor) => floor.floorNumber === flat?.floorNumber
+    );
 
-    baseRent: r.baseRent || 0,
-    maintenance: r.maintenanceCharges || 0,
-    expenses: r.expenses || 0,
-    previousBalance: r.previousBalance || 0,
+    return {
+      rentId: r._id,
+      flatId: r.flat?._id,
+      flatNumber: safe(r.flat?.flatNumber),
+      flatType: safe(r.flat?.flatType), // ✅ Added flatType
+      floorNumber: safe(r.flat?.floorNumber, 0), // ✅ Added floorNumber
+      floorLabel: safe(floorMeta?.floorLabel || r.flat?.floorLabel), // ✅ Added floorLabel
+      buildingName: safe(r.flat?.building?.buildingName),
+      tenantId: r.tenant?._id,
+      tenantName: safe(r.tenant?.fullName),
+      tenantPhone: r.tenant?.phone,
+      tenantProfilePhoto: r.tenant?.profilePhoto,
 
-    // The Dashboard "Total" Amount
-    currentMonthGeneratedAmount: (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0),
+      baseRent: r.baseRent || 0,
+      maintenance: r.maintenanceCharges || 0,
+      expenses: r.expenses || 0,
+      previousBalance: r.previousBalance || 0,
 
-    totalPayable: r.totalPayable,
-    totalPaid: r.totalPaid || 0,
-    remainingBalance: r.remainingBalance || 0,
+      // The Dashboard "Total" Amount
+      currentMonthGeneratedAmount: (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0),
 
-    status: r.status,
-    paymentStatus: r.paymentStatus,
-    rentDueDate: r.rentDueDate,
-    month: r.month,
-    year: r.year,
-    paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
-  }));
+      totalPayable: r.totalPayable,
+      totalPaid: r.totalPaid || 0,
+      remainingBalance: r.remainingBalance || 0,
+
+      status: r.status,
+      paymentStatus: r.paymentStatus,
+      rentDueDate: r.rentDueDate,
+      month: r.month,
+      year: r.year,
+      paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
+    }
+  });
 
   return res.status(200).json(
     ApiResponse.success(list, `Rents fetched successfully for ${type}`, {
