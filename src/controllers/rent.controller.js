@@ -496,16 +496,9 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       // Buffer: 0.1 to handle slight shifts.
       const monthsFromStart = currentRentStart.diff(firstRentStart, "months", true);
 
-      console.log(`🔎 First Principles Check: RentID: ${rent._id}
-           - First Rent Start: ${firstRentStart.format()}
-           - Current Rent Start: ${currentRentStart.format()}
-           - Months From Start: ${monthsFromStart.toFixed(2)}
-           - Inc Months: ${incMonths}, Inc Value: ${incValue}
-           - Active Rents Count: ${activeRentsForFlat.length}`);
-
       // Safety: ensure we don't process negative time (though query sorted)
-      if (monthsFromStart >= (incMonths - 0.1)) {
-        const expectedCycles = Math.floor((monthsFromStart + 0.1) / incMonths);
+      if (monthsFromStart >= 0) {
+        const expectedCycles = Math.floor((monthsFromStart + 1) / (incMonths + 1));
 
         if (expectedCycles > 0) {
           // 3. Calculate Target Rent
@@ -1170,24 +1163,28 @@ const getCurrentRent = async (req, res) => {
         // Better: Use the first rent's baseRent if available.
 
         const monthsFromStart = currentRentStart.diff(firstRentStart, "months", true);
-        console.log(`🔎 First Principles Check (getCurrentRent): RentID: ${rent._id}
-           - First Rent Start: ${firstRentStart.format()}
-           - Current Rent Start: ${currentRentStart.format()}
-           - Months From Start: ${monthsFromStart.toFixed(2)}
-           - Inc Months: ${incMonths}, Inc Value: ${incValue}`);
 
-        if (monthsFromStart >= (incMonths - 0.1)) {
-          const expectedCycles = Math.floor((monthsFromStart + 0.1) / incMonths);
+        if (monthsFromStart >= 0) {
+          // Formula Explanation:
+          // User Expectation: M1=204, M2=208, M3=208, M4=212.
+          // Pattern: Step (inc), Flat, Step (inc). Sequence: 204, 208, 208, 212.
+          // This implies a cycle of (incMonths + 1). If incMonths=1, Cycle=2.
+          // The '+1' in numerator shifts the first increase to Month 2 (Index 1).
+          const expectedCycles = Math.floor((monthsFromStart + 1) / (incMonths + 1));
+
           if (expectedCycles > 0) {
+            // 3. Calculate Target Rent
             let targetRent = initialBaseRent;
+
             if (incType === "Percent") {
-              for (let i = 0; i < expectedCycles; i++) targetRent = Math.round(targetRent * (1 + incValue / 100));
+              for (let i = 0; i < expectedCycles; i++) {
+                targetRent = Math.round(targetRent * (1 + incValue / 100));
+              }
             } else if (incType === "Flat") {
               targetRent = targetRent + (incValue * expectedCycles);
             }
 
             if (rent.baseRent !== targetRent) {
-              console.log(`📈 Correction (getCurrentRent): Rent ${rent._id} should be ${targetRent} (was ${rent.baseRent}). Updating.`);
               rent.baseRent = targetRent;
               // Recalculate Payable with new Base Rent
               needsUpdate = true;
@@ -1200,7 +1197,6 @@ const getCurrentRent = async (req, res) => {
         const newTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
         const remaining = newTotalPayable - (rent.totalPaid || 0);
 
-        console.log(`💾 Saving Self-Healing Updates...`);
         rent = await Rent.findByIdAndUpdate(rent._id, {
           baseRent: rent.baseRent,
           previousBalance: expectedPreviousBalance,

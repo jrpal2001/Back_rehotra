@@ -1011,15 +1011,30 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     for (const flat of flats) {
       // ---------------- OCCUPIED FLATS ----------------
       if (flat.tenant) {
-        const latestRent = await Rent.findOne({
+        // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
+        // If all paid, then show the latest future rent.
+        const pendingRent = await Rent.findOne({
           flat: flat._id,
           tenant: flat.tenant._id,
           status: "Active",
+          paymentStatus: { $in: ["Pending", "Partially Paid"] }
         })
-          // ✅ Sort by rentStartDate (not createdAt) to always pick the latest period,
-          // even if old duplicates exist.
-          .sort({ rentStartDate: -1 })
+          .sort({ rentStartDate: 1 }) // Oldest first (Immediate Due)
           .lean();
+
+        let latestRent;
+        if (pendingRent) {
+          latestRent = pendingRent;
+        } else {
+          // Fallback: If everything is paid, show the latest future rent info
+          latestRent = await Rent.findOne({
+            flat: flat._id,
+            tenant: flat.tenant._id,
+            status: "Active",
+          })
+            .sort({ rentStartDate: -1 })
+            .lean();
+        }
 
         const dueDateISTMoment = latestRent?.rentDueDate
           ? formatDateCorrectlyIST(latestRent.rentDueDate)
@@ -1285,15 +1300,30 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     for (const flat of flats) {
       // ---------------- OCCUPIED FLATS ----------------
       if (flat.tenant) {
-        const latestRent = await Rent.findOne({
+        // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
+        // If all paid, then show the latest future rent.
+        const pendingRent = await Rent.findOne({
           flat: flat._id,
           tenant: flat.tenant._id,
           status: "Active",
+          paymentStatus: { $in: ["Pending", "Partially Paid"] }
         })
-          // ✅ Sort by rentStartDate (not createdAt) to always pick the latest period,
-          // even if old duplicates exist.
-          .sort({ rentStartDate: -1 })
+          .sort({ rentStartDate: 1 }) // Oldest first (Immediate Due)
           .lean();
+
+        let latestRent;
+        if (pendingRent) {
+          latestRent = pendingRent;
+        } else {
+          // Fallback: If everything is paid, show the latest future rent info
+          latestRent = await Rent.findOne({
+            flat: flat._id,
+            tenant: flat.tenant._id,
+            status: "Active",
+          })
+            .sort({ rentStartDate: -1 })
+            .lean();
+        }
 
         const dueDateISTMoment = latestRent?.rentDueDate
           ? formatDateCorrectlyIST(latestRent.rentDueDate)
