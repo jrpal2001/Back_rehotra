@@ -1013,12 +1013,24 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       if (flat.tenant) {
         // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
         // If all paid, then show the latest future rent.
-        const pendingRent = await Rent.findOne({
+        const paymentMode = flat.tenant?.conditions?.paymentMode || "Prepaid";
+
+        // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
+        // If all paid, then show the latest future rent.
+
+        const pendingQuery = {
           flat: flat._id,
           tenant: flat.tenant._id,
           status: "Active",
           paymentStatus: { $in: ["Pending", "Partially Paid"] }
-        })
+        };
+
+        // For Postpaid, only show rents where usage period has ended
+        if (paymentMode === "Postpaid") {
+          pendingQuery.rentEndDate = { $lte: new Date() };
+        }
+
+        const pendingRent = await Rent.findOne(pendingQuery)
           .sort({ rentStartDate: 1 }) // Oldest first (Immediate Due)
           .lean();
 
@@ -1026,12 +1038,19 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         if (pendingRent) {
           latestRent = pendingRent;
         } else {
-          // Fallback: If everything is paid, show the latest future rent info
-          latestRent = await Rent.findOne({
+          // Fallback: If everything is paid, show the latest rent info
+          const latestQuery = {
             flat: flat._id,
             tenant: flat.tenant._id,
             status: "Active",
-          })
+          };
+
+          // For Postpaid, only show rents where usage period has ended (to show "Paid" for last bill)
+          if (paymentMode === "Postpaid") {
+            latestQuery.rentEndDate = { $lte: new Date() };
+          }
+
+          latestRent = await Rent.findOne(latestQuery)
             .sort({ rentStartDate: -1 })
             .lean();
         }
@@ -1302,12 +1321,24 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
       if (flat.tenant) {
         // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
         // If all paid, then show the latest future rent.
-        const pendingRent = await Rent.findOne({
+        const paymentMode = flat.tenant?.conditions?.paymentMode || "Prepaid";
+
+        // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
+        // If all paid, then show the latest rent.
+
+        const pendingQuery = {
           flat: flat._id,
           tenant: flat.tenant._id,
           status: "Active",
           paymentStatus: { $in: ["Pending", "Partially Paid"] }
-        })
+        };
+
+        // For Postpaid, only show rents where usage period has ended
+        if (paymentMode === "Postpaid") {
+          pendingQuery.rentEndDate = { $lte: new Date() };
+        }
+
+        const pendingRent = await Rent.findOne(pendingQuery)
           .sort({ rentStartDate: 1 }) // Oldest first (Immediate Due)
           .lean();
 
@@ -1315,12 +1346,19 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
         if (pendingRent) {
           latestRent = pendingRent;
         } else {
-          // Fallback: If everything is paid, show the latest future rent info
-          latestRent = await Rent.findOne({
+          // Fallback: If everything is paid, show the latest rent info
+          const latestQuery = {
             flat: flat._id,
             tenant: flat.tenant._id,
             status: "Active",
-          })
+          };
+
+          // For Postpaid, only show rents where usage period has ended (to show "Paid" for last bill)
+          if (paymentMode === "Postpaid") {
+            latestQuery.rentEndDate = { $lte: new Date() };
+          }
+
+          latestRent = await Rent.findOne(latestQuery)
             .sort({ rentStartDate: -1 })
             .lean();
         }
