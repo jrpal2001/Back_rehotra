@@ -940,13 +940,13 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
           let reportMonthIndex = validMonths.indexOf(rent.month);
           let reportYear = rent.year;
 
-          if (paymentMode === "Postpaid") {
-            reportMonthIndex++;
-            if (reportMonthIndex > 11) {
-              reportMonthIndex = 0;
-              reportYear++;
-            }
-          }
+          // if (paymentMode === "Postpaid") {
+          //   reportMonthIndex++;
+          //   if (reportMonthIndex > 11) {
+          //     reportMonthIndex = 0;
+          //     reportYear++;
+          //   }
+          // }
 
           const reportMonthName = validMonths[reportMonthIndex];
 
@@ -1205,13 +1205,13 @@ const rentdetails = asyncHandler(async (req, res) => {
       let reportMonthIndex = validMonths.indexOf(rent.month);
       let reportYear = rent.year;
 
-      if (paymentMode === "Postpaid") {
-        reportMonthIndex++;
-        if (reportMonthIndex > 11) {
-          reportMonthIndex = 0;
-          reportYear++;
-        }
-      }
+      // if (paymentMode === "Postpaid") {
+      //   reportMonthIndex++;
+      //   if (reportMonthIndex > 11) {
+      //     reportMonthIndex = 0;
+      //     reportYear++;
+      //   }
+      // }
 
       const reportMonthName = validMonths[reportMonthIndex];
 
@@ -1732,13 +1732,13 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
           let reportMonthIndex = validMonths.indexOf(rent.month);
           let reportYear = rent.year;
 
-          if (paymentMode === "Postpaid") {
-            reportMonthIndex++;
-            if (reportMonthIndex > 11) {
-              reportMonthIndex = 0;
-              reportYear++;
-            }
-          }
+          // if (paymentMode === "Postpaid") {
+          //   reportMonthIndex++;
+          //   if (reportMonthIndex > 11) {
+          //     reportMonthIndex = 0;
+          //     reportYear++;
+          //   }
+          // }
 
           const reportMonthName = validMonths[reportMonthIndex];
 
@@ -2675,13 +2675,13 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
             let reportMonthIndex = validMonths.indexOf(rent.month);
             let reportYear = rent.year;
 
-            if (paymentMode === "Postpaid") {
-              reportMonthIndex++;
-              if (reportMonthIndex > 11) {
-                reportMonthIndex = 0;
-                reportYear++;
-              }
-            }
+            // if (paymentMode === "Postpaid") {
+            //   reportMonthIndex++;
+            //   if (reportMonthIndex > 11) {
+            //     reportMonthIndex = 0;
+            //     reportYear++;
+            //   }
+            // }
 
             if (reportYear !== requestedYear) return false;
 
@@ -2715,13 +2715,13 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
             let reportMonthIndex = validMonths.indexOf(rent.month);
             let reportYear = rent.year;
 
-            if (paymentMode === "Postpaid") {
-              reportMonthIndex++;
-              if (reportMonthIndex > 11) {
-                reportMonthIndex = 0;
-                reportYear++;
-              }
-            }
+            // if (paymentMode === "Postpaid") {
+            //   reportMonthIndex++;
+            //   if (reportMonthIndex > 11) {
+            //     reportMonthIndex = 0;
+            //     reportYear++;
+            //   }
+            // }
 
             const reportMonthName = validMonths[reportMonthIndex];
 
@@ -3002,13 +3002,13 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
       let reportMonthIndex = validMonths.indexOf(rent.month);
       let reportYear = rent.year;
 
-      if (paymentMode === "Postpaid") {
-        reportMonthIndex++;
-        if (reportMonthIndex > 11) {
-          reportMonthIndex = 0;
-          reportYear++;
-        }
-      }
+      // if (paymentMode === "Postpaid") {
+      //   reportMonthIndex++;
+      //   if (reportMonthIndex > 11) {
+      //     reportMonthIndex = 0;
+      //     reportYear++;
+      //   }
+      // }
 
       const reportMonthName = validMonths[reportMonthIndex];
 
@@ -3355,14 +3355,14 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       let reportMonthIndex = validMonths.indexOf(rent.month);
       let reportYear = rent.year;
 
-      if (paymentMode === "Postpaid") {
-        // Shift report month by +1
-        reportMonthIndex++;
-        if (reportMonthIndex > 11) {
-          reportMonthIndex = 0; // January
-          reportYear++; // Next Year
-        }
-      }
+      // if (paymentMode === "Postpaid") {
+      //   // Shift report month by +1
+      //   reportMonthIndex++;
+      //   if (reportMonthIndex > 11) {
+      //     reportMonthIndex = 0; // January
+      //     reportYear++; // Next Year
+      //   }
+      // }
 
       const reportMonthName = validMonths[reportMonthIndex];
 
@@ -4131,13 +4131,13 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
           let reportMonthIndex = validMonths.indexOf(rent.month);
           let reportYear = rent.year;
 
-          if (paymentMode === "Postpaid") {
-            reportMonthIndex++;
-            if (reportMonthIndex > 11) {
-              reportMonthIndex = 0;
-              reportYear++;
-            }
-          }
+          // if (paymentMode === "Postpaid") {
+          //   reportMonthIndex++;
+          //   if (reportMonthIndex > 11) {
+          //     reportMonthIndex = 0;
+          //     reportYear++;
+          //   }
+          // }
 
           const reportMonthName = validMonths[reportMonthIndex];
 
