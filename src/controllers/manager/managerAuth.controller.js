@@ -142,18 +142,12 @@ const fetchManagerDashboardRents = async (req, res, type) => {
     .lean();
 
   // Filter Logic Helper (Same as Owner)
+  // Filter Logic Helper
   const isForTargetMonth = (rent, dashMonth, dashYear) => {
-    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    // ✅ Logic Update: Always match Rent's stored Month/Year
     const rentMonth = rent.month;
     const rentYear = rent.year;
-
-    if (paymentMode === "Prepaid") {
-      return rentMonth === dashMonth && rentYear === dashYear;
-    } else {
-      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
-      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
-      return rMoment.add(1, "month").isSame(dMoment, 'month');
-    }
+    return rentMonth === dashMonth && rentYear === dashYear;
   };
 
   let filteredRents = allRents.filter(r => isForTargetMonth(r, monthName, yearInt));
@@ -835,9 +829,31 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
       .filter((flat) => flat.tenant)
       .map((flat) => flat.tenant._id);
 
+    // ✅ Parse Month/Year properly for filtering
+    let filterMonthName = null;
+    let filterYear = null;
+
+    if (month) {
+      const monthNum = parseInt(month, 10);
+      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        filterMonthName = MONTH_NAMES[monthNum - 1];
+      } else {
+        filterMonthName = MONTH_NAMES.find(m => m.toLowerCase() === month.toLowerCase());
+      }
+    }
+    if (year) {
+      filterYear = parseInt(year, 10);
+    }
+
     const rentMap = new Map();
     if (tenantIds.length) {
-      const rentRecords = await Rent.find({ tenant: { $in: tenantIds } })
+      const rentQuery = { tenant: { $in: tenantIds } };
+
+      // ✅ Apply Date Filter if provided
+      if (filterMonthName) rentQuery.month = filterMonthName;
+      if (filterYear) rentQuery.year = filterYear;
+
+      const rentRecords = await Rent.find(rentQuery)
         .sort({ createdAt: -1 })
         .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year rentStartDate")
         .lean();
@@ -1017,9 +1033,31 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
       .limit(perPage)
       .lean();
 
+    // ✅ Parse Month/Year properly for filtering
+    let filterMonthName = null;
+    let filterYear = null;
+
+    if (month) {
+      const monthNum = parseInt(month, 10);
+      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        filterMonthName = MONTH_NAMES[monthNum - 1];
+      } else {
+        filterMonthName = MONTH_NAMES.find(m => m.toLowerCase() === month.toLowerCase());
+      }
+    }
+    if (year) {
+      filterYear = parseInt(year, 10);
+    }
+
     const flatIds = flats.map((flat) => flat._id);
 
-    const rentRecords = await Rent.find({ flat: { $in: flatIds } })
+    const rentQuery = { flat: { $in: flatIds } };
+
+    // ✅ Apply Date Filter if provided
+    if (filterMonthName) rentQuery.month = filterMonthName;
+    if (filterYear) rentQuery.year = filterYear;
+
+    const rentRecords = await Rent.find(rentQuery)
       .sort({ createdAt: -1 })
       .select("flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year rentStartDate")
       .lean();
