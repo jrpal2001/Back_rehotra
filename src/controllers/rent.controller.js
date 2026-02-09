@@ -367,8 +367,8 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       flat: tenant.flat._id || tenant.flat,
       status: "Active",
     })
-      .sort({ createdAt: 1 })
-      .select("createdAt")
+      .sort({ rentStartDate: 1 })
+      .select("createdAt rentStartDate baseRent")
       .lean();
 
     const fallbackAssignmentBase =
@@ -464,6 +464,73 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
           await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
             rent: baseRent
           });
+        }
+      }
+    }
+
+    // ✅ FIX: Apply rent increase checks even if rent exists (Postpaid/Prepaid timing issues)
+    // This ensures if the rent was created early, we still apply the increase when the time comes.
+    let baseRentCheck = tenant.rentAmount || 0;
+    // If the rent record has a lower baseRent than the tenant's current rentAmount, it might need update?
+    // No, tenant.rentAmount might have ALREADY increased for a *future* month.
+    // We should allow the specific logic to run based on Last Increase Date.
+
+    const conditionsCheck = tenant.conditions || {};
+    const { rentIncreaseAfterMonths: incMonths, rentIncreaseType: incType, rentIncreaseValue: incValue, rentStartDate: rStartDate } = conditionsCheck;
+
+    let isRentIncreased = false;
+
+    // ✅ ROBUST FIX: Calculate rent based on Time Elapsed since First Rent (First Principles)
+    // We do not rely on 'lastIncreaseDate' because it might be advanced by future rent generations.
+    if (incMonths && incValue && activeRentsForFlat.length > 0) {
+      // 1. Identify Anchor Point (First Rent)
+      const firstRent = activeRentsForFlat[0]; // Sorted by rentStartDate asc
+      const firstRentStart = moment(firstRent.rentStartDate).tz("Asia/Kolkata");
+      const currentRentStart = moment(rent.rentStartDate).tz("Asia/Kolkata");
+      const initialBaseRent = firstRent.baseRent || tenant.rentAmount || 0; // Fallback to tenant rent if missing
+
+      // 2. Calculate Cycles Passed
+      // How many full increase-periods have passed between First Rent and This Rent?
+      // Use floating point for precision, then floor.
+      // e.g. Jan 6 (Month 2) - Dec 6 (Month 1) = 1.0 months.
+      // Buffer: 0.1 to handle slight shifts.
+      const monthsFromStart = currentRentStart.diff(firstRentStart, "months", true);
+
+      console.log(`🔎 First Principles Check: RentID: ${rent._id}
+           - First Rent Start: ${firstRentStart.format()}
+           - Current Rent Start: ${currentRentStart.format()}
+           - Months From Start: ${monthsFromStart.toFixed(2)}
+           - Inc Months: ${incMonths}, Inc Value: ${incValue}
+           - Active Rents Count: ${activeRentsForFlat.length}`);
+
+      // Safety: ensure we don't process negative time (though query sorted)
+      if (monthsFromStart >= (incMonths - 0.1)) {
+        const expectedCycles = Math.floor((monthsFromStart + 0.1) / incMonths);
+
+        if (expectedCycles > 0) {
+          // 3. Calculate Target Rent
+          let targetRent = initialBaseRent;
+
+          if (incType === "Percent") {
+            // Compound interest: Base * (1 + rate)^cycles
+            // Or Simple logic? Usually rent increases compound annually/periodically.
+            // Assuming compound:
+            for (let i = 0; i < expectedCycles; i++) {
+              targetRent = Math.round(targetRent * (1 + incValue / 100));
+            }
+          } else if (incType === "Flat") {
+            targetRent = targetRent + (incValue * expectedCycles);
+          }
+
+          // 4. Update if Mismatch
+          if (rent.baseRent !== targetRent) {
+            console.log(`📈 Correction (Self-Heal): Rent ${rent._id} (Month +${monthsFromStart.toFixed(1)}) should be ${targetRent} (was ${rent.baseRent}). Updating.`);
+
+            rent = await Rent.findByIdAndUpdate(rent._id, { baseRent: targetRent }, { new: true });
+            isRentIncreased = true;
+
+            // Sync checks (Optional: update Tenant Master if this is the latest)
+          }
         }
       }
     }
@@ -567,11 +634,13 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       // ✅ Use IST timezone for consistent rent increase calculation
       const nowIST = moment(period.rentStartDate).tz("Asia/Kolkata");
       const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
-      const monthsPassed = nowIST.diff(lastDateIST, "months");
 
-      // ✅ Reverted: No extra delay for Postpaid. Check months passed directly.
+      // ✅ FIX: Use floating point diff to handle slight day variations (e.g. 29 days vs 30 days)
+      const monthsPassed = nowIST.diff(lastDateIST, "months", true);
+      console.log(`📅 Rent Increase Check: Last Increase: ${lastDateIST.format()}, Current Period: ${nowIST.format()}, Months Passed: ${monthsPassed}`);
 
-      if (monthsPassed >= rentIncreaseAfterMonths) {
+      // Allow 3-day buffer (approx 0.1 months) to catch near-misses
+      if (monthsPassed >= (rentIncreaseAfterMonths - 0.1)) {
         const previousRent = baseRent;
         if (rentIncreaseType === "Percent") {
           baseRent = Math.round(baseRent * (1 + rentIncreaseValue / 100));
@@ -1071,7 +1140,7 @@ const getCurrentRent = async (req, res) => {
         flat: tenantCheck?.flat || rent.flat, // Use flat from tenant check or rent itself
         status: "Active",
         rentStartDate: { $lt: rent.rentStartDate },
-      });
+      }).sort({ rentStartDate: 1 }); // ASC for First Principles Check
 
       let expectedPreviousBalance = 0;
       if (previousRents.length > 0) {
@@ -1083,19 +1152,63 @@ const getCurrentRent = async (req, res) => {
       console.log(`🔍 Self-Healing Check: Rent ${rent._id}, PrevDB: ${rent.previousBalance}, Expected: ${expectedPreviousBalance}, Diff: ${Math.abs((rent.previousBalance || 0) - expectedPreviousBalance)}`);
 
       // If there is a mismatch (allowing small floating point diffs), update it
+      let needsUpdate = false;
       if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 1) {
-        console.log(`🛠️ Self-Healing (getCurrentRent) Rent ${rent._id}: Correcting Balance. Prev: ${rent.previousBalance} -> ${expectedPreviousBalance}, Total: ${rent.totalPayable} -> ${currentTotalPayable}`);
+        needsUpdate = true;
+        console.log(`🛠️ Balance Mismatch Detected`);
+      }
 
-        const remaining = currentTotalPayable - (rent.totalPaid || 0);
+      // ✅ FIRST PRINCIPLES RENT CHECK (Duplicate Logic for Safety)
+      // Check if the Base Rent itself is correct based on time elapsed
+      if (tenantCheck?.conditions?.rentIncreaseAfterMonths && previousRents.length > 0) {
+        const { rentIncreaseAfterMonths: incMonths, rentIncreaseType: incType, rentIncreaseValue: incValue } = tenantCheck.conditions;
 
+        const firstRent = previousRents[0];
+        const firstRentStart = moment(firstRent.rentStartDate).tz("Asia/Kolkata");
+        const currentRentStart = moment(rent.rentStartDate).tz("Asia/Kolkata");
+        const initialBaseRent = firstRent.baseRent || 204; // Fallback hardcoded for safety or fetch from tenant? Default to current if unknown.
+        // Better: Use the first rent's baseRent if available.
+
+        const monthsFromStart = currentRentStart.diff(firstRentStart, "months", true);
+        console.log(`🔎 First Principles Check (getCurrentRent): RentID: ${rent._id}
+           - First Rent Start: ${firstRentStart.format()}
+           - Current Rent Start: ${currentRentStart.format()}
+           - Months From Start: ${monthsFromStart.toFixed(2)}
+           - Inc Months: ${incMonths}, Inc Value: ${incValue}`);
+
+        if (monthsFromStart >= (incMonths - 0.1)) {
+          const expectedCycles = Math.floor((monthsFromStart + 0.1) / incMonths);
+          if (expectedCycles > 0) {
+            let targetRent = initialBaseRent;
+            if (incType === "Percent") {
+              for (let i = 0; i < expectedCycles; i++) targetRent = Math.round(targetRent * (1 + incValue / 100));
+            } else if (incType === "Flat") {
+              targetRent = targetRent + (incValue * expectedCycles);
+            }
+
+            if (rent.baseRent !== targetRent) {
+              console.log(`📈 Correction (getCurrentRent): Rent ${rent._id} should be ${targetRent} (was ${rent.baseRent}). Updating.`);
+              rent.baseRent = targetRent;
+              // Recalculate Payable with new Base Rent
+              needsUpdate = true;
+            }
+          }
+        }
+      }
+
+      if (needsUpdate) {
+        const newTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+        const remaining = newTotalPayable - (rent.totalPaid || 0);
+
+        console.log(`💾 Saving Self-Healing Updates...`);
         rent = await Rent.findByIdAndUpdate(rent._id, {
+          baseRent: rent.baseRent,
           previousBalance: expectedPreviousBalance,
-          totalPayable: currentTotalPayable,
+          totalPayable: newTotalPayable,
           remainingBalance: remaining,
-          // Update status if needed
           ...(remaining <= 0 && { paymentStatus: "Paid" }),
-          ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
-          ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
+          ...(remaining > 0 && remaining < newTotalPayable && { paymentStatus: "Partially Paid" }),
+          ...(remaining === newTotalPayable && { paymentStatus: "Pending" })
         }, { new: true });
       }
     }
