@@ -195,6 +195,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       flatId: r.flat?._id,
       flatNumber: safe(r.flat?.flatNumber),
       flatType: safe(r.flat?.flatType), // ✅ Added flatType
+      ...(r.flat?.flatType?.includes("BHK") && { layoutDetails: r.flat?.layoutDetails || null }), // ✅ Added layoutDetails if BHK
       floorNumber: safe(r.flat?.floorNumber, 0), // ✅ Added floorNumber
       floorLabel: safe(floorMeta?.floorLabel || r.flat?.floorLabel), // ✅ Added floorLabel
       buildingName: safe(r.flat?.building?.buildingName),

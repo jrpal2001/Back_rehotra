@@ -469,6 +469,39 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     }
 
     // ✅ Return existing rent after updates
+    // 🛠️ SELF-HEALING: Check if previousBalance is consistent
+    const actualLastRent = await Rent.findOne({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+      rentStartDate: { $lt: rent.rentStartDate },
+    }).sort({ rentStartDate: -1 });
+
+    let expectedPreviousBalance = 0;
+    if (actualLastRent) {
+      const lastRemaining = (actualLastRent.totalPayable || 0) - (actualLastRent.totalPaid || 0);
+      if (lastRemaining > 0) expectedPreviousBalance = lastRemaining;
+    }
+
+    const currentTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+
+    // If there is a mismatch (allowing small floating point diffs), update it
+    if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 1) {
+      console.log(`🛠️ Self-Healing Rent ${rent._id}: Correcting Balance. Prev: ${rent.previousBalance} -> ${expectedPreviousBalance}, Total: ${rent.totalPayable} -> ${currentTotalPayable}`);
+
+      const remaining = currentTotalPayable - (rent.totalPaid || 0);
+
+      rent = await Rent.findByIdAndUpdate(rent._id, {
+        previousBalance: expectedPreviousBalance,
+        totalPayable: currentTotalPayable,
+        remainingBalance: remaining,
+        // Update status if needed
+        ...(remaining <= 0 && { paymentStatus: "Paid" }),
+        ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
+        ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
+      }, { new: true });
+    }
+
     return rent;
   }
 
@@ -599,7 +632,41 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
   });
 
   if (existingRentCheck) {
-    console.log(`⚠️ Rent already exists for this period, returning existing: ${existingRentCheck._id}`);
+    console.log(`⚠️ Rent already exists for this period: ${existingRentCheck._id}`);
+
+    // 🛠️ SELF-HEALING: Check if previousBalance is consistent
+    // Calculate Arrears (Sum of remainingBalance of ALL prior active rents for this tenant/flat)
+    const previousRents = await Rent.find({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+      rentStartDate: { $lt: existingRentCheck.rentStartDate },
+    });
+
+    let expectedPreviousBalance = 0;
+    if (previousRents.length > 0) {
+      expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
+    }
+
+    const currentTotalPayable = (existingRentCheck.baseRent || 0) + expectedPreviousBalance + (existingRentCheck.maintenanceCharges || 0) + (existingRentCheck.expenses || 0);
+
+    // If there is a mismatch (allowing small floating point diffs), update it
+    if (Math.abs((existingRentCheck.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((existingRentCheck.totalPayable || 0) - currentTotalPayable) > 1) {
+      console.log(`🛠️ Self-Healing Existing Rent ${existingRentCheck._id}: Correcting Balance. Prev: ${existingRentCheck.previousBalance} -> ${expectedPreviousBalance}, Total: ${existingRentCheck.totalPayable} -> ${currentTotalPayable}`);
+
+      const remaining = currentTotalPayable - (existingRentCheck.totalPaid || 0);
+
+      existingRentCheck = await Rent.findByIdAndUpdate(existingRentCheck._id, {
+        previousBalance: expectedPreviousBalance,
+        totalPayable: currentTotalPayable,
+        remainingBalance: remaining,
+        // Update status if needed
+        ...(remaining <= 0 && { paymentStatus: "Paid" }),
+        ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
+        ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
+      }, { new: true });
+    }
+
     return existingRentCheck;
   }
 
@@ -996,6 +1063,43 @@ const getCurrentRent = async (req, res) => {
       rent = await ensureCurrentRent(tenantId, new Date());
     }
 
+    if (rent) {
+      // 🛠️ SELF-HEALING (Response Level): Check if previousBalance is consistent
+      // Calculate Arrears (Sum of remainingBalance of ALL prior active rents for this tenant/flat)
+      const previousRents = await Rent.find({
+        tenant: tenantId,
+        flat: tenantCheck?.flat || rent.flat, // Use flat from tenant check or rent itself
+        status: "Active",
+        rentStartDate: { $lt: rent.rentStartDate },
+      });
+
+      let expectedPreviousBalance = 0;
+      if (previousRents.length > 0) {
+        expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
+      }
+
+      const currentTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+
+      console.log(`🔍 Self-Healing Check: Rent ${rent._id}, PrevDB: ${rent.previousBalance}, Expected: ${expectedPreviousBalance}, Diff: ${Math.abs((rent.previousBalance || 0) - expectedPreviousBalance)}`);
+
+      // If there is a mismatch (allowing small floating point diffs), update it
+      if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 1) {
+        console.log(`🛠️ Self-Healing (getCurrentRent) Rent ${rent._id}: Correcting Balance. Prev: ${rent.previousBalance} -> ${expectedPreviousBalance}, Total: ${rent.totalPayable} -> ${currentTotalPayable}`);
+
+        const remaining = currentTotalPayable - (rent.totalPaid || 0);
+
+        rent = await Rent.findByIdAndUpdate(rent._id, {
+          previousBalance: expectedPreviousBalance,
+          totalPayable: currentTotalPayable,
+          remainingBalance: remaining,
+          // Update status if needed
+          ...(remaining <= 0 && { paymentStatus: "Paid" }),
+          ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
+          ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
+        }, { new: true });
+      }
+    }
+
     // 2. Fetch full details for calculation (Payment History & Other Rents)
     // We need all rent records to calculate dynamic arrears and carry forward
     const rentRecords = await Rent.find({ tenant: tenantId })
@@ -1040,8 +1144,14 @@ const getCurrentRent = async (req, res) => {
     // ============================================================
 
     // 1. Calculate Previous Arrears (Sum remainingBalance of OTHER Active rents)
+    // ✅ CRITICAL FIX: Only include rents that started BEFORE the current rent
     const previousArrears = rentRecords
-      .filter(r => r.status === "Active" && r._id.toString() !== rent._id.toString())
+      .filter(r => {
+        if (r.status !== "Active") return false;
+        if (r._id.toString() === rent._id.toString()) return false;
+        // Strict date check: Arrears come from PAST rents only
+        return new Date(r.rentStartDate) < new Date(rent.rentStartDate);
+      })
       .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
 
     // 2. Calculate Available Advance (Carry Forward)
