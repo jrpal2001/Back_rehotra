@@ -44,9 +44,13 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
   const user = req.user;
   const { search = "", page = 1, limit = 10, month, year } = req.query;
 
-  if (!user || user.role !== "Owner") {
-    throw new ApiError(403, "Only owners can access this data");
+  // ✅ Allow Owner OR Manager
+  if (!user || (user.role !== "Owner" && user.role !== "Manager")) {
+    throw new ApiError(403, "Only owners or managers can access this data");
   }
+
+  // Determine ownerId and scope
+  const ownerId = user.role === "Owner" ? user._id : user.owner;
 
   // Parse Month/Year
   const now = new Date();
@@ -84,13 +88,18 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
 
   // Fetch candidate rents
   let query = {
-    owner: user._id,
+    owner: ownerId,
     $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
     $or: [
       { status: "Active" },
       { status: { $exists: false } },
     ],
   };
+
+  // 🔒 If Manager, restrict to managed flats
+  if (user.role === "Manager") {
+    query.flat = { $in: user.managedFlats || [] };
+  }
 
   const allRents = await Rent.find(query)
     .populate({

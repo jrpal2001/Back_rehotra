@@ -2651,6 +2651,7 @@ const createServices = asyncHandler(async (req, res) => {
     // --------------------------------------------
     // Create Service Provider
     // --------------------------------------------
+
     const newService = await Service.create({
       createdBy: user._id,  // ✅ Added to track who created this service provider
       fullName,
@@ -2671,9 +2672,36 @@ const createServices = asyncHandler(async (req, res) => {
       workingHours: formattedWorkingHours, // <-- updated
       serviceAreaAvailability,
       serviceRangeKm,
-      location,
+      serviceRangeKm,
+      location: (() => {
+        // 🌍 Normalize Location to GeoJSON Point
+        let lat, lon;
+
+        if (Array.isArray(location) && location.length === 2) {
+          [lon, lat] = location;
+        } else if (location && typeof location === "object") {
+          if (Array.isArray(location.coordinates) && location.coordinates.length === 2) {
+            [lon, lat] = location.coordinates;
+          } else {
+            lat = location.latitude || location.lat;
+            lon = location.longitude || location.lng || location.lon;
+          }
+        }
+
+        // Validate coordinates
+        if (!lat || !lon || isNaN(lat) || isNaN(lon)) {
+          throw new Error("Invalid location coordinates. Please provide valid latitude and longitude.");
+        }
+
+        return {
+          type: "Point",
+          coordinates: [Number(lon), Number(lat)], // [longitude, latitude]
+        };
+      })(),
       isVerified: user.role.toLowerCase() === "admin",
     });
+
+    console.log("✅ Service Created Successfully:", newService._id, "Location:", newService.location);
 
     return res.status(201).json(
       ApiResponse.success(
