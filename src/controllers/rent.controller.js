@@ -8,6 +8,7 @@ import BuildingModel from "../models/Building.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import { notifyRentPaymentReceived } from "../services/notification.service.js";
 import { formatDateCorrectlyIST } from "../utils/dateUtils.js";
+import { generateReceiptNumber } from "../utils/receiptGenerator.js"; // 🧾 Import Generator
 
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
@@ -40,7 +41,7 @@ function makePrepaidPeriod(tenant, baseDate = new Date()) {
     "YYYY-MM-DD",
     "Asia/Kolkata"
   ).startOf("day");
-  
+
   const baseIST = moment(baseDate).tz("Asia/Kolkata");
 
   // Detect if original date was on the LAST day of its month
@@ -76,7 +77,7 @@ function makePrepaidPeriod(tenant, baseDate = new Date()) {
     // ✅ Period end: Same day next month minus 1 day (inclusive end)
     // Example: Jan 7 → Feb 6 (inclusive), stored as Feb 6 23:59:59.999 IST
     const periodEnd = calculatePeriodStart(1).clone().subtract(1, "day").endOf("day");
-    
+
     // Due date: paidDateForEveryMonth of the SAME month as period start
     const daysInMonth = periodStart.daysInMonth();
     const actualDueDay = Math.min(paidDateForEveryMonth, daysInMonth);
@@ -131,7 +132,7 @@ function makePostpaidPeriod(tenant, baseDate = new Date()) {
     "YYYY-MM-DD",
     "Asia/Kolkata"
   ).startOf("day");
-  
+
   const baseIST = moment(baseDate).tz("Asia/Kolkata");
 
   // Detect if original date was on the LAST day of its month
@@ -167,7 +168,7 @@ function makePostpaidPeriod(tenant, baseDate = new Date()) {
     // ✅ Period end: Same day next month minus 1 day (inclusive end)
     // Example: Jan 7 → Feb 6 (inclusive), stored as Feb 6 23:59:59.999 IST
     const periodEnd = calculatePeriodStart(1).clone().subtract(1, "day").endOf("day");
-    
+
     // Due date: paidDateForEveryMonth of the NEXT month after period start
     const dueMonth = periodStart.clone().add(1, "month");
     const daysInDueMonth = dueMonth.daysInMonth();
@@ -217,7 +218,7 @@ function makePostpaidPeriod(tenant, baseDate = new Date()) {
  */
 export function makePeriod(tenant, baseDate = new Date()) {
   const mode = tenant?.conditions?.paymentMode || "Postpaid";
-  
+
   if (mode === "Prepaid") {
     return makePrepaidPeriod(tenant, baseDate);
   } else {
@@ -241,6 +242,47 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
   }
 
   const period = makePeriod(tenant, baseDate);
+
+  // ✅ FIX: Recursive Backfill Check
+  // If there's a gap between last rent (or move-in) and this target period, fill it first.
+  const lastRentCheck = await Rent.findOne({
+    tenant: tenant._id,
+    flat: tenant.flat._id || tenant.flat,
+    status: "Active"
+  }).sort({ rentStartDate: -1 });
+
+  let expectedStart;
+  if (lastRentCheck) {
+    expectedStart = moment(lastRentCheck.rentEndDate).add(1, 'day').startOf('day');
+  } else {
+    const moveIn = moment(tenant.conditions?.rentStartDate || tenant.conditions?.moveInDate || tenant.leaseStart).startOf('day');
+    expectedStart = moveIn;
+  }
+
+  const targetStart = moment(period.rentStartDate).startOf('day');
+
+  // If expected start is > 20 days before target start (allowing flexible buffer for minor deviations)
+  // We assume a missing month exists.
+  while (expectedStart.isValid() && targetStart.isValid() && expectedStart.isBefore(targetStart.clone().subtract(20, 'days'))) {
+    console.log(`🔄 Backfill: Gap detected. Expected: ${expectedStart.format()}, Target: ${targetStart.format()}. Backfilling...`);
+
+    // Recursive call to create the missed rent
+    await ensureCurrentRent(tenantId, expectedStart.toDate());
+
+    // 🔄 REFRESH Check after creation to advance the loop
+    const refreshedLastRequest = await Rent.findOne({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active"
+    }).sort({ rentStartDate: -1 });
+
+    if (refreshedLastRequest) {
+      expectedStart = moment(refreshedLastRequest.rentEndDate).add(1, 'day').startOf('day');
+    } else {
+      // Should not happen if create succeeded, but break safety
+      break;
+    }
+  }
 
   // ✅ FIX: Find rent by overlapping date range to prevent duplicates
   // Check if any existing rent period overlaps with the calculated period
@@ -388,10 +430,9 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       const lastDate = lastIncreaseDate || rentStartDate;
       if (lastDate) {
         // ✅ Use IST timezone for consistent rent increase calculation
-        const nowIST = moment().tz("Asia/Kolkata");
+        const nowIST = moment(period.rentStartDate).tz("Asia/Kolkata");
         const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
         const monthsPassed = nowIST.diff(lastDateIST, "months");
-        console.log(`📅 Rent increase check: ${monthsPassed} months passed, need ${rentIncreaseAfterMonths}`);
 
         if (monthsPassed >= rentIncreaseAfterMonths) {
           const previousRent = baseRent;
@@ -406,7 +447,7 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
           await Tenant.findByIdAndUpdate(tenant._id, {
             $set: {
               rentAmount: baseRent,
-              "conditions.lastIncreaseDate": new Date(),
+              "conditions.lastIncreaseDate": period.rentStartDate,
             },
             $push: {
               rentIncreaseHistory: {
@@ -415,8 +456,13 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
                 increaseType: rentIncreaseType,
                 increaseValue: rentIncreaseValue,
                 increasedOn: new Date(),
+                effectiveDate: period.rentStartDate
               },
             },
+          });
+
+          await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
+            rent: baseRent
           });
         }
       }
@@ -486,10 +532,11 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     const lastDate = lastIncreaseDate || rentStartDate;
     if (lastDate) {
       // ✅ Use IST timezone for consistent rent increase calculation
-      const nowIST = moment().tz("Asia/Kolkata");
+      const nowIST = moment(period.rentStartDate).tz("Asia/Kolkata");
       const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
       const monthsPassed = nowIST.diff(lastDateIST, "months");
-      console.log(`📅 Rent increase check: ${monthsPassed} months passed, need ${rentIncreaseAfterMonths}`);
+
+      // ✅ Reverted: No extra delay for Postpaid. Check months passed directly.
 
       if (monthsPassed >= rentIncreaseAfterMonths) {
         const previousRent = baseRent;
@@ -504,7 +551,8 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
         await Tenant.findByIdAndUpdate(tenant._id, {
           $set: {
             rentAmount: baseRent,
-            "conditions.lastIncreaseDate": new Date(),
+            // Use the effective date of increase (period start), not execution time
+            "conditions.lastIncreaseDate": period.rentStartDate,
           },
           $push: {
             rentIncreaseHistory: {
@@ -512,10 +560,17 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
               newRent: baseRent,
               increaseType: rentIncreaseType,
               increaseValue: rentIncreaseValue,
-              increasedOn: new Date(),
+              increasedOn: new Date(), // Audit trail: when did we run this?
+              effectiveDate: period.rentStartDate // Historical record
             },
           },
         });
+
+        // ✅ SYNC: Update Flat Master Rent to match the new market rate (Persist Increase)
+        await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
+          rent: baseRent
+        });
+        console.log(`🏠 Flat master rent updated to ₹${baseRent}`);
       }
     }
   }
@@ -675,6 +730,9 @@ const addPayment = async (req, res) => {
       return res.status(403).json(ApiResponse.error("Not authorized"));
     }
 
+    // 🧾 Generate Receipt Number
+    const receiptNumber = await generateReceiptNumber(rent.owner, "RNT", paymentDate || new Date());
+
     // Create payment - the Payment.pre('save') hook will update rent totals
     const payment = await Payment.create({
       rent: rent._id,
@@ -689,6 +747,7 @@ const addPayment = async (req, res) => {
       transactionId: transactionId || null,
       remarks: remarks || "",
       receivedBy: isOwner ? "Owner" : "Manager",
+      receiptNumber, // ✅ Save receipt number
     });
 
     // Note: We removed the duplicate rent update logic here.
@@ -903,8 +962,39 @@ const getCurrentRent = async (req, res) => {
   try {
     const { tenantId } = req.params;
 
-    // 1. Ensure rent exists
-    const rent = await ensureCurrentRent(tenantId, new Date());
+    // 1. Ensure current rent exists (and trigger backfill recursive logic)
+    // This makes sure all historical rents are created up to "now"
+    await ensureCurrentRent(tenantId, new Date());
+
+    // ✅ FIX: For Postpaid tenants, check for unpaid previous rents first
+    // Return oldest unpaid rent before creating/returning current period rent
+    const tenantCheck = await Tenant.findById(tenantId).select("conditions flat").lean();
+    const paymentMode = tenantCheck?.conditions?.paymentMode || "Postpaid";
+
+    let rent;
+
+    if (paymentMode === "Postpaid" && tenantCheck?.flat) {
+      // Check for any unpaid Active rent (oldest first)
+      // ✅ Postpaid: Show LATEST COMPLETED rent (Active & Ended)
+      const now = new Date();
+      const latestCompletedRent = await Rent.findOne({
+        tenant: tenantId,
+        flat: tenantCheck.flat,
+        status: "Active",
+        rentEndDate: { $lt: now } // Only past periods
+      }).sort({ rentStartDate: -1 }); // Newest first
+
+      if (latestCompletedRent) {
+        // Found a completed rent (cumulative bill)
+        rent = latestCompletedRent;
+      } else {
+        // Fallback
+        rent = await ensureCurrentRent(tenantId, new Date());
+      }
+    } else {
+      // Prepaid or no flat - use normal logic
+      rent = await ensureCurrentRent(tenantId, new Date());
+    }
 
     // 2. Fetch full details for calculation (Payment History & Other Rents)
     // We need all rent records to calculate dynamic arrears and carry forward
@@ -922,7 +1012,8 @@ const getCurrentRent = async (req, res) => {
       .populate("building", "buildingName")
       .populate("manager", "fullName phone rehotraID");
 
-    const paymentMode = tenant?.conditions?.paymentMode || "Postpaid";
+
+    // paymentMode already declared above at line 909
     const now = new Date();
     const dueDate = new Date(populated.rentDueDate);
     // ✅ Compare dates only (ignore time) - rent shows from START of due date (00:00 AM)
@@ -986,7 +1077,11 @@ const getCurrentRent = async (req, res) => {
     // ✅ CONSOLIDATED: carryForwardBalance is now shown as NEGATIVE previousBalance
     // - Positive previousBalance: Amount owed from previous months
     // - Negative previousBalance: Credit/overpayment (e.g., -750 means ₹750 credit)
-    const rawPreviousBalance = rentData.previousBalance || 0;
+
+    // 🔥 FIX: Use dynamically calculated previousArrears instead of stored rentData.previousBalance
+    // This ensures that if a past rent was updated (e.g. backdated expense added), the current bill reflects the new arrears immediately.
+    const rawPreviousBalance = previousArrears;
+
     // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
     // If overpaid, this will be negative (credit)
     const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
@@ -1026,7 +1121,7 @@ const getCurrentRent = async (req, res) => {
 
     // 6. Security Deposit info
     // ✅ Logic Update: Hide security deposit amount if rent is hidden
-    const securityDepositRemaining = shouldHideRent ? 0 : (tenant?.securityDeposit?.remainingDeposit || 0);
+    const securityDepositRemaining = tenant?.securityDeposit?.remainingDeposit || 0;
     rentData.securityDepositRemaining = securityDepositRemaining;
     rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositRemaining;
     rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositRemaining;
@@ -1052,8 +1147,8 @@ const getCurrentRent = async (req, res) => {
 
     const currentAssignmentStart = activeRentsForFlat.length
       ? activeRentsForFlat
-          .map((r) => r.createdAt || new Date(0))
-          .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0))
+        .map((r) => r.createdAt || new Date(0))
+        .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0))
       : fallbackAssignmentBase;
 
     // Helper to fetch expenses for a date range (filtered by current assignment)
@@ -1130,8 +1225,8 @@ const getCurrentRent = async (req, res) => {
         rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
       }
 
-      // ✅ RE-APPLY Logic Update: If Rent is Hidden, do NOT add Security Deposit
-      const securityDepositToAdd = shouldHideRent ? 0 : (rentData.securityDepositRemaining || 0);
+      // ✅ RE-APPLY Logic Update: If Rent is Hidden, DO allow Security Deposit
+      const securityDepositToAdd = rentData.securityDepositRemaining || 0;
 
       rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositToAdd;
       rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositToAdd;

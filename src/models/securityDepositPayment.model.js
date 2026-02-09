@@ -27,6 +27,7 @@ const securityDepositPaymentSchema = new Schema(
             required: true,
         },
         transactionId: { type: String, default: null },
+        receiptNumber: { type: String, unique: true, sparse: true }, // 🧾 REC-OWN001-SDP-202502-14-0003
         remarks: { type: String, trim: true },
 
         // 🧾 Tracking

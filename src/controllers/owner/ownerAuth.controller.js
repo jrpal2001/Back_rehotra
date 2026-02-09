@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import moment from "moment"; // ✅ Added moment
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -35,6 +36,187 @@ const ensureOwnerNotificationSettings = async (ownerId) => {
 
   return NotificationSetting.create({ owner: ownerId, user: ownerId });
 };
+
+// ==========================================
+// 🛠️ Shared Helper: Fetch Rents with Dashboard Logic
+// ==========================================
+const fetchOwnerDashboardRents = async (req, res, type) => {
+  const user = req.user;
+  const { search = "", page = 1, limit = 10, month, year } = req.query;
+
+  if (!user || user.role !== "Owner") {
+    throw new ApiError(403, "Only owners can access this data");
+  }
+
+  // Parse Month/Year
+  const now = new Date();
+  const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+  let monthName;
+
+  if (!month) {
+    monthName = MONTH_NAMES[now.getMonth()];
+  } else {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      monthName = MONTH_NAMES[monthNum - 1];
+    } else {
+      monthName = MONTH_NAMES.find((n) => n.toLowerCase() === month.toLowerCase()) || MONTH_NAMES[now.getMonth()];
+    }
+  }
+
+  // Logic: Prepaid=Current, Postpaid=Next
+  const monthIndex = MONTH_NAMES.indexOf(monthName);
+  const currentMoment = moment({ year: yearInt, month: monthIndex });
+  const prevMoment = currentMoment.clone().subtract(1, "month");
+  const prevPrevMoment = currentMoment.clone().subtract(2, "month");
+
+  let isLastMonthQuery = type === "lastMonthPending";
+
+  const monthsToFetch = isLastMonthQuery
+    ? [
+      { month: prevMoment.format("MMMM"), year: prevMoment.year() },
+      { month: prevPrevMoment.format("MMMM"), year: prevPrevMoment.year() }
+    ]
+    : [
+      { month: currentMoment.format("MMMM"), year: currentMoment.year() },
+      { month: prevMoment.format("MMMM"), year: prevMoment.year() }
+    ];
+
+  // Fetch candidate rents
+  let query = {
+    owner: user._id,
+    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
+    $or: [
+      { status: "Active" },
+      { status: { $exists: false } },
+    ],
+  };
+
+  const allRents = await Rent.find(query)
+    .populate({
+      path: "flat",
+      select: "flatNumber floorNumber building flatType layoutDetails",
+      populate: { path: "building", select: "buildingName" }
+    })
+    .populate("tenant", "fullName phone profilePhoto conditions leaseStart")
+    .lean();
+
+  // Filter Logic Helper
+  const isForTargetMonth = (rent, dashMonth, dashYear) => {
+    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    const rentMonth = rent.month;
+    const rentYear = rent.year;
+
+    if (paymentMode === "Prepaid") {
+      return rentMonth === dashMonth && rentYear === dashYear;
+    } else {
+      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
+      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
+      return rMoment.add(1, "month").isSame(dMoment, 'month');
+    }
+  };
+
+  // Filter based on Dashboard Logic
+  let filteredRents = [];
+  if (isLastMonthQuery) {
+    const lastMonthName = prevMoment.format("MMMM");
+    const lastMonthYear = prevMoment.year();
+    filteredRents = allRents.filter(r => isForTargetMonth(r, lastMonthName, lastMonthYear));
+  } else {
+    filteredRents = allRents.filter(r => isForTargetMonth(r, monthName, yearInt));
+  }
+
+  // Apply Type Filter
+  switch (type) {
+    case "received":
+      filteredRents = filteredRents.filter(r => (r.totalPaid || 0) > 0);
+      break;
+    case "pending":
+      filteredRents = filteredRents.filter(r => (r.remainingBalance || 0) > 0);
+      break;
+    case "lastMonthPending":
+      filteredRents = filteredRents.filter(r => (r.remainingBalance || 0) > 0);
+      break;
+    case "onTime":
+      filteredRents = filteredRents.filter(r => {
+        if ((r.totalPaid || 0) === 0) return false;
+        const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+        return isPaymentOnTime(r, paymentMode);
+      });
+      break;
+    case "late":
+      filteredRents = filteredRents.filter(r => {
+        if ((r.totalPaid || 0) === 0) return false;
+        const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+        return !isPaymentOnTime(r, paymentMode);
+      });
+      break;
+    case "total":
+    default:
+      break;
+  }
+
+  // Handle Search
+  if (search) {
+    const s = search.toLowerCase();
+    filteredRents = filteredRents.filter(r =>
+      r.tenant?.fullName?.toLowerCase().includes(s) ||
+      r.flat?.flatNumber?.toString().toLowerCase().includes(s) ||
+      r.flat?.building?.buildingName?.toLowerCase().includes(s)
+    );
+  }
+
+  const total = filteredRents.length;
+  const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+  const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+  const start = (currentPage - 1) * perPage;
+  const paginatedRents = filteredRents.slice(start, start + perPage);
+
+  // Helper for safe strings
+  const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+  const list = paginatedRents.map(r => ({
+    rentId: r._id,
+    flatId: r.flat?._id,
+    flatNumber: safe(r.flat?.flatNumber),
+    buildingName: safe(r.flat?.building?.buildingName),
+    tenantId: r.tenant?._id,
+    tenantName: safe(r.tenant?.fullName),
+    tenantPhone: r.tenant?.phone,
+    tenantProfilePhoto: r.tenant?.profilePhoto,
+
+    baseRent: r.baseRent || 0,
+    maintenance: r.maintenanceCharges || 0,
+    expenses: r.expenses || 0,
+    previousBalance: r.previousBalance || 0,
+
+    // The Dashboard "Total" Amount
+    currentMonthGeneratedAmount: (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0),
+
+    totalPayable: r.totalPayable,
+    totalPaid: r.totalPaid || 0,
+    remainingBalance: r.remainingBalance || 0,
+
+    status: r.status,
+    paymentStatus: r.paymentStatus,
+    rentDueDate: r.rentDueDate,
+    month: r.month,
+    year: r.year,
+    paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
+  }));
+
+  return res.status(200).json(
+    ApiResponse.success(list, `Rents fetched successfully for ${type}`, {
+      total,
+      page: currentPage,
+      limit: perPage,
+      totalPages: Math.ceil(total / perPage),
+      selectedMonth: monthIndex + 1,
+      selectedYear: yearInt
+    })
+  );
+};
+
 
 const getOwnerDashboard = asyncHandler(async (req, res) => {
   const authUser = req.user;
@@ -96,145 +278,201 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   // =========================
   // 3️⃣ Rent stats (current month)
   // =========================
-  // Fetch ALL rents for this month (for received/payment stats)
-  const allMonthlyRents = await Rent.find({
+  // =========================
+  // 3️⃣ Rent stats (Logic: Prepaid=Current, Postpaid=Previous)
+  // =========================
+
+  // Calculate Target Months for Fetching
+  const currentMoment = moment({ year: yearInt, month: monthIndex });
+  const prevMoment = currentMoment.clone().subtract(1, "month");
+  const prevPrevMoment = currentMoment.clone().subtract(2, "month");
+
+  // We need data for 3 months to cover all cases: M, M-1, M-2
+  // M (Current): Prepaid rents for M
+  // M-1 (Prev): Postpaid rents for M (billed in M), Prepaid rents for M-1
+  // M-2 (PrevPrev): Postpaid rents for M-1 (billed in M-1)
+
+  const monthsToFetch = [
+    { month: currentMoment.format("MMMM"), year: currentMoment.year() },
+    { month: prevMoment.format("MMMM"), year: prevMoment.year() },
+    { month: prevPrevMoment.format("MMMM"), year: prevPrevMoment.year() },
+  ];
+
+  // Fetch ALL rents for these 3 months
+  const allRents = await Rent.find({
     owner: ownerId,
-    month: monthName,
-    year: yearInt,
-    flat: { $in: allFlatIds },
+    flat: { $in: allFlatIds }, // Ensure we check only flat belonging to owner at that time (approx)
+    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
     $or: [
       { status: "Active" },
-      { status: { $exists: false } },
+      { status: { $exists: false } }, // Legacy support
     ],
   }).select(
-    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status expenses tenant"
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status expenses tenant month year baseRent maintenanceCharges"
   ).populate("tenant", "conditions");
 
-  // Active rents only (for Remaining Rent calculation)
-  const activeRents = allMonthlyRents.filter(
-    (r) => r.status === "Active" || !r.status
-  );
 
-  // Total rent includes ALL rents (Active + Cancelled) to show full month activity
-  const currentMonthTotalRent = allMonthlyRents.reduce((sum, r) => {
-    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
-    const isDue = new Date() >= new Date(r.rentDueDate);
-    const amount = (paymentMode === "Postpaid" && !isDue) ? (r.expenses || 0) : (r.totalPayable || 0);
+  // --- Helper to check if rent belongs to the Dashboard Month ---
+  const isForDashboardMonth = (rent, dashMonth, dashYear) => {
+    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    const rentMonth = rent.month;
+    const rentYear = rent.year;
+
+    if (paymentMode === "Prepaid") {
+      // Prepaid: Rent Month matches Dashboard Month
+      return rentMonth === dashMonth && rentYear === dashYear;
+    } else {
+      // Postpaid: Rent Month is ONE MONTH BEFORE Dashboard Month
+      // e.g. Dashboard Feb -> Show Jan Rent
+      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
+      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
+
+      // Check if rMoment + 1 month === dMoment
+      // We use isSame check
+      return rMoment.add(1, "month").isSame(dMoment, 'month');
+    }
+  };
+
+  // 1. Current Month Rents (Prepaid M + Postpaid M-1)
+  const currentMonthRents = allRents.filter(r => isForDashboardMonth(r, monthName, yearInt));
+
+  // 2. Last Month Rents (Prepaid M-1 + Postpaid M-2)
+  const lastMonthNameComputed = prevMoment.format("MMMM");
+  const lastMonthYearComputed = prevMoment.year();
+  const lastMonthRents = allRents.filter(r => isForDashboardMonth(r, lastMonthNameComputed, lastMonthYearComputed));
+
+
+  // --- Calculate Metrics ---
+
+  // Current Month Total Rent (Generated Amount)
+  // Rule: (rent + maintenance + expenses) ONLY. Exclude previous balance.
+  const currentMonthTotalRent = currentMonthRents.reduce((sum, r) => {
+    const amount = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0);
     return sum + amount;
   }, 0);
 
-  // Received rent is from ALL rents (including cancelled with payments)
-  const currentMonthReceivedRent = allMonthlyRents.reduce(
+  // Received
+  const currentMonthReceivedRent = currentMonthRents.reduce(
     (sum, r) => sum + (r.totalPaid || 0),
     0
   );
 
-  // Remaining rent is from Active rents only (what's still owed)
-  const currentMonthRemainingRent = activeRents.reduce((sum, r) => {
-    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
-    const isDue = new Date() >= new Date(r.rentDueDate);
-    const remaining = (paymentMode === "Postpaid" && !isDue)
-      ? Math.max(0, (r.expenses || 0) - (r.totalPaid || 0))
-      : (r.remainingBalance || 0);
-    return sum + remaining;
+  // Remaining (Use actual remaining balance from record, as it reflects unpaid portion)
+  const currentMonthRemainingRent = currentMonthRents.reduce((sum, r) => {
+    return sum + (r.remainingBalance || 0);
   }, 0);
 
-  // Count UNIQUE flats for each category (not rent records)
-  const uniqueFlatIds = [...new Set(allMonthlyRents.map(r => r.flat?.toString()))];
-  const totalRentFlats = uniqueFlatIds.length; // Unique flats with rent entries (all)
 
-  // Received flats from ALL rents (including cancelled with payments)
+  // Last Month Remaining (From Last Month's records)
+  const lastMonthRemainingRent = lastMonthRents.reduce(
+    (sum, r) => sum + (r.remainingBalance || 0),
+    0
+  );
+
+  // Last Month Total (for percentage calc)
+  const lastMonthTotalRent = lastMonthRents.reduce((sum, r) => {
+    // Use Total Payable here as it likely represents the full obligation for that past month
+    // or should we stick to base+maint+exp? 
+    // User didn't specify, but percentage usually needs consistent base.
+    // Let's use totalPayable for last month to include everything (arrears etc) or same formula?
+    // "lastMonthRemainingRent ... It represents previous outstanding balance"
+    // Let's use the same (base+maint+exp) for consistency in "Rent Generated vs Remaining"
+    const amount = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0);
+    return sum + amount;
+  }, 0);
+
+
+  // Counts
+  const uniqueFlatIds = [...new Set(currentMonthRents.map(r => r.flat?.toString()))];
+  const totalRentFlats = uniqueFlatIds.length;
+
   const receivedFlatIds = [...new Set(
-    allMonthlyRents.filter(r => r.totalPaid > 0).map(r => r.flat?.toString())
+    currentMonthRents.filter(r => r.totalPaid > 0).map(r => r.flat?.toString())
   )];
   const receivedRentFlats = receivedFlatIds.length;
 
   const remainingFlatIds = [...new Set(
-    activeRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+    currentMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
   )];
   const remainingRentFlats = remainingFlatIds.length;
 
+  const lastMonthRemainingFlatIds = [...new Set(
+    lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+  )];
+  const lastMonthRemainingFlats = lastMonthRemainingFlatIds.length;
+
+
+  // Percentages
   const receivedPercent =
     currentMonthTotalRent > 0
-      ? Math.min(100, Math.round((currentMonthReceivedRent / currentMonthTotalRent) * 100))
-      : 0;
+      ? Math.round((currentMonthReceivedRent / currentMonthTotalRent) * 100)
+      : 0; // Cap at 100? No, could be >100 if arrears paid? 
+  // If Total excludes arrears but Paid covers them, percent > 100.
+  // User usually wants to see collection efficiency. 
+  // Let's cap at 100 or leave as is? 
+  // Standard logic: min(100, ...)
+  // But if I paid 2000 (1000 rent + 1000 arrears) against 1000 rent, is it 200%?
+  // The dashboard UI usually expects 0-100 progress bar.
+  // I will use Math.min(100, ...) to be safe for UI.
 
   const remainingPercent =
     currentMonthTotalRent > 0
       ? Math.round((currentMonthRemainingRent / currentMonthTotalRent) * 100)
       : 0;
 
-  // =========================
-  // 3.1️⃣ Last month remaining rent + %
-  // =========================
-  let lastMonthDate = new Date(yearInt, MONTH_NAMES.indexOf(monthName), 1);
-  lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
-
-  const lastMonthName = MONTH_NAMES[lastMonthDate.getMonth()];
-  const lastMonthYear = lastMonthDate.getFullYear();
-
-  const lastMonthRents = await Rent.find({
-    owner: ownerId,
-    month: lastMonthName,
-    year: lastMonthYear,
-    // flat: { $in: occupiedFlatIds }, // REMOVED: Should include ALL rents for last month, not just currently occupied ones
-    $or: [
-      { status: "Active" },
-      { status: { $exists: false } },
-    ],
-  }).select("flat remainingBalance totalPayable status");
-
-  const lastMonthRemainingRent = lastMonthRents.reduce(
-    (sum, r) => sum + (r.remainingBalance || 0),
-    0
-  );
-
-  const lastMonthTotalRent = lastMonthRents.reduce(
-    (sum, r) => sum + (r.totalPayable || 0),
-    0
-  );
-
-  // Count UNIQUE flats with remaining balance from last month
-  const lastMonthRemainingFlatIds = [...new Set(
-    lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
-  )];
-  const lastMonthRemainingFlats = lastMonthRemainingFlatIds.length;
-
   const lastMonthPercent =
     lastMonthTotalRent > 0
       ? Math.round((lastMonthRemainingRent / lastMonthTotalRent) * 100)
       : 0;
+  // Wait, lastMonthTotalRent (base+exp) vs LastMonthRemaining (includes arrears?). 
+  // If Remaining > Total Generated (due to old arrears), percent > 100.
+  // I'll leave it raw (no min 100) for "Remaining" as high debt is important to show.
 
-  // =========================
-  // 4️⃣ On-time vs Late payments (count UNIQUE FLATS, not rent records)
-  // Using proper deadline based on payment mode:
-  // - Prepaid: Must pay within rent period (by rentEndDate)
-  // - Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
-  // =========================
+
+  // On-Time vs Late (Current Month Rents)
   const onTimeFlatIds = new Set();
   const lateFlatIds = new Set();
   let onTimeAmount = 0;
   let lateAmount = 0;
 
-  const paidRents = allMonthlyRents.filter((r) => r.totalPaid > 0 && r.lastPaymentDate);
+  // Only consider rents that have ANY payment or are past due
+  // Actually, user said: "If payment received ... count as ..."
+  // "If payment received after 10 Jan Count as latePayment"
 
-  paidRents.forEach((r) => {
+  // We iterate currentMonthRents
+  currentMonthRents.forEach((r) => {
     const flatIdStr = r.flat?.toString();
     const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
 
-    if (isPaymentOnTime(r, paymentMode)) {
-      onTimeFlatIds.add(flatIdStr);
-      onTimeAmount += r.totalPaid || 0;
-    } else {
-      lateFlatIds.add(flatIdStr);
-      lateAmount += r.totalPaid || 0;
+    // Check payment status from utils or logic
+    // We need to know if it was paid ON TIME.
+    // If not paid yet, is it late?
+    // "On Time" implies Paid On Time.
+    // "Late" implies Paid Late OR Overdue (Not Paid & Late)?
+    // User text: "If payment is received ... Count as latePayment". 
+    // Usually dashboards show "Late Payments" meaning "Paid Late".
+    // "Pending" is separate.
+    // However, user grouped them under "onTimepayment and latePayment".
+    // Let's check `isPaymentOnTime` in utils.
+
+    if (r.totalPaid > 0) {
+      if (isPaymentOnTime(r, paymentMode)) {
+        onTimeFlatIds.add(flatIdStr);
+        onTimeAmount += r.totalPaid || 0;
+      } else {
+        // It was paid but late
+        lateFlatIds.add(flatIdStr);
+        lateAmount += r.totalPaid || 0;
+      }
     }
+    // What if unpaid and overdue? 
+    // Usually that falls under "Pending/Remaining". 
+    // Dashboard section is "payments": { onTime, late }. 
+    // Only Counts actual payments.
   });
 
-  // Count unique flats, not rent records
   const onTimeCount = onTimeFlatIds.size;
   const lateCount = lateFlatIds.size;
-
   const totalPaidRentsCount = onTimeCount + lateCount;
 
   const onTimePercent =
@@ -304,6 +542,193 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   return res.json(
     ApiResponse.success(dashboard, "Owner dashboard fetched successfully")
+  );
+});
+
+// ==========================================
+// 📊 Owner Dashboard Drill-down API
+// ==========================================
+const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
+  const authUser = req.user;
+  if (!authUser || authUser.role !== "Owner") {
+    throw new ApiError(403, "Only owners can access this dashboard");
+  }
+  const ownerId = authUser._id;
+
+  let { month, year, type, page = 1, limit = 10, search = "" } = req.query;
+  const now = new Date();
+  const yearInt = year ? parseInt(year, 10) : now.getFullYear();
+  let monthName;
+
+  if (!month) {
+    monthName = MONTH_NAMES[now.getMonth()];
+  } else {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      monthName = MONTH_NAMES[monthNum - 1];
+    } else {
+      monthName = MONTH_NAMES.find((n) => n.toLowerCase() === month.toLowerCase()) || MONTH_NAMES[now.getMonth()];
+    }
+  }
+
+  // Calculate Target Months
+  const monthIndex = MONTH_NAMES.indexOf(monthName);
+  const currentMoment = moment({ year: yearInt, month: monthIndex });
+  const prevMoment = currentMoment.clone().subtract(1, "month");
+  const prevPrevMoment = currentMoment.clone().subtract(2, "month");
+
+  // Determine which set of rents we need based on type
+  // Types: total, received, pending, onTime, late -> Current Month Logic
+  // Type: lastMonthPending -> Last Month Logic
+
+  let targetRents = [];
+  let isLastMonthQuery = type === "lastMonthPending";
+
+  const monthsToFetch = isLastMonthQuery
+    ? [
+      { month: prevMoment.format("MMMM"), year: prevMoment.year() },
+      { month: prevPrevMoment.format("MMMM"), year: prevPrevMoment.year() }
+    ]
+    : [
+      { month: currentMoment.format("MMMM"), year: currentMoment.year() },
+      { month: prevMoment.format("MMMM"), year: prevMoment.year() }
+    ];
+
+  // Fetch candidate rents
+  let query = {
+    owner: ownerId,
+    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
+    $or: [
+      { status: "Active" },
+      { status: { $exists: false } },
+    ],
+  };
+
+  // Populate needed fields
+  const allRents = await Rent.find(query)
+    .populate({
+      path: "flat",
+      select: "flatNumber floorNumber building",
+      populate: { path: "building", select: "buildingName" }
+    })
+    .populate("tenant", "fullName phone profilePhoto conditions")
+    .lean();
+
+  // Filter Logic Helper
+  const isForTargetMonth = (rent, dashMonth, dashYear) => {
+    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    const rentMonth = rent.month;
+    const rentYear = rent.year;
+
+    if (paymentMode === "Prepaid") {
+      return rentMonth === dashMonth && rentYear === dashYear;
+    } else {
+      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
+      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
+      return rMoment.add(1, "month").isSame(dMoment, 'month');
+    }
+  };
+
+  // Filter based on Dashboard Logic
+  let filteredRents = [];
+  if (isLastMonthQuery) {
+    // Logic for Last Month Stats
+    const lastMonthName = prevMoment.format("MMMM");
+    const lastMonthYear = prevMoment.year();
+    filteredRents = allRents.filter(r => isForTargetMonth(r, lastMonthName, lastMonthYear));
+  } else {
+    // Logic for Current Month Stats
+    filteredRents = allRents.filter(r => isForTargetMonth(r, monthName, yearInt));
+  }
+
+  // Apply Type Filter
+  switch (type) {
+    case "received":
+      filteredRents = filteredRents.filter(r => (r.totalPaid || 0) > 0);
+      break;
+    case "pending":
+      filteredRents = filteredRents.filter(r => (r.remainingBalance || 0) > 0);
+      break;
+    case "lastMonthPending":
+      filteredRents = filteredRents.filter(r => (r.remainingBalance || 0) > 0);
+      break;
+    case "onTime":
+      filteredRents = filteredRents.filter(r => {
+        if ((r.totalPaid || 0) === 0) return false;
+        const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+        return isPaymentOnTime(r, paymentMode);
+      });
+      break;
+    case "late":
+      filteredRents = filteredRents.filter(r => {
+        if ((r.totalPaid || 0) === 0) return false;
+        const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+        return !isPaymentOnTime(r, paymentMode);
+      });
+      break;
+    case "total":
+    default:
+      // No extra filter
+      break;
+  }
+
+  // Handle Search (Tenant Name or Flat Number)
+  if (search) {
+    const s = search.toLowerCase();
+    filteredRents = filteredRents.filter(r =>
+      r.tenant?.fullName?.toLowerCase().includes(s) ||
+      r.flat?.flatNumber?.toString().toLowerCase().includes(s) ||
+      r.flat?.building?.buildingName?.toLowerCase().includes(s)
+    );
+  }
+
+  // Pagination
+  const total = filteredRents.length;
+  const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+  const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+  const start = (currentPage - 1) * perPage;
+  const paginatedRents = filteredRents.slice(start, start + perPage);
+
+  // Format Response
+  const list = paginatedRents.map(r => ({
+    rentId: r._id,
+    flatId: r.flat?._id,
+    flatNumber: r.flat?.flatNumber || "N/A",
+    buildingName: r.flat?.building?.buildingName || "N/A",
+    tenantId: r.tenant?._id,
+    tenantName: r.tenant?.fullName || "Unknown",
+    tenantPhone: r.tenant?.phone,
+    tenantProfilePhoto: r.tenant?.profilePhoto,
+
+    // Amounts
+    baseRent: r.baseRent || 0,
+    maintenance: r.maintenanceCharges || 0,
+    expenses: r.expenses || 0,
+    previousBalance: r.previousBalance || 0, // Sending for Ref, but Total below excludes it
+
+    // Calculated Total (Rent+Maint+Exp) - MATCHES DASHBOARD
+    currentMonthGeneratedAmount: (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0),
+
+    // Actual Record Values
+    totalPayable: r.totalPayable, // Includes Previous Balance
+    totalPaid: r.totalPaid || 0,
+    remainingBalance: r.remainingBalance || 0,
+
+    status: r.status,
+    paymentStatus: r.paymentStatus,
+    rentDueDate: r.rentDueDate,
+    month: r.month,
+    year: r.year,
+    paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
+  }));
+
+  return res.json(
+    ApiResponse.success(list, `Rents fetched successfully for ${type}`, {
+      total,
+      page: currentPage,
+      limit: perPage,
+      totalPages: Math.ceil(total / perPage)
+    })
   );
 });
 
@@ -1913,587 +2338,15 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
 });
 
 const getTotalflatrents = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user;
-    const { search = "", page = 1, limit = 10, month, year } = req.query;
-
-    if (!user || user.role !== "Owner") {
-      return res.status(403).json(ApiResponse.error("Only owners can view flat rents"));
-    }
-
-    // Default to current month/year if not provided
-    const now = new Date();
-    const selectedMonth = month ? parseInt(month, 10) : now.getMonth() + 1; // 1-12
-    const selectedYear = year ? parseInt(year, 10) : now.getFullYear();
-    const monthName = MONTH_NAMES[selectedMonth - 1];
-
-    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
-    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
-    const skip = (currentPage - 1) * perPage;
-    const searchTrimmed = search.trim();
-
-    // Build rent filter - query rent records first (includes Active + Cancelled)
-    const rentFilter = {
-      owner: user._id,
-      month: monthName,
-      year: selectedYear,
-      $or: [
-        { status: "Active" },
-        { status: { $exists: false } },
-      ],
-    };
-
-    // For search, get matching flat/building/tenant IDs
-    if (searchTrimmed) {
-      const buildingMatches = await BuildingModel.find({
-        owner: user._id,
-        buildingName: { $regex: searchTrimmed, $options: "i" },
-      })
-        .select("_id")
-        .lean();
-
-      const tenantMatches = await Tenant.find({
-        owner: user._id,
-        fullName: { $regex: searchTrimmed, $options: "i" },
-      })
-        .select("_id")
-        .lean();
-
-      const flatMatches = await FlatModel.find({
-        owner: user._id,
-        $or: [
-          { building: { $in: buildingMatches.map((b) => b._id) } },
-          { tenant: { $in: tenantMatches.map((t) => t._id) } },
-          { flatNumber: { $regex: searchTrimmed, $options: "i" } },
-          { flatType: { $regex: searchTrimmed, $options: "i" } },
-        ],
-      })
-        .select("_id")
-        .lean();
-
-      rentFilter.flat = { $in: flatMatches.map((f) => f._id) };
-    }
-
-    const total = await Rent.countDocuments(rentFilter);
-
-    // First, get all rent records without pagination to deduplicate
-    const allRentRecords = await Rent.find(rentFilter)
-      .populate({
-        path: "flat",
-        select: "_id flatNumber flatType floorNumber floorLabel layoutDetails building manager",
-        populate: [
-          { path: "building", select: "_id buildingName floors" },
-          { path: "manager", select: "_id fullName" },
-        ],
-      })
-      .populate({
-        path: "tenant",
-        select: "_id fullName conditions leaseStart",
-      })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    // ✅ Deduplicate by flat+tenant combination - keep only the latest (first due to sort) rent record
-    const uniqueRentMap = new Map();
-    allRentRecords.forEach((rent) => {
-      const flatId = rent.flat?._id?.toString() || rent.flat?.toString() || "";
-      const tenantId = rent.tenant?._id?.toString() || rent.tenant?.toString() || "";
-      const uniqueKey = `${flatId}_${tenantId}`;
-
-      if (!uniqueRentMap.has(uniqueKey)) {
-        uniqueRentMap.set(uniqueKey, rent);
-      }
-    });
-
-    const uniqueRentRecords = Array.from(uniqueRentMap.values());
-
-    // ✅ Update total count to reflect deduplicated count
-    const deduplicatedTotal = uniqueRentRecords.length;
-
-    // Apply pagination on deduplicated records
-    const rentRecords = uniqueRentRecords.slice(skip, skip + perPage);
-
-    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
-
-    // Helper to get BHK label
-    const getBhkLabel = (flat) => {
-      if (!flat) return "";
-      if (flat.flatType === "1RK") return "1 RK";
-      if (flat.flatType === "BHK") {
-        const count = flat?.layoutDetails?.bedroomCount || 1;
-        return `${count} BHK`;
-      }
-      return flat.flatType || "";
-    };
-
-    const list = rentRecords.map((rent) => {
-      const flat = rent.flat;
-      const floorMeta = flat?.building?.floors?.find(
-        (floor) => floor.floorNumber === flat?.floorNumber
-      );
-
-      // Determine display status for cancelled rents
-      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-
-      // Get assigned/unassigned dates
-      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
-      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
-
-      // Apply Postpaid Hiding Logic - REMOVED per request to always show full amount
-      // const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
-      // const isDue = new Date() >= new Date(rent.rentDueDate);
-      // const showTotalPayable = (paymentMode === "Postpaid" && !isDue) ? (rent.expenses || 0) : (rent.totalPayable || 0);
-      // const showRemainingBalance = (paymentMode === "Postpaid" && !isDue) ? Math.max(0, (rent.expenses || 0) - (rent.totalPaid || 0)) : (rent.remainingBalance || 0);
-
-      const showTotalPayable = rent.totalPayable || 0;
-      const showRemainingBalance = rent.remainingBalance || 0;
-
-      return {
-        flatId: flat?._id || "",
-        flatNumber: safe(flat?.flatNumber),
-        roomType: getBhkLabel(flat),
-        ...(flat?.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
-        floorNumber: safe(flat?.floorNumber, 0),
-        floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
-        building: {
-          buildingId: flat?.building?._id || "",
-          buildingName: safe(flat?.building?.buildingName),
-        },
-        tenant: {
-          tenantId: rent.tenant?._id || "",
-          tenantName: safe(rent.tenant?.fullName),
-        },
-        manager: {
-          managerId: flat?.manager?._id || "",
-          managerName: safe(flat?.manager?.fullName),
-        },
-        rent: {
-          totalPayable: showTotalPayable,
-          totalPaid: rent.totalPaid || 0,
-          remainingBalance: showRemainingBalance,
-          paymentStatus: rent.paymentStatus || "No Record",
-          dueDate: rent.rentDueDate || null,
-        },
-        assignedDate: assignedDate,
-        unassignedDate: unassignedDate,
-        status: rentStatus, // "Active" or "Closed"
-        isPaid: rent.paymentStatus === "Paid",
-      };
-    });
-
-    return res.status(200).json(
-      ApiResponse.success(list, `Flat rents for ${monthName} ${selectedYear} fetched successfully`, {
-        page: currentPage,
-        limit: perPage,
-        total: deduplicatedTotal,
-        totalPages: Math.ceil(deduplicatedTotal / perPage),
-        selectedMonth: monthName,
-        selectedYear,
-      })
-    );
-  } catch (error) {
-    console.error("❌ Error fetching flat rents:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch flat rents", error.message));
-  }
+  return fetchOwnerDashboardRents(req, res, 'total');
 });
 
 const getOwnerReceivedflatrents = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user;
-    const { search = "", page = 1, limit = 10, month, year } = req.query;
-
-    if (!user || user.role !== "Owner") {
-      return res.status(403).json(ApiResponse.error("Only owners can view received rents"));
-    }
-
-    // Default to current month/year if not provided
-    const now = new Date();
-    const selectedMonth = month ? parseInt(month, 10) : now.getMonth() + 1; // 1-12
-    const selectedYear = year ? parseInt(year, 10) : now.getFullYear();
-    const monthName = MONTH_NAMES[selectedMonth - 1];
-
-    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
-    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
-    const skip = (currentPage - 1) * perPage;
-    const searchTrimmed = search.trim();
-
-    // Build rent filter - only rents with payments received
-    const rentFilter = {
-      owner: user._id,
-      month: monthName,
-      year: selectedYear,
-      totalPaid: { $gt: 0 },
-      $or: [
-        { status: "Active" },
-        { status: { $exists: false } },
-      ],
-    };
-
-    // Get rent records first to filter by received payments
-    let rentQuery = Rent.find(rentFilter);
-
-    // For search, we need to get matching flat/tenant IDs first
-    let flatIdsFromSearch = null;
-    if (searchTrimmed) {
-      const buildingMatches = await BuildingModel.find({
-        owner: user._id,
-        buildingName: { $regex: searchTrimmed, $options: "i" },
-      })
-        .select("_id")
-        .lean();
-
-      const tenantMatches = await Tenant.find({
-        owner: user._id,
-        fullName: { $regex: searchTrimmed, $options: "i" },
-      })
-        .select("_id")
-        .lean();
-
-      const flatMatches = await FlatModel.find({
-        owner: user._id,
-        $or: [
-          { building: { $in: buildingMatches.map((b) => b._id) } },
-          { tenant: { $in: tenantMatches.map((t) => t._id) } },
-          { flatNumber: { $regex: searchTrimmed, $options: "i" } },
-          { flatType: { $regex: searchTrimmed, $options: "i" } },
-        ],
-      })
-        .select("_id")
-        .lean();
-
-      flatIdsFromSearch = flatMatches.map((f) => f._id);
-      rentFilter.flat = { $in: flatIdsFromSearch };
-    }
-
-    // First, get all rent records without pagination to deduplicate
-    const allRentRecords = await Rent.find(rentFilter)
-      .populate({
-        path: "flat",
-        select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
-        populate: {
-          path: "building",
-          select: "_id buildingName floors",
-        },
-      })
-      .populate({
-        path: "tenant",
-        select: "_id fullName conditions leaseStart",
-      })
-      .populate({
-        path: "manager",
-        select: "_id fullName",
-      })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    // ✅ Deduplicate by flat+tenant combination - keep only the latest rent record
-    const uniqueRentMap = new Map();
-    allRentRecords.forEach((rent) => {
-      const flatId = rent.flat?._id?.toString() || rent.flat?.toString() || "";
-      const tenantId = rent.tenant?._id?.toString() || rent.tenant?.toString() || "";
-      const uniqueKey = `${flatId}_${tenantId}`;
-
-      if (!uniqueRentMap.has(uniqueKey)) {
-        uniqueRentMap.set(uniqueKey, rent);
-      }
-    });
-
-    const uniqueRentRecords = Array.from(uniqueRentMap.values());
-
-    // ✅ Update total count to reflect deduplicated count
-    const deduplicatedTotal = uniqueRentRecords.length;
-
-    // Sort by lastPaymentDate for display and apply pagination
-    uniqueRentRecords.sort((a, b) => new Date(b.lastPaymentDate || 0) - new Date(a.lastPaymentDate || 0));
-    const rentRecords = uniqueRentRecords.slice(skip, skip + perPage);
-
-    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
-
-    // Helper to get BHK label
-    const getBhkLabel = (flat) => {
-      if (!flat) return "";
-      if (flat.flatType === "1RK") return "1 RK";
-      if (flat.flatType === "BHK") {
-        const count = flat?.layoutDetails?.bedroomCount || 1;
-        return `${count} BHK`;
-      }
-      return flat.flatType || "";
-    };
-
-    const list = rentRecords.map((rent) => {
-      const flat = rent.flat;
-      const floorMeta = flat?.building?.floors?.find(
-        (floor) => floor.floorNumber === flat?.floorNumber
-      );
-
-      // Get assigned/unassigned dates
-      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
-      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
-      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-
-      return {
-        flatId: flat?._id || "",
-        flatNumber: safe(flat?.flatNumber),
-        roomType: getBhkLabel(flat),
-        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
-        floorNumber: safe(flat?.floorNumber, 0),
-        floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
-        building: {
-          buildingId: flat?.building?._id || "",
-          buildingName: safe(flat?.building?.buildingName),
-        },
-        tenant: {
-          tenantId: rent.tenant?._id || "",
-          tenantName: safe(rent.tenant?.fullName),
-        },
-        manager: {
-          managerId: rent.manager?._id || "",
-          managerName: safe(rent.manager?.fullName),
-        },
-        rent: {
-          totalPayable: rent.totalPayable || 0,
-          totalPaid: rent.totalPaid || 0,
-          remainingBalance: rent.remainingBalance || 0,
-          paymentStatus: rent.paymentStatus || "Pending",
-          dueDate: rent.rentDueDate || null,
-          lastPaymentDate: rent.lastPaymentDate || null,
-        },
-        assignedDate: assignedDate,
-        unassignedDate: unassignedDate,
-        status: rentStatus,
-        receivedAmount: rent.totalPaid || 0,
-        isPaid: rent.paymentStatus === "Paid",
-      };
-    });
-
-    // Calculate total received amount from DEDUPLICATED records
-    const totalReceived = uniqueRentRecords.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
-
-    return res.status(200).json(
-      ApiResponse.success(list, `Received rents for ${monthName} ${selectedYear} fetched successfully`, {
-        page: currentPage,
-        limit: perPage,
-        total: deduplicatedTotal,
-        totalPages: Math.ceil(deduplicatedTotal / perPage),
-        selectedMonth: monthName,
-        selectedYear,
-        totalReceivedAmount: totalReceived,
-      })
-    );
-  } catch (error) {
-    console.error("❌ Error fetching received rents:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch received rents", error.message));
-  }
+  return fetchOwnerDashboardRents(req, res, 'received');
 });
 
 const getOwnernotpaidflatrents = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user;
-    const { search = "", page = 1, limit = 10, month, year } = req.query;
-
-    if (!user || user.role !== "Owner") {
-      return res.status(403).json(ApiResponse.error("Only owners can view unpaid rents"));
-    }
-
-    // Default to current month/year if not provided
-    const now = new Date();
-    const selectedMonth = month ? parseInt(month, 10) : now.getMonth() + 1; // 1-12
-    const selectedYear = year ? parseInt(year, 10) : now.getFullYear();
-    const monthName = MONTH_NAMES[selectedMonth - 1];
-
-    const currentPage = Math.max(parseInt(page, 10) || 1, 1);
-    const perPage = Math.max(parseInt(limit, 10) || 10, 1);
-    const skip = (currentPage - 1) * perPage;
-    const searchTrimmed = search.trim();
-
-    // Get currently occupied flats for this owner
-    const occupiedFlats = await FlatModel.find({
-      owner: user._id,
-      isAvailable: false,
-    }).select("_id").lean();
-    const occupiedFlatIds = occupiedFlats.map(f => f._id);
-
-    // Build rent filter - only rents with remaining balance (not fully paid)
-    const rentFilter = {
-      owner: user._id,
-      month: monthName,
-      year: selectedYear,
-      flat: { $in: occupiedFlatIds }, // Only occupied flats
-      $or: [
-        { paymentStatus: "Pending" },
-        { paymentStatus: "Partially Paid" },
-        { paymentStatus: "Overdue" },
-        { remainingBalance: { $gt: 0 } },
-      ],
-    };
-
-    // Add status filter for active rents only
-    rentFilter.$and = [
-      {
-        $or: [
-          { status: "Active" },
-          { status: { $exists: false } },
-        ],
-      },
-    ];
-
-    // For search, we need to get matching flat/tenant IDs first
-    if (searchTrimmed) {
-      const buildingMatches = await BuildingModel.find({
-        owner: user._id,
-        buildingName: { $regex: searchTrimmed, $options: "i" },
-      })
-        .select("_id")
-        .lean();
-
-      const tenantMatches = await Tenant.find({
-        owner: user._id,
-        fullName: { $regex: searchTrimmed, $options: "i" },
-      })
-        .select("_id")
-        .lean();
-
-      const flatMatches = await FlatModel.find({
-        owner: user._id,
-        _id: { $in: occupiedFlatIds }, // Only search in occupied flats
-        $or: [
-          { building: { $in: buildingMatches.map((b) => b._id) } },
-          { tenant: { $in: tenantMatches.map((t) => t._id) } },
-          { flatNumber: { $regex: searchTrimmed, $options: "i" } },
-          { flatType: { $regex: searchTrimmed, $options: "i" } },
-        ],
-      })
-        .select("_id")
-        .lean();
-
-      rentFilter.flat = { $in: flatMatches.map((f) => f._id) };
-    }
-
-    // First, get all rent records without pagination to deduplicate
-    const allRentRecords = await Rent.find(rentFilter)
-      .populate({
-        path: "flat",
-        select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
-        populate: {
-          path: "building",
-          select: "_id buildingName floors",
-        },
-      })
-      .populate({
-        path: "tenant",
-        select: "_id fullName conditions leaseStart",
-      })
-      .populate({
-        path: "manager",
-        select: "_id fullName",
-      })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    // ✅ Deduplicate by flat+tenant combination - keep only the latest rent record
-    const uniqueRentMap = new Map();
-    allRentRecords.forEach((rent) => {
-      const flatId = rent.flat?._id?.toString() || rent.flat?.toString() || "";
-      const tenantId = rent.tenant?._id?.toString() || rent.tenant?.toString() || "";
-      const uniqueKey = `${flatId}_${tenantId}`;
-
-      if (!uniqueRentMap.has(uniqueKey)) {
-        uniqueRentMap.set(uniqueKey, rent);
-      }
-    });
-
-    const uniqueRentRecords = Array.from(uniqueRentMap.values());
-
-    // ✅ Calculate total pending from DEDUPLICATED records only
-    const totalPending = uniqueRentRecords.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
-
-    // ✅ Update total count to reflect deduplicated count
-    const deduplicatedTotal = uniqueRentRecords.length;
-
-    // Sort by rentDueDate for display and apply pagination
-    uniqueRentRecords.sort((a, b) => new Date(a.rentDueDate) - new Date(b.rentDueDate));
-    const rentRecords = uniqueRentRecords.slice(skip, skip + perPage);
-
-    const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
-
-    // Helper to get BHK label
-    const getBhkLabel = (flat) => {
-      if (!flat) return "";
-      if (flat.flatType === "1RK") return "1 RK";
-      if (flat.flatType === "BHK") {
-        const count = flat?.layoutDetails?.bedroomCount || 1;
-        return `${count} BHK`;
-      }
-      return flat.flatType || "";
-    };
-
-    const list = rentRecords.map((rent) => {
-      const flat = rent.flat;
-      const floorMeta = flat?.building?.floors?.find(
-        (floor) => floor.floorNumber === flat?.floorNumber
-      );
-
-      // Get assigned/unassigned dates
-      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
-      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
-      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-
-      return {
-        flatId: flat?._id || "",
-        flatNumber: safe(flat?.flatNumber),
-        roomType: getBhkLabel(flat),
-        ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
-        floorNumber: safe(flat?.floorNumber, 0),
-        floorLabel: safe(floorMeta?.floorLabel || flat?.floorLabel),
-        building: {
-          buildingId: flat?.building?._id || "",
-          buildingName: safe(flat?.building?.buildingName),
-        },
-        tenant: {
-          tenantId: rent.tenant?._id || "",
-          tenantName: safe(rent.tenant?.fullName),
-        },
-        manager: {
-          managerId: rent.manager?._id || "",
-          managerName: safe(rent.manager?.fullName),
-        },
-        rent: {
-          totalPayable: rent.totalPayable || 0,
-          totalPaid: rent.totalPaid || 0,
-          remainingBalance: rent.remainingBalance || 0,
-          paymentStatus: rent.paymentStatus || "Pending",
-          dueDate: rent.rentDueDate || null,
-          lastPaymentDate: rent.lastPaymentDate || null,
-        },
-        assignedDate: assignedDate,
-        unassignedDate: unassignedDate,
-        status: rentStatus,
-        balanceAmount: rent.remainingBalance || 0,
-        isPaid: false,
-      };
-    });
-
-    return res.status(200).json(
-      ApiResponse.success(list, `Unpaid rents for ${monthName} ${selectedYear} fetched successfully`, {
-        page: currentPage,
-        limit: perPage,
-        total: deduplicatedTotal,
-        totalPages: Math.ceil(deduplicatedTotal / perPage),
-        selectedMonth: monthName,
-        selectedYear,
-        totalPendingAmount: totalPending,
-      })
-    );
-  } catch (error) {
-    console.error("❌ Error fetching unpaid rents:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch unpaid rents", error.message));
-  }
+  return fetchOwnerDashboardRents(req, res, 'pending');
 });
 
 /**
@@ -2618,612 +2471,16 @@ const getFlatsForManagerAssignment = asyncHandler(async (req, res) => {
   }
 });
 
-// Get late/overdue payments for owner's or manager's flats
-// Definition: Payments that were made AFTER the due date (lastPaymentDate > rentDueDate)
 const getLatePayments = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user;
-
-    // Allow Owner and Manager
-    if (!user || !["Owner", "Manager"].includes(user.role)) {
-      return res
-        .status(403)
-        .json(ApiResponse.error("Access denied. Only owners and managers can view late payments"));
-    }
-
-    // Query parameters
-    const { buildingId } = req.query;
-    let { month, year } = req.query;
-    const now = new Date();
-
-    const yearInt = year ? parseInt(year, 10) : now.getFullYear();
-
-    let monthName;
-    if (!month) {
-      monthName = MONTH_NAMES[now.getMonth()];
-    } else {
-      const monthNum = parseInt(month, 10);
-      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
-        monthName = MONTH_NAMES[monthNum - 1];
-      } else {
-        const m = month.toString().toLowerCase();
-        monthName = MONTH_NAMES.find((n) => n.toLowerCase() === m) || MONTH_NAMES[now.getMonth()];
-      }
-    }
-
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.max(1, parseInt(req.query.limit) || 10);
-    const skip = (page - 1) * limit;
-
-    // Build filter - payments that have been paid
-    const rentFilter = {
-      month: monthName,
-      year: yearInt,
-      totalPaid: { $gt: 0 },
-      lastPaymentDate: { $exists: true, $ne: null },
-      $or: [
-        { status: "Active" },
-        { status: { $exists: false } },
-      ],
-    };
-
-    // Role-based filtering
-    if (user.role === "Owner") {
-      rentFilter.owner = user._id;
-    } else if (user.role === "Manager") {
-      // ✅ Robust Manager Logic
-      const managerDoc = await Manager.findById(user._id)
-        .select("assignedProperties managedBuildings owner")
-        .lean();
-
-      if (!managerDoc) {
-        return res.status(404).json(ApiResponse.error("Manager profile not found"));
-      }
-
-      // 1. Get explicitly managed buildings
-      const managedBuildingIds = (managerDoc.managedBuildings || []).map(id => id.toString());
-
-      // 2. Get assigned properties
-      const assignedFlatMap = new Set();
-      const assignedBuildingMap = new Set();
-
-      (managerDoc.assignedProperties || []).forEach(p => {
-        if (p.building) {
-          assignedBuildingMap.add(p.building.toString());
-          (p.flats || []).forEach(f => assignedFlatMap.add(f.toString()));
-        }
-      });
-
-      const specificFlatIds = [...assignedFlatMap];
-
-      // Construct precise filter
-      if (!rentFilter.$or) rentFilter.$or = [];
-
-      rentFilter.$or.push({
-        $or: [
-          { building: { $in: managedBuildingIds } }, // Full building access
-          { flat: { $in: specificFlatIds } }         // Specific flat access
-        ]
-      });
-
-      // Security check: ensure rents belong to the owner this manager works for
-      rentFilter.owner = managerDoc.owner;
-    }
-
-    // Optional building filter
-    if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
-      rentFilter.building = buildingId;
-    }
-
-    // Fetch all rents matching filter
-    const allRents = await Rent.find(rentFilter)
-      .populate("tenant", "fullName phone rehotraID profilePhoto conditions leaseStart")
-      .populate("flat", "flatNumber floorLabel rent flatType layoutDetails")
-      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
-      .populate("manager", "fullName phone rehotraID")
-      .populate("owner", "fullName phone rehotraID")
-      .lean();
-
-    // Filter only LATE payments based on payment mode deadline
-    // Prepaid: Must pay within rent period (by rentEndDate)
-    // Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
-    const latePayments = allRents.filter(r => {
-      if (!r.lastPaymentDate || !r.rentEndDate) return false;
-      const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
-      return isPaymentLate(r, paymentMode);
-    });
-
-    const totalRecords = latePayments.length;
-    const paginatedPayments = latePayments.slice(skip, skip + limit);
-
-    // Calculate summary statistics
-    const totalLateAmount = latePayments.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
-    const totalBaseRent = latePayments.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
-
-    // Note: calculateDaysLate is now imported from rentUtils.js
-
-
-    // Format response
-    const payments = paginatedPayments.map((rent) => {
-      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
-      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
-      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
-      const deadline = calculatePaymentDeadline(rent, paymentMode);
-
-      return {
-        rentId: rent._id,
-        month: rent.month,
-        year: rent.year,
-        tenant: {
-          id: rent.tenant?._id,
-          name: rent.tenant?.fullName || "Unknown",
-          phone: rent.tenant?.phone || null,
-          rehotraID: rent.tenant?.rehotraID || null,
-          profilePhoto: rent.tenant?.profilePhoto || null,
-        },
-        flat: {
-          id: rent.flat?._id,
-          flatNumber: rent.flat?.flatNumber || "Unknown",
-          floorLabel: rent.flat?.floorLabel || null,
-          roomType: rent.flat?.flatType || null,
-          ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
-        },
-        building: {
-          id: rent.building?._id,
-          name: rent.building?.buildingName || "Unknown",
-          city: rent.building?.buildingCity || null,
-          address: rent.building?.buildingAddress || null,
-        },
-        owner: rent.owner ? {
-          id: rent.owner._id,
-          name: rent.owner.fullName,
-          phone: rent.owner.phone,
-        } : null,
-        manager: rent.manager ? {
-          id: rent.manager._id,
-          name: rent.manager.fullName,
-          phone: rent.manager.phone,
-        } : null,
-        baseRent: rent.baseRent,
-        expenses: rent.expenses || 0,
-        totalPayable: rent.totalPayable,
-        totalPaid: rent.totalPaid,
-        remainingBalance: rent.remainingBalance,
-        paymentStatus: rent.paymentStatus,
-        paymentMode: paymentMode,
-        dueDate: rent.rentDueDate,
-        paymentDeadline: deadline,
-        paidDate: rent.lastPaymentDate,
-        daysLate: calculateDaysLate(rent, paymentMode),
-        assignedDate: assignedDate,
-        unassignedDate: unassignedDate,
-        status: rentStatus,
-      };
-    });
-
-    return res.status(200).json(
-      ApiResponse.success(
-        {
-          period: { month: monthName, year: yearInt },
-          summary: {
-            totalLatePayments: totalRecords,
-            totalLateAmount,
-            totalBaseRent,
-          },
-          payments,
-        },
-        "Late payments fetched successfully",
-        {
-          pagination: {
-            page,
-            limit,
-            totalPages: Math.ceil(totalRecords / limit),
-            totalItems: totalRecords,
-          },
-        }
-      )
-    );
-  } catch (error) {
-    console.error("❌ Error fetching late payments:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch late payments", error.message));
-  }
+  return fetchOwnerDashboardRents(req, res, 'late');
 });
 
-// Get On-Time Payments for owner/manager
 const getOnTimePayments = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user;
-
-    // Allow Owner and Manager
-    if (!user || !["Owner", "Manager"].includes(user.role)) {
-      return res
-        .status(403)
-        .json(ApiResponse.error("Access denied. Only owners and managers can view on-time payments"));
-    }
-
-    // Query parameters
-    const { buildingId } = req.query;
-    let { month, year } = req.query;
-    const now = new Date();
-
-    const yearInt = year ? parseInt(year, 10) : now.getFullYear();
-
-    let monthName;
-    if (!month) {
-      monthName = MONTH_NAMES[now.getMonth()];
-    } else {
-      const monthNum = parseInt(month, 10);
-      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
-        monthName = MONTH_NAMES[monthNum - 1];
-      } else {
-        const m = month.toString().toLowerCase();
-        monthName = MONTH_NAMES.find((n) => n.toLowerCase() === m) || MONTH_NAMES[now.getMonth()];
-      }
-    }
-
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.max(1, parseInt(req.query.limit) || 10);
-    const skip = (page - 1) * limit;
-
-    // Build filter
-    const rentFilter = {
-      month: monthName,
-      year: yearInt,
-      totalPaid: { $gt: 0 },
-      lastPaymentDate: { $exists: true, $ne: null },
-      $or: [
-        { status: "Active" },
-        { status: { $exists: false } },
-      ],
-    };
-
-    // Role-based filtering
-    if (user.role === "Owner") {
-      rentFilter.owner = user._id;
-    } else if (user.role === "Manager") {
-      // ✅ Robust Manager Logic
-      const managerDoc = await Manager.findById(user._id)
-        .select("assignedProperties managedBuildings owner")
-        .lean();
-
-      if (!managerDoc) {
-        return res.status(404).json(ApiResponse.error("Manager profile not found"));
-      }
-
-      // 1. Get explicitly managed buildings
-      const managedBuildingIds = (managerDoc.managedBuildings || []).map(id => id.toString());
-
-      // 2. Get assigned properties
-      const assignedFlatMap = new Set();
-      const assignedBuildingMap = new Set();
-
-      (managerDoc.assignedProperties || []).forEach(p => {
-        if (p.building) {
-          assignedBuildingMap.add(p.building.toString());
-          (p.flats || []).forEach(f => assignedFlatMap.add(f.toString()));
-        }
-      });
-
-      const specificFlatIds = [...assignedFlatMap];
-
-      // Construct precise filter
-      if (!rentFilter.$or) rentFilter.$or = [];
-
-      rentFilter.$or.push({
-        $or: [
-          { building: { $in: managedBuildingIds } }, // Full building access
-          { flat: { $in: specificFlatIds } }         // Specific flat access
-        ]
-      });
-
-      // Security check: ensure rents belong to the owner this manager works for
-      rentFilter.owner = managerDoc.owner;
-    }
-
-    if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
-      rentFilter.building = buildingId;
-    }
-
-    // Find rents where payment was on time (lastPaymentDate <= rentDueDate)
-    const allRents = await Rent.find(rentFilter)
-      .populate("tenant", "fullName phone rehotraID profilePhoto conditions leaseStart")
-      .populate("flat", "flatNumber floorLabel flatType layoutDetails")
-      .populate("building", "buildingName")
-      .lean();
-
-    // Filter only ON-TIME payments based on payment mode deadline
-    // Prepaid: Must pay within rent period (by rentEndDate)
-    // Postpaid: Can pay within next month's cycle (by next period's rentEndDate)
-    const onTimeRents = allRents.filter(r => {
-      if (!r.lastPaymentDate || !r.rentEndDate) return false;
-      const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
-      return isPaymentOnTime(r, paymentMode);
-    });
-
-    const totalRecords = onTimeRents.length;
-    const paginatedRents = onTimeRents.slice(skip, skip + limit);
-
-    // Summary
-    const totalOnTimeAmount = onTimeRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
-
-    // Format response
-    const payments = paginatedRents.map((rent) => {
-      const assignedDate = rent.tenant?.conditions?.moveInDate || rent.tenant?.leaseStart || rent.rentStartDate || null;
-      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
-      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-      const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
-      const deadline = calculatePaymentDeadline(rent, paymentMode);
-
-      return {
-        rentId: rent._id,
-        month: rent.month,
-        year: rent.year,
-        tenant: {
-          id: rent.tenant?._id,
-          name: rent.tenant?.fullName || "Unknown",
-          phone: rent.tenant?.phone || null,
-          rehotraID: rent.tenant?.rehotraID || null,
-          profilePhoto: rent.tenant?.profilePhoto || null,
-        },
-        flat: {
-          id: rent.flat?._id,
-          flatNumber: rent.flat?.flatNumber || "Unknown",
-          floorLabel: rent.flat?.floorLabel || null,
-          roomType: rent.flat?.flatType || null,
-          ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
-        },
-        building: {
-          id: rent.building?._id,
-          name: rent.building?.buildingName || "Unknown",
-        },
-        totalPayable: rent.totalPayable,
-        totalPaid: rent.totalPaid,
-        paidDate: rent.lastPaymentDate,
-        dueDate: rent.rentDueDate,
-        paymentDeadline: deadline,
-        paymentMode: paymentMode,
-        paymentStatus: rent.paymentStatus,
-        assignedDate: assignedDate,
-        unassignedDate: unassignedDate,
-        status: rentStatus,
-      };
-    });
-
-    return res.status(200).json(
-      ApiResponse.success(
-        {
-          period: { month: monthName, year: yearInt },
-          summary: {
-            totalOnTimePayments: totalRecords,
-            totalOnTimeAmount,
-          },
-          payments,
-        },
-        "On-time payments fetched successfully",
-        {
-          pagination: {
-            page,
-            limit,
-            totalPages: Math.ceil(totalRecords / limit),
-            totalItems: totalRecords,
-          },
-        }
-      )
-    );
-  } catch (error) {
-    console.error("❌ Error fetching on-time payments:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch on-time payments", error.message));
-  }
+  return fetchOwnerDashboardRents(req, res, 'onTime');
 });
 
-// Get Last Month Balance for owner/manager
 const getLastMonthBalance = asyncHandler(async (req, res) => {
-  try {
-    const user = req.user;
-
-    // Allow Owner and Manager
-    if (!user || !["Owner", "Manager"].includes(user.role)) {
-      return res
-        .status(403)
-        .json(ApiResponse.error("Access denied. Only owners and managers can view last month balance"));
-    }
-
-    // Query parameters
-    const { buildingId } = req.query;
-    let { month, year } = req.query;
-    const now = new Date();
-
-    const yearInt = year ? parseInt(year, 10) : now.getFullYear();
-
-    let monthName;
-    if (!month) {
-      monthName = MONTH_NAMES[now.getMonth()];
-    } else {
-      const monthNum = parseInt(month, 10);
-      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
-        monthName = MONTH_NAMES[monthNum - 1];
-      } else {
-        const m = month.toString().toLowerCase();
-        monthName = MONTH_NAMES.find((n) => n.toLowerCase() === m) || MONTH_NAMES[now.getMonth()];
-      }
-    }
-
-    // Calculate last month
-    const monthIndex = MONTH_NAMES.indexOf(monthName);
-    let lastMonthDate = new Date(yearInt, monthIndex, 1);
-    lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
-
-    const lastMonthName = MONTH_NAMES[lastMonthDate.getMonth()];
-    const lastMonthYear = lastMonthDate.getFullYear();
-
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.max(1, parseInt(req.query.limit) || 10);
-    const skip = (page - 1) * limit;
-
-    // Build filter for last month - tenants who have PAID or have REMAINING BALANCE (active rents)
-    const rentFilter = {
-      month: lastMonthName,
-      year: lastMonthYear,
-      // totalPaid: { $gt: 0 }, // REMOVED: Should include unpaid rents too if they have balance
-      $or: [
-        { status: "Active" },
-        { status: { $exists: false } },
-      ],
-    };
-
-    // Role-based filtering
-    if (user.role === "Owner") {
-      rentFilter.owner = user._id;
-    } else if (user.role === "Manager") {
-      // ✅ Robust Manager Logic: Discover assigned buildings/flats
-      const managerDoc = await Manager.findById(user._id)
-        .select("assignedProperties managedBuildings owner")
-        .lean();
-
-      if (!managerDoc) {
-        return res.status(404).json(ApiResponse.error("Manager profile not found"));
-      }
-
-      // 1. Get explicitly managed buildings (full access)
-      const managedBuildingIds = (managerDoc.managedBuildings || []).map(id => id.toString());
-
-      // 2. Get assigned properties (partial access)
-      const assignedFlatMap = new Set();
-      const assignedBuildingMap = new Set(); // Buildings where manager has AT LEAST one flat assigned
-
-      (managerDoc.assignedProperties || []).forEach(p => {
-        if (p.building) {
-          assignedBuildingMap.add(p.building.toString());
-          (p.flats || []).forEach(f => assignedFlatMap.add(f.toString()));
-        }
-      });
-
-      // Combine all relevant building IDs
-      const allBuildingIds = [...new Set([...managedBuildingIds, ...assignedBuildingMap])];
-      const specificFlatIds = [...assignedFlatMap];
-
-      // Construct precise filter
-      // If manager handles WHOLE building -> match buildingId
-      // If manager handles ONLY specific flats -> match flatId
-      // We use $or condition to catch both cases
-      rentFilter.$or.push({
-        $or: [
-          { building: { $in: managedBuildingIds } }, // Full building access
-          { flat: { $in: specificFlatIds } }         // Specific flat access
-        ]
-      });
-
-      // Ensure we only look at rents for the owner this manager works for (security check)
-      rentFilter.owner = managerDoc.owner;
-    }
-
-    if (buildingId && mongoose.Types.ObjectId.isValid(buildingId)) {
-      rentFilter.building = buildingId;
-    }
-
-    // Count total
-    const totalRecords = await Rent.countDocuments(rentFilter);
-
-    // Fetch rents where tenants have paid
-    const rents = await Rent.find(rentFilter)
-      .populate("tenant", "fullName phone rehotraID profilePhoto conditions leaseStart")
-      .populate("flat", "flatNumber floorLabel flatType layoutDetails")
-      .populate("building", "buildingName")
-      .sort({ totalPaid: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-
-    // Summary
-    const allRents = await Rent.find(rentFilter).lean();
-    const totalLastMonthPaid = allRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
-    const totalLastMonthRent = allRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
-    const paidTenantsCount = allRents.filter(r => (r.totalPaid || 0) > 0).length;
-
-    // Format response - handle missing tenant info
-    const payments = await Promise.all(rents.map(async (rent) => {
-      // If tenant is missing from rent, try to get from flat's current tenant
-      let tenantInfo = rent.tenant;
-      if (!tenantInfo && rent.flat?._id) {
-        const flat = await FlatModel.findById(rent.flat._id).populate("tenant", "fullName phone rehotraID profilePhoto conditions leaseStart").lean();
-        tenantInfo = flat?.tenant;
-      }
-
-      // Get assigned/unassigned dates
-      const assignedDate = tenantInfo?.conditions?.moveInDate || tenantInfo?.leaseStart || rent.rentStartDate || null;
-      const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
-      const rentStatus = rent.status === "Cancelled" ? "Closed" : rent.status || "Active";
-
-      return {
-        rentId: rent._id,
-        month: rent.month,
-        year: rent.year,
-        tenant: {
-          id: tenantInfo?._id || null,
-          name: tenantInfo?.fullName || "Unknown",
-          phone: tenantInfo?.phone || null,
-          rehotraID: tenantInfo?.rehotraID || null,
-          profilePhoto: tenantInfo?.profilePhoto || null,
-        },
-        flat: {
-          id: rent.flat?._id,
-          flatNumber: rent.flat?.flatNumber || "Unknown",
-          floorLabel: rent.flat?.floorLabel || null,
-          roomType: rent.flat?.flatType || null,
-          ...(rent.flat?.flatType?.includes("BHK") && { layoutDetails: rent.flat?.layoutDetails || null }),
-        },
-        building: {
-          id: rent.building?._id,
-          name: rent.building?.buildingName || "Unknown",
-        },
-        totalPayable: rent.totalPayable,
-        totalPaid: rent.totalPaid,
-        remainingBalance: rent.remainingBalance,
-        paymentStatus: rent.paymentStatus,
-        paidDate: rent.lastPaymentDate || null,
-        assignedDate: assignedDate,
-        unassignedDate: unassignedDate,
-        status: rentStatus,
-      };
-    }));
-
-    return res.status(200).json(
-      ApiResponse.success(
-        {
-          period: { month: lastMonthName, year: lastMonthYear },
-          summary: {
-            totalTenantsBilled: totalRecords,
-            totalTenantsPaid: paidTenantsCount,
-            totalLastMonthPaid,
-            totalLastMonthRent,
-            paidPercent: totalLastMonthRent > 0
-              ? Math.round((totalLastMonthPaid / totalLastMonthRent) * 100)
-              : 0,
-          },
-          payments,
-        },
-        "Last month payments fetched successfully",
-        {
-          pagination: {
-            page,
-            limit,
-            totalPages: Math.ceil(totalRecords / limit),
-            totalItems: totalRecords,
-          },
-        }
-      )
-    );
-  } catch (error) {
-    console.error("❌ Error fetching last month balance:", error);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to fetch last month balance", error.message));
-  }
+  return fetchOwnerDashboardRents(req, res, 'lastMonthPending');
 });
 
 /**

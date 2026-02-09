@@ -2,6 +2,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 import SecurityDepositPayment from "../models/securityDepositPayment.model.js";
+import { generateReceiptNumber } from "../utils/receiptGenerator.js"; // 🧾 Import Generator
 import mongoose from "mongoose";
 
 /**
@@ -125,6 +126,11 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
             );
         }
 
+
+
+        // 🧾 Generate Receipt Number
+        const receiptNumber = await generateReceiptNumber(tenant.owner, "SDP", paymentDate || new Date());
+
         // Create payment record
         const payment = await SecurityDepositPayment.create({
             tenant: tenant._id,
@@ -138,6 +144,7 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
             transactionId: transactionId || null,
             remarks: remarks || null,
             receivedBy: user.role,
+            receiptNumber, // ✅ Save receipt number
         });
 
         // Fetch updated tenant

@@ -28,6 +28,7 @@ const paymentSchema = new Schema(
       required: true,
     },
     transactionId: { type: String, default: null },
+    receiptNumber: { type: String, unique: true, sparse: true }, // 🧾 REC-OWN001-RNT-202502-13-0001
     remarks: { type: String, trim: true },
 
     // 🧾 Tracking

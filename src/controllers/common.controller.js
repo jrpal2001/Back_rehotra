@@ -935,11 +935,15 @@ const assignTenant = asyncHandler(async (req, res) => {
     // ==============================
     // 💰 Handle Rent Negotiation
     // ==============================
+    console.log("Assign Tenant Body:", JSON.stringify(req.body, null, 2));
+    console.log("Flat Rent Negotiable:", flat.rentNegotiable);
+
     let finalRentAmount = rentAmount;
     let finalSecurityDeposit = flat.securityDeposit;
     let finalMaintenanceCharges = flat.maintenanceCharges;
 
     if (flat.rentNegotiable) {
+      console.log("Negotiation Active. Inputs:", { rentAmount, securityDeposit, maintenanceCharges });
       // When negotiable, allow custom values for rent, security deposit, and maintenance
       finalRentAmount = Number(rentAmount);
       flat.rent = finalRentAmount;
@@ -1951,6 +1955,24 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       JSON.stringify(newExpense, (key, value) => (value === null ? "" : value))
     );
 
+    // ✅ NEW FIX: If a Rent record exists for this date and is NOT paid, update the Rent amount!
+    // This ensures expenses added LATER are reflected in the Rent's totalPayable and remainingBalance (Arrears)
+    if (targetRent && targetRent.paymentStatus !== "Paid") {
+      // Re-fetch rent to be safe (in case of race conditions, though rare here)
+      const rentToUpdate = await Rent.findById(targetRent._id);
+
+      if (rentToUpdate) {
+        console.log(`💸 Updating Rent ${rentToUpdate._id} with new expense: ${amount}`);
+
+        rentToUpdate.expenses = (rentToUpdate.expenses || 0) + amount;
+        rentToUpdate.totalPayable = (rentToUpdate.totalPayable || 0) + amount;
+        rentToUpdate.remainingBalance = (rentToUpdate.remainingBalance || 0) + amount;
+
+        await rentToUpdate.save();
+        console.log(`✅ Rent updated. New Balance: ${rentToUpdate.remainingBalance}`);
+      }
+    }
+
     let message = "Flat expense added successfully";
     // Check if we shifted the date
     if (finalExpenseDate.getTime() !== expenseDateNormalized.getTime()) {
@@ -2049,7 +2071,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
 
     // ✅ Get tenant's current assignment info
     const activeTenant = await Tenant.findById(activeTenantId)
-      .select("conditions.moveInDate leaseStart createdAt")
+      .select("conditions.moveInDate conditions.paymentMode leaseStart createdAt")
       .lean();
 
     // Get the LATEST Active rent for THIS tenant - this is the true source of current assignment
@@ -2185,18 +2207,25 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       };
     }
 
-    // ✅ Filter expenses: Include if it falls in ANY of the target periods
+    // ✅ Determine the LATEST end date among all target periods to define "Future" start
+    const latestPeriodEnd = targetPeriods.reduce((latest, p) => {
+      const pEnd = new Date(p.end);
+      return pEnd > latest ? pEnd : latest;
+    }, new Date(0));
+
+    // ✅ Filter expenses: Include if it falls in ANY of the target periods OR is in the FUTURE
     const filteredExpenses = expenses.filter(exp => {
       // Always show recurring expenses
       if (exp.addEveryMonth) {
         return true;
       }
 
-      // For one-time expenses, check against all target periods
+      // For one-time expenses
       const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata");
       const expenseDateStr = expenseIST.format("YYYY-MM-DD");
 
-      return targetPeriods.some(period => {
+      // Check against target periods
+      const isInTargetPeriod = targetPeriods.some(period => {
         const startIST = moment(period.start).tz("Asia/Kolkata");
         const endIST = moment(period.end).tz("Asia/Kolkata");
         const startStr = startIST.format("YYYY-MM-DD");
@@ -2204,6 +2233,15 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
 
         return expenseDateStr >= startStr && expenseDateStr <= endStr;
       });
+
+      if (isInTargetPeriod) return true;
+
+      // ✅ Check if it is a FUTURE expense (after the latest relevant period)
+      // "feature expcencess" -> Future Expenses
+      const latestEndIST = moment(latestPeriodEnd).tz("Asia/Kolkata");
+      const latestEndStr = latestEndIST.format("YYYY-MM-DD");
+
+      return expenseDateStr > latestEndStr;
     });
 
     // Format expenses with date/month information
@@ -2211,17 +2249,24 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       const expenseObj = exp.toObject();
       const addedDate = new Date(exp.expenseDate || exp.createdAt);
 
+      // Check if future
+      const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata");
+      const latestEndIST = moment(latestPeriodEnd).tz("Asia/Kolkata");
+      const isFuture = expenseIST.isAfter(latestEndIST, 'day'); // Compares dates ignoring time components if latestEndIST is inclusive, but latestPeriodEnd is a Date. Safest is day comparison.
+
       // Format date info
       const dateInfo = {
         addedDate: exp.expenseDate || exp.createdAt,
         addedDay: addedDate.getDate(),
         addedMonth: addedDate.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
+        isFuture: isFuture // ✅ Added flag
       };
 
       if (exp.addEveryMonth) {
         // Recurring expense - applies every month from the date it was added
         return {
           ...expenseObj,
+          isFuture: false, // Recurring is always relevant
           dateInfo: {
             ...dateInfo,
             type: "Recurring",
@@ -2231,18 +2276,73 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
           }
         };
       } else {
-        // One-time expense - applies only to the month it was added
-        const monthStart = new Date(addedDate.getFullYear(), addedDate.getMonth(), 1);
-        const monthEnd = new Date(addedDate.getFullYear(), addedDate.getMonth() + 1, 0);
+        // One-time expense
+        // Determine appliesFrom/appliesUntil based on period logic (simplified)
+        // If future, say "Upcoming" or "Future"
+
+        let description = `For ${dateInfo.addedMonth} only`;
+        if (isFuture) {
+          description = `Upcoming: For ${dateInfo.addedMonth}`;
+        }
+
+        // Calculate specific period it applies to (usually the rental month containing the date)
+        const appliesFrom = new Date(addedDate);
+        appliesFrom.setDate(1); // tentative start of month logic if not tied to rent period, 
+        // actually better to align with rent cycles but complexity is high. 
+        // keeping current logic simple.
+
+        // Fix existing logic for one-time
+        // We need to find which period it belongs to if any, or just use month boundaries
+
+        // Find matching target period for precise dates
+        const matchedPeriod = targetPeriods.find(p => {
+          const start = new Date(p.start);
+          const end = new Date(p.end);
+          return addedDate >= start && addedDate <= end;
+        });
+
+        let finalAppliesFrom = matchedPeriod ? matchedPeriod.start : null;
+        let finalAppliesUntil = matchedPeriod ? matchedPeriod.end : null;
+
+        // ✅ Determine Period Label for easier frontend grouping
+        let periodLabel = isFuture ? "Future" : "Unknown Period";
+        if (matchedPeriod) {
+          periodLabel = matchedPeriod.label; // e.g., "Current Month", "Previous Month"
+        } else if (!isFuture) {
+          // Fallback logic if date falls outside target periods but isn't future (e.g. historical gap)
+          periodLabel = "Past Expense";
+        }
+
+        if (!matchedPeriod) {
+          // It's a future expense outside target periods
+          // Estimate based on rental cycle logic if possible, or just use the expense date month?
+          // Let's reuse logic from `addFlatExpense` helper if available? No.
+          // Just use calendar month containing the date for display purposes if no rent period matches
+          const mStart = new Date(addedDate);
+          if (currentRent) {
+            // Try to align with rent start day (e.g. 5th)
+            const rentDay = new Date(currentRent.rentStartDate).getDate();
+            mStart.setDate(rentDay);
+            // If resulting date > addedDate, subtract month? 
+            // Logic is complex. Let's stick to simple month or just leave null if future.
+            // Actually, client uses `appliesFrom`?
+            // Let's set it to the expense month start/end roughly.
+            mStart.setDate(1);
+          }
+          finalAppliesFrom = mStart; // Fallback
+        }
 
         return {
           ...expenseObj,
+          isFuture: isFuture, // ✅ Added flag to root
+          periodLabel: periodLabel, // ✅ Added period label to root for grouping
           dateInfo: {
             ...dateInfo,
-            type: "One-time",
-            description: `For ${addedDate.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })} only`,
-            appliesFrom: monthStart,
-            appliesUntil: monthEnd,
+            type: isFuture ? "Future" : "One-time", // ✅ Differentiate type
+            description: description,
+            appliesFrom: finalAppliesFrom, // metadata
+            appliesUntil: finalAppliesUntil,
+            periodLabel: periodLabel // Also in dateInfo for completeness
           }
         };
       }

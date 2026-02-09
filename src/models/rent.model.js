@@ -110,76 +110,9 @@ rentSchema.pre("save", function (next) {
   }
 });
 
+// 
+// ⚡ Step 2: Auto Rent Increase Logic REMOVED
+// Logic is now centralized in rent.controller.js to handle Postpaid delays correctly
 //
-// ⚡ Step 2: Auto Rent Increase Logic (applied when saving a new rent or monthly refresh)
-//
-rentSchema.pre("save", async function (next) {
-  try {
-    const Tenant = mongoose.model("Tenant");
-    const tenant = await Tenant.findById(this.tenant).populate("flat", "flatNumber");
-    if (!tenant || !tenant.conditions) return next();
-
-    const {
-      rentIncreaseAfterMonths,
-      rentStartDate,
-      lastIncreaseDate,
-      rentIncreaseType,
-      rentIncreaseValue,
-    } = tenant.conditions;
-
-    // Calculate months since last increase
-    const lastDate = lastIncreaseDate || rentStartDate;
-    const monthsPassed = moment().diff(moment(lastDate), "months");
-
-    if (monthsPassed >= rentIncreaseAfterMonths) {
-      // Import helper only when needed (avoids circular import)
-      const { calculateRentIncrease } = await import("../utils/rentUtils.js");
-
-      const previousRent = tenant.rentAmount;
-      const newRent = calculateRentIncrease(tenant);
-
-      // ✅ Apply updated rent to this month's record
-      this.baseRent = newRent;
-
-      // ✅ Record rent change history
-      const rentIncreaseRecord = {
-        previousRent,
-        newRent,
-        increaseType: rentIncreaseType,
-        increaseValue: rentIncreaseValue,
-        increasedOn: new Date(),
-      };
-
-      // ✅ Update tenant directly (atomic update)
-      await Tenant.findByIdAndUpdate(tenant._id, {
-        $set: {
-          rentAmount: newRent,
-          "conditions.lastIncreaseDate": new Date(),
-        },
-        $push: { rentIncreaseHistory: rentIncreaseRecord },
-      });
-
-      // 📱 Send notification about rent increase
-      try {
-        const { notifyYearlyRentIncrease } = await import("../services/notification.service.js");
-        await notifyYearlyRentIncrease(
-          tenant.owner,
-          tenant.manager,
-          tenant._id,
-          tenant.flat?.flatNumber || "Unknown",
-          newRent
-        );
-        console.log(`📱 Rent increase notification sent for Flat ${tenant.flat?.flatNumber}: ₹${previousRent} → ₹${newRent}`);
-      } catch (notifyErr) {
-        console.error("⚠️ Rent increase notification failed:", notifyErr.message);
-      }
-    }
-
-    next();
-  } catch (err) {
-    console.error("❌ Rent auto-increase error:", err);
-    next(err);
-  }
-});
 
 export default mongoose.model("Rent", rentSchema);

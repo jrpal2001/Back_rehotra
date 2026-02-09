@@ -13,6 +13,10 @@ const OwnerSchema = new mongoose.Schema({
     agreementRenewal: { type: Boolean, default: true },
     rentBalance: { type: Boolean, default: true },
   },
+
+  // 🧾 Receipt Tracking
+  ownerCode: { type: String, unique: true, sparse: true, trim: true }, // e.g., OWN001
+  currentReceiptSequence: { type: Number, default: 0 }, // Global running counter
 });
 
 export const Owner = User.discriminator("Owner", OwnerSchema);
