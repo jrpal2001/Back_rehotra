@@ -1215,6 +1215,10 @@ const getCurrentRent = async (req, res) => {
       .populate("payments", "carryForwardAmount")
       .lean();
 
+    // ✅ CRITICAL FIX: Filter rents to ONLY include history for the CURRENT FLAT
+    // This prevents debts/credits from a previous, unrelated flat assignment from bleeding into this one.
+    const currentFlatRentRecords = rentRecords.filter(r => String(r.flat) === String(rent.flat));
+
     // 3. Fetch Tenant for Security Deposit
     const tenant = await Tenant.findById(tenantId).select("securityDeposit conditions").lean();
 
@@ -1252,9 +1256,59 @@ const getCurrentRent = async (req, res) => {
     // 🧮 LOGIC ALIGNMENT WITH TENANT PROFILE
     // ============================================================
 
+    const fallbackAssignmentBase =
+      tenant?.conditions?.moveInDate ||
+      tenant?.conditions?.rentStartDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      new Date(0);
+
+    // ✅ CRITICAL FIX: To handle re-occupied flats (same tenant, same flat, different times),
+    // we must filter strictly by the START of this current tenancy.
+    // We use the fallback base (moveInDate) as the definitive start of the current assignment.
+    // If specific active rents exist, we double check they align, but moveInDate is the source of truth for "Assignment Started".
+    const currentAssignmentStart = new Date(fallbackAssignmentBase);
+
+    // Filter the rent records to only include those that belong to THIS current tenancy
+    // i.e., Created AFTER or ON the assignment start date
+    // (Allow a small buffer for creation time vs move-in date alignment if needed, but strict is safer for now)
+    const currentTenancyRentRecords = currentFlatRentRecords.filter(r => {
+      const rentDate = new Date(r.rentStartDate);
+      // Rent must start on or after the assignment start
+      return rentDate >= currentAssignmentStart;
+    });
+
+    // ✅ DEDUPLICATION: Handle case where re-assignment created duplicate Active rents for the same month.
+    // Group by Month-Year and keep ONLY the LATEST created record.
+    // This removes "ghost" records from previous assignments that weren't cancelled.
+    const uniqueRentsMap = new Map();
+    // Sort by createdAt ASC so newer overwrites older in the map
+    currentTenancyRentRecords.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+
+    currentTenancyRentRecords.forEach(r => {
+      const key = `${r.month}-${r.year}`;
+      uniqueRentsMap.set(key, r);
+    });
+
+    // Replace with deduplicated list
+    const validRentRecords = Array.from(uniqueRentsMap.values());
+    // Also re-assign to currentTenancyRentRecords for consistency (or use validRentRecords downstream)
+    const distinctTenancyRentRecords = validRentRecords;
+
+
+    console.log("DEBUG: currentAssignmentStart:", currentAssignmentStart);
+    console.log("DEBUG: distinctTenancyRentRecords:", distinctTenancyRentRecords.map(r => ({
+      id: r._id,
+      startDate: r.rentStartDate,
+      createdAt: r.createdAt,
+      remainingBalance: r.remainingBalance,
+      payments: r.payments
+    })));
+
+
     // 1. Calculate Previous Arrears (Sum remainingBalance of OTHER Active rents)
     // ✅ CRITICAL FIX: Only include rents that started BEFORE the current rent
-    const previousArrears = rentRecords
+    const previousArrears = distinctTenancyRentRecords
       .filter(r => {
         if (r.status !== "Active") return false;
         if (r._id.toString() === rent._id.toString()) return false;
@@ -1263,13 +1317,21 @@ const getCurrentRent = async (req, res) => {
       })
       .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
 
+    console.log("DEBUG: previousArrears:", previousArrears);
+
     // 2. Calculate Available Advance (Carry Forward)
-    // Sum carryForwardAmount from ALL payments in ALL rent records
-    const totalAdvanceAvailable = rentRecords.reduce((total, r) => {
+    // Sum carryForwardAmount from ALL payments in ALL *OTHER* rent records
+    // 🔥 FIX: Exclude current rent's payments because they are already counted in 'totalPaid'
+    // Including them here would double-count the deduction (once in previousBalance, once in totalPaid)
+    const totalAdvanceAvailable = distinctTenancyRentRecords.reduce((total, r) => {
+      if (r._id.toString() === rent._id.toString()) return total; // Skip current rent
+
       const rPayments = r.payments || [];
       const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
       return total + rAdvance;
     }, 0);
+
+    console.log("DEBUG: totalAdvanceAvailable:", totalAdvanceAvailable);
 
     // 3. Postpaid Hiding Logic
     let baseRentToCheck = rentData.baseRent || 0;
@@ -1297,53 +1359,9 @@ const getCurrentRent = async (req, res) => {
     // - Positive previousBalance: Amount owed from previous months
     // - Negative previousBalance: Credit/overpayment (e.g., -750 means ₹750 credit)
 
-    // 🔥 FIX: Use dynamically calculated previousArrears instead of stored rentData.previousBalance
-    // This ensures that if a past rent was updated (e.g. backdated expense added), the current bill reflects the new arrears immediately.
-    const rawPreviousBalance = previousArrears;
-
-    // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
-    // If overpaid, this will be negative (credit)
-    const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
-
-    // ----------------------------------------------------------------------
-    // 🙈 isRentHidden Logic (Postpaid - Living Month)
-    // ----------------------------------------------------------------------
-    // If Postpaid AND we are inside the rent period (e.g. Living in Jan, Bill due Feb)
-    // Then we HIDE the Base Rent & Maintenance (show as 0)
-    // But we SHOW the Expenses.
-    const currentTime = new Date();
-    const isPostpaid = tenant?.conditions?.paymentMode === "Postpaid";
-    const livingMonthStart = new Date(rentData.rentStartDate);
-    const livingMonthEnd = new Date(rentData.rentEndDate);
-
-    // Check if "Now" is between Start and End (Active Living Month)
-    // And it is Postpaid
-    const isLivingMonth = isPostpaid && (currentTime >= livingMonthStart && currentTime <= livingMonthEnd);
-    const shouldHideRent = isLivingMonth && populated.paymentStatus !== "Paid"; // Only hide if not already paid? Usually paid means logic handled above.
-
-    // 5. Update Rent Data
-    rentData.baseRent = baseRentToCheck;
-    rentData.maintenanceCharges = maintenanceToCheck;
-
-    // Recalculate Totals from scratch (Components) to avoid double-counting
-    // Total = Base + Maint + Expenses + Previous(Adjusted)
-    const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (rentData.expenses || 0) + finalPreviousBalance);
-    const finalRemainingBalance = Math.max(0, finalTotalPayable - (rentData.totalPaid || 0));
-
-    rentData.totalPayable = finalTotalPayable;
-    rentData.remainingBalance = finalRemainingBalance;
-
-    rentData.previousBalance = finalPreviousBalance; // ✅ Can be negative for credit
-    // ✅ DEPRECATED: carryForwardBalance is now consolidated into previousBalance (as negative)
-    rentData.carryForwardBalance = totalAdvanceAvailable;
-    rentData.isRentHidden = shouldHideRent;
-
-    // 6. Security Deposit info
-    // ✅ Logic Update: Hide security deposit amount if rent is hidden
-    const securityDepositRemaining = tenant?.securityDeposit?.remainingDeposit || 0;
-    rentData.securityDepositRemaining = securityDepositRemaining;
-    rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositRemaining;
-    rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositRemaining;
+    // ============================================================
+    // 🧾 EXPENSES PRE-CALCULATION (Moved Up for Usage)
+    // ============================================================
 
     // ============================================================
     // 🧾 EXPENSES LIST RETRIEVAL
@@ -1351,24 +1369,11 @@ const getCurrentRent = async (req, res) => {
 
     // ✅ CRITICAL: Only show expenses created during THIS assignment
     // Detect assignment start from earliest ACTIVE rent for this tenant+flat
-    const activeRentsForFlat = rentRecords.filter((r) => {
+    const activeRentsForFlat = distinctTenancyRentRecords.filter((r) => {
       if (r.status !== "Active") return false; // ignore cancelled/archived rents
       const rentFlatId = r.flat?._id || r.flat;
       return String(rentFlatId) === String(rent.flat);
     });
-
-    const fallbackAssignmentBase =
-      tenant?.conditions?.rentStartDate ||
-      tenant?.conditions?.moveInDate ||
-      tenant.leaseStart ||
-      tenant.createdAt ||
-      new Date(0);
-
-    const currentAssignmentStart = activeRentsForFlat.length
-      ? activeRentsForFlat
-        .map((r) => r.createdAt || new Date(0))
-        .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0))
-      : fallbackAssignmentBase;
 
     // Helper to fetch expenses for a date range (filtered by current assignment)
     const fetchExpensesForPeriod = async (startDate, endDate) => {
@@ -1407,8 +1412,75 @@ const getCurrentRent = async (req, res) => {
     rentData.displayExpenses = populated.paymentStatus === "Paid" ? nextMonthExpensesList : currentExpensesList;
 
     // ✅ ALWAYS calculate expenses dynamically from expense list (not stored rent.expenses)
-    // This ensures newly added expenses are included even if rent record wasn't updated
     const dynamicCurrentExpenses = currentExpensesList.reduce((sum, item) => sum + (item.amount || 0), 0);
+
+    // 🔥 FIX: Use dynamically calculated previousArrears instead of stored rentData.previousBalance
+    // This ensures that if a past rent was updated (e.g. backdated expense added), the current bill reflects the new arrears immediately.
+    const rawPreviousBalance = previousArrears;
+
+    // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
+    // If overpaid, this will be negative (credit)
+    // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
+    // If overpaid, this will be negative (credit)
+    let finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+
+    // 🔥 FIX: Also deduct any surplus from CURRENT rent payment to reflect "Net Balance"
+    // User wants to see: Arrears (120) - Current Surplus (320) = -200
+    // Current Surplus = TotalPaid (446) - Current Charges (126)
+
+    // Calculate Current Charges correctly
+    // Note: expenses should be the dynamic ones, stored expenses might be stale if not paid
+    // But for payment surplus logic, we should use what is *actually* payable for this month
+    const currentCharges = (rentData.baseRent || 0) + (rentData.maintenanceCharges || 0) + (dynamicCurrentExpenses || 0);
+    const currentPaid = rentData.totalPaid || 0;
+
+    // Surplus is amount paid *beyond* current month's charges
+    // This surplus conceptually goes towards clearing arrears first, then carry forward
+    const currentRentSurplus = Math.max(0, currentPaid - currentCharges);
+
+    if (currentRentSurplus > 0) {
+      finalPreviousBalance -= currentRentSurplus;
+    }
+
+    // ----------------------------------------------------------------------
+    // 🙈 isRentHidden Logic (Postpaid - Living Month)
+    // ----------------------------------------------------------------------
+    // If Postpaid AND we are inside the rent period (e.g. Living in Jan, Bill due Feb)
+    // Then we HIDE the Base Rent & Maintenance (show as 0)
+    // But we SHOW the Expenses.
+    const currentTime = new Date();
+    const isPostpaid = tenant?.conditions?.paymentMode === "Postpaid";
+    const livingMonthStart = new Date(rentData.rentStartDate);
+    const livingMonthEnd = new Date(rentData.rentEndDate);
+
+    // Check if "Now" is between Start and End (Active Living Month)
+    // And it is Postpaid
+    const isLivingMonth = isPostpaid && (currentTime >= livingMonthStart && currentTime <= livingMonthEnd);
+    const shouldHideRent = isLivingMonth && populated.paymentStatus !== "Paid"; // Only hide if not already paid? Usually paid means logic handled above.
+
+    // 5. Update Rent Data
+    rentData.baseRent = baseRentToCheck;
+    rentData.maintenanceCharges = maintenanceToCheck;
+
+    // Recalculate Totals from scratch (Components) to avoid double-counting
+    // Total = Base + Maint + Expenses + Previous(Adjusted)
+    const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (rentData.expenses || 0) + finalPreviousBalance);
+    const finalRemainingBalance = Math.max(0, finalTotalPayable - (rentData.totalPaid || 0));
+
+    rentData.totalPayable = finalTotalPayable;
+    rentData.remainingBalance = finalRemainingBalance;
+
+    rentData.previousBalance = finalPreviousBalance; // ✅ Can be negative for credit
+    // ✅ FIX: carryForwardBalance should reflect the Net Credit (if previousBalance is negative)
+    rentData.carryForwardBalance = finalPreviousBalance < 0 ? Math.abs(finalPreviousBalance) : 0;
+    rentData.isRentHidden = shouldHideRent;
+
+    // 6. Security Deposit info
+    // ✅ Logic Update: Hide security deposit amount if rent is hidden
+    const securityDepositRemaining = tenant?.securityDeposit?.remainingDeposit || 0;
+    rentData.securityDepositRemaining = securityDepositRemaining;
+    rentData.totalPayableWithSecurityDeposit = rentData.totalPayable + securityDepositRemaining;
+    rentData.totalRemainingWithSecurityDeposit = rentData.remainingBalance + securityDepositRemaining;
 
     // ✅ When rent is Paid, zero out current month charges (they are cleared)
     // But show next month's expenses total for preview

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import moment from "moment";
 import { generateSMSOtp } from "../utils/sms/generateRandomCode.js";
 import { ApiError } from "../utils/ApiError.js";
 import Otp from "../models/users/Otp.model.js";
@@ -3573,7 +3574,9 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         if (payment.rentPayableBreakdown) {
           payment.rentPayableBreakdown.expenses = dynamicVals.expenses;
           payment.rentPayableBreakdown.totalPayable = dynamicVals.totalPayable;
-          payment.rentPayableBreakdown.totalRemaining = dynamicVals.remainingBalance;
+          // ✅ Recalculate remaining balance based on dynamic total payable and cumulative paid
+          payment.rentPayableBreakdown.totalRemaining = Math.max(0, dynamicVals.totalPayable - payment.rentPayableBreakdown.totalPaidAfterThis);
+          payment.rentPayableBreakdown.paidDateIST = payment.createdAt ? moment(payment.createdAt).utcOffset("+05:30").format() : null; // ✅ Format createdAt to IST
         }
       }
     });

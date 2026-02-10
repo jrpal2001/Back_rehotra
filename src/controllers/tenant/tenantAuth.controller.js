@@ -61,6 +61,41 @@ const tenantProfile = asyncHandler(async (req, res) => {
       .sort({ year: -1, createdAt: -1 }) // Most recent first
       .lean();
 
+    // ✅ CRITICAL FIX: Filter rents to ONLY include history for the CURRENT FLAT
+    // This prevents debts/credits from a previous, unrelated flat assignment from bleeding into this one.
+    // If tenant.flat is populated (object), use _id. If it's ID, use it directly.
+    const currentFlatId = tenant.flat?._id || tenant.flat;
+    const currentFlatRentRecords = rentRecords.filter(r => {
+      const rFlatId = r.flat?._id || r.flat;
+      return String(rFlatId) === String(currentFlatId);
+    });
+
+    // ✅ CRITICAL FIX: To handle re-occupied flats, filter strictly by current tenancy start.
+    const currentAssignmentStart = new Date(
+      tenant.conditions?.moveInDate ||
+      tenant.conditions?.rentStartDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      0
+    );
+
+    const currentTenancyRentRecordsRaw = currentFlatRentRecords.filter(r => {
+      const rentDate = new Date(r.rentStartDate);
+      return rentDate >= currentAssignmentStart;
+    });
+
+    // ✅ DEDUPLICATION: Handle re-assignment duplicates
+    const uniqueRentsMap = new Map();
+    // Sort by createdAt ASC so newer overwrites older in the map
+    currentTenancyRentRecordsRaw.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+
+    currentTenancyRentRecordsRaw.forEach(r => {
+      const key = `${r.month}-${r.year}`;
+      uniqueRentsMap.set(key, r);
+    });
+
+    const currentTenancyRentRecords = Array.from(uniqueRentsMap.values());
+
 
     // ✅ Get current rent status from the appropriate ACTIVE rent record
     // For Postpaid: Use oldest UNPAID rent (tenant needs to pay pending dues first)
@@ -77,19 +112,22 @@ const tenantProfile = asyncHandler(async (req, res) => {
       const completedRents = activeRents.filter(r => new Date(r.rentEndDate) < now);
 
       if (completedRents.length > 0) {
-        // Get newest completed rent (Latest Bill)
-        latestActiveRent = completedRents.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0];
+        // Sort rent records by date (Newest first)
+        // Use the filtered list for history
+        const sortedRentRecords = currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate));
+        latestActiveRent = sortedRentRecords[0];
       } else {
         // No completed rent (e.g. first month of tenancy), use most recent running rent
-        latestActiveRent = activeRents.length > 0
-          ? activeRents.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0]
-          : rentRecords[0];
+        // Use filtered list here too for consistency
+        latestActiveRent = currentTenancyRentRecords.length > 0
+          ? currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0]
+          : activeRents[0] || rentRecords[0]; // Fallback if no flat records (shouldn't happen for active tenant)
       }
     } else {
       // For Prepaid: Use most recent rent
-      latestActiveRent = activeRents.length > 0
-        ? activeRents.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0]
-        : rentRecords[0];
+      latestActiveRent = currentTenancyRentRecords.length > 0
+        ? currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0]
+        : activeRents[0] || rentRecords[0];
     }
     const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
@@ -102,18 +140,23 @@ const tenantProfile = asyncHandler(async (req, res) => {
     });
 
     // Earliest Active rent.createdAt for this tenant+flat = assignment start
-    let currentAssignmentStart =
-      tenant.conditions?.rentStartDate ||
-      tenant.conditions?.moveInDate ||
-      tenant.leaseStart ||
-      tenant.createdAt ||
-      new Date(0);
-
+    // ✅ Use the currentAssignmentStart we calculated earlier
     if (activeRentsForFlat.length > 0) {
       const earliestCreated = activeRentsForFlat
         .map((r) => r.createdAt || new Date(0))
         .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0));
-      currentAssignmentStart = earliestCreated;
+
+      // If the earliest active rent is OLDER than our fallback/moveInDate, use it.
+      // This handles cases where rentStartDate might be slightly off but rent records exist.
+      if (earliestCreated < currentAssignmentStart) {
+        // Only update if it makes sense (e.g. not 1970)
+        if (earliestCreated.getFullYear() > 2000) {
+          // Actually, we should stick to the STRICT moveInDate/rentStartDate for tenancy scoping 
+          // to avoid picking up previous tenancy records. 
+          // So we will NOT override it with rent records unless we are sure they belong to this tenancy.
+          // For now, let's trust the moveInDate based start we defined earlier.
+        }
+      }
     }
 
     // ✅ Fetch flat expenses for this tenant from CURRENT assignment only
@@ -133,7 +176,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     // ✅ Format rent records and filter duplicates by overlapping periods
     // Sort by createdAt descending to keep the most recent record for each period
-    const sortedRentRecords = [...rentRecords].sort((a, b) =>
+    // ✅ FIX: Use currentFlatRentRecords to only show history for this flat
+    const sortedRentRecords = [...currentTenancyRentRecords].sort((a, b) =>
       new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
     );
 
@@ -577,7 +621,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           };
 
           const currentRentStartNormalized = normalizeDateForComparison(currentRentStartDate);
-          const hasPreviousRents = rentRecords.some(r => {
+          const hasPreviousRents = currentTenancyRentRecords.some(r => {
             if (!r.rentStartDate) return false;
             const rId = r._id?.toString();
             // Exclude current rent record by ID
@@ -592,7 +636,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
           // Calculate Arrears (Sum of remainingBalance of all prior active rents)
           // ✅ FIX: Dynamic calculation instead of stored value
-          const dynamicPreviousArrears = rentRecords
+          const dynamicPreviousArrears = currentTenancyRentRecords
             .filter(r => {
               if (r.status !== "Active") return false;
               const rId = r._id?.toString();
@@ -616,8 +660,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
             rawPreviousBalance = 0;
           }
 
-          // Calculate Available Advance
+          // ✅ FIX: Allow negative previous balance (Credit)
+          // Do NOT clamp to 0 here.
+          // 🔥 FIX: Exclude current rent's payments because they are already counted in 'totalPaid'
           const totalAdvanceAvailable = finalFormattedRentRecords.reduce((total, r) => {
+            if (String(r.rentId) === String(latestActiveRent._id)) return total; // Skip current rent
+
             const rPayments = r.payments || [];
             const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
             return total + rAdvance;
@@ -625,11 +673,22 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
           // ✅ FIX: Allow negative previous balance (Credit)
           // Do NOT clamp to 0 here.
-          const finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+          let finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+
+          // 🔥 FIX: Also deduct any surplus from CURRENT rent payment to reflect "Net Balance"
+          // User wants to see: Arrears (120) - Current Surplus (320) = -200
+          // Current Surplus = TotalPaid (446) - Current Charges (126)
+          const currentCharges = (baseRentToCheck || 0) + (maintenanceToCheck || 0) + (latestActiveRent.expenses || 0);
+          const currentPaid = latestActiveRent.totalPaid || 0;
+          const currentRentSurplus = Math.max(0, currentPaid - currentCharges);
+
+          if (currentRentSurplus > 0) {
+            finalPreviousBalance -= currentRentSurplus;
+          }
 
           // 6️⃣ RECALCULATE Totals from Scratch (Components)
           // Total = Base + Maint + Expenses + Previous(Adjusted)
-          const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + dynamicExpenses + finalPreviousBalance);
+          const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (latestActiveRent.expenses || 0) + finalPreviousBalance);
 
           // Remaining = Total - Paid
           const totalPaidSoFar = latestActiveRent.totalPaid || 0;
@@ -645,15 +704,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           const rentEndIST = formatDateCorrectlyIST(currentPeriod.rentEndDate);
           const rentDueDateIST = formatDateCorrectlyIST(currentPeriod.rentDueDate);
 
-          // 6️⃣ REFACTOR: Merge Carry Forward into Previous Balance (Net Balance)
-          // `getCurrentRent` behavior: Credit is shown as negative Previous Balance
-          // Current Logic: previousBalance = Debt, carryForwardBalance = Credit
-          // New Logic: previousBalance = Debt - Credit
-          const previousBalanceDebt = rawPreviousBalance; // ✅ FIX: Use dynamic rawPreviousBalance (2100), not stored value (2000)
 
-          // ✅ FIX: Use calculated totalAdvanceAvailable (from payments), NOT undefined field
-          const carryForwardCredit = totalAdvanceAvailable;
-          const netPreviousBalance = previousBalanceDebt - carryForwardCredit;
 
           return {
             month: latestActiveRent.month,
@@ -686,7 +737,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             securityDeposit: tenant.securityDeposit?.remainingDeposit || 0,
 
             // ✅ UPDATED: Use Net Previous Balance (matches getCurrentRent)
-            previousBalance: netPreviousBalance,
+            previousBalance: finalPreviousBalance,
 
             totalPayable: finalTotalPayable,
             totalPaid: latestActiveRent.totalPaid,
@@ -697,7 +748,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
             totalPaymentStatus: latestActiveRent.paymentStatus === "Paid" && (tenant.securityDeposit?.remainingDeposit > 0) ? "Partially Paid" : latestActiveRent.paymentStatus,
 
-            carryForwardBalance: carryForwardCredit,
+            carryForwardBalance: finalPreviousBalance < 0 ? Math.abs(finalPreviousBalance) : 0,
 
             paymentStatus: latestActiveRent.paymentStatus,
             rentDueDate: latestActiveRent.rentDueDate,
