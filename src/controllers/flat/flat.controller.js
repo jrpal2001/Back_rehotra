@@ -1015,194 +1015,82 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         // If all paid, then show the latest future rent.
         const paymentMode = flat.tenant?.conditions?.paymentMode || "Prepaid";
 
-        // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
-        // If all paid, then show the latest future rent.
-
         // ---------------------------------------------------------
-        // ✅ FIX: Robust Status Calculation (Filter Ghost Arrears)
+        // ✅ FIX: Improved Status Calculation & Postpaid Handling
         // ---------------------------------------------------------
-        // We need to fetch ALL active rents to calculate the TRUE previous balance
-        // because the latest rent record might have "Ghost Arrears" from previous tenancies.
-
         const allTenantRents = await Rent.find({
           flat: flat._id,
           tenant: flat.tenant._id,
           status: "Active"
-        })
-          .lean();
+        }).lean();
 
-        // 1. Determine Assignment Start (Logic from rent.controller.js)
-        const moveInDate = flat.tenant?.conditions?.moveInDate ? new Date(flat.tenant.conditions.moveInDate) : new Date(0);
-        let currentAssignmentStart = moveInDate;
-
-        // Refine start date based on earliest creation (if valid)
-        if (allTenantRents.length > 0) {
-          const earliestCreated = allTenantRents
-            .map(r => r.createdAt || new Date(0))
-            .reduce((min, cur) => (cur < min ? cur : min), allTenantRents[0].createdAt || new Date(0));
-
-          // If rents were created BEFORE moveIn (rare), use creation. 
-          // But for limiting scope, we usually trust moveIn, or the rent start.
-          // Here we just want to filter OUT old tenancy records.
-          // If re-occupied, older records date back to last year. New records date to now.
-          // We can use the logic: Filter rents where RentEndDate < MoveInDate? No.
-          // We use the same Creation Date filtering as rent.controller if possible.
-
-          // Simplified: Filter rents where RentStartDate >= MoveInDate (approx)
-          // or better: creation date.
-
-          // Let's use the Deduplication Logic:
-          // Group by Month-Year, keep Latest Created.
-        }
-
-        // 2. Deduplicate (Handle Re-assignment Overlaps)
-        // Sort by createdAt ASC
+        // Deduplicate (Handle Re-assignment Overlaps) - Keep Latest Created per Month
         allTenantRents.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
         const uniqueRentsMap = new Map();
         allTenantRents.forEach(r => {
-          // Only consider rents that look valid for this tenancy
-          // For simplicity in dashboard, we take ALL active rents for this tenant-flat combination
-          // and deduplicate.
           const d = new Date(r.rentStartDate);
           const key = `${d.getMonth()}-${d.getFullYear()}`;
           uniqueRentsMap.set(key, r);
         });
         const distinctRents = Array.from(uniqueRentsMap.values());
 
-        // 3. Find the "Latest" rent for Display (from the unique set)
-        // Sort by RentStartDate DESC
+        // Sort by RentStartDate DESC (Latest First)
         distinctRents.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate));
-        let latestRent = distinctRents[0];
 
-        // If Postpaid, maybe pick the oldest due?
-        // The dashboard wants to show "Next Due Date".
-        // If there are PENDING rents, pick the oldest PENDING.
-        let displayRent = latestRent;
-
-        const pendingRents = distinctRents.filter(r =>
-          (r.paymentStatus === "Pending" || r.paymentStatus === "Partially Paid") &&
-          (paymentMode !== "Postpaid" || new Date(r.rentEndDate) <= new Date())
-        );
-
-        if (pendingRents.length > 0) {
-          // Pick oldest pending for Due Date display
-          pendingRents.sort((a, b) => new Date(a.rentStartDate) - new Date(b.rentStartDate));
-          displayRent = pendingRents[0];
+        // 1. Filter Valid Rents for Display
+        let validRents = distinctRents;
+        if (paymentMode === "Postpaid") {
+          // Postpaid: Only show rents where usage period has ended
+          validRents = distinctRents.filter(r => new Date(r.rentEndDate) <= new Date());
         }
 
-        // 4. Calculate Payment Status Dynamically
-        // We check the latest rent's status, but verify its balance.
+        // 2. Select Display Rent
+        let displayRent = null;
+
+        if (validRents.length > 0) {
+          // Check if Latest Valid Rent is PAid
+          const latestValid = validRents[0];
+          const latestRem = (latestValid.totalPayable || 0) - (latestValid.totalPaid || 0);
+
+          if (latestRem <= 0 || latestValid.paymentStatus === "Paid") {
+            // Latest is paid -> All previous should be considered settled
+            displayRent = latestValid;
+          } else {
+            // Latest has dues -> Find the oldest broken link (Oldest Pending/Overdue)
+            const pendingRents = validRents.filter(r =>
+              r.paymentStatus === "Pending" || r.paymentStatus === "Partially Paid" || r.paymentStatus === "Overdue"
+            );
+
+            if (pendingRents.length > 0) {
+              // Show Oldest Pending
+              pendingRents.sort((a, b) => new Date(a.rentStartDate) - new Date(b.rentStartDate));
+              displayRent = pendingRents[0];
+            } else {
+              displayRent = latestValid;
+            }
+          }
+        } else {
+          // No valid rents (e.g. New Postpaid tenant, first month not over)
+          // Fallback to Future Rent (distinctRents[0]) if exists
+          displayRent = distinctRents.length > 0 ? distinctRents[0] : null;
+        }
+
+        let latestRent = displayRent;
         let paymentStatus = displayRent ? displayRent.paymentStatus : "";
 
+        // 3. Simple Balance Check
         if (displayRent) {
-          // Recalculate Previous Arrears for this specific rent?
-          // That's heavy. 
-          // Shortcut: use the already calculated 'remainingBalance' from the DB record? 
-          // NO, that's the problem.
-
-          // But wait, if we deduplicated, we filtered out ghost records?
-          // No, the "Active" records themselves contain the bad 'previousBalance' value inside them.
-          // We need to re-sum the arrears chain? Too complex for dashboard.
-
-          // HACK: Use 'totalPaid' vs 'currentMonthCharges'.
-          // If totalPaid >= (base + maint + expenses), then Current Month is Paid.
-          // If user has "paid all remaining", then old arrears shouldn't matter?
-          // But if they TRULY owe arrears, we must show it.
-
-          // Let's rely on the user's specific case: "Ghost Arrears".
-          // Ghost Arrears usually happen when `previousBalance` > 0.
-          // If we calculate (totalPayable - totalPaid) and it is POSITIVE, it's Partial.
-          // The user's case: 84k payable - 72k paid = 12k remaining.
-          // But 60k of that payable is Ghost.
-
-          // How to detect Ghost?
-          // Ghost Arrears come from Rents that are NOT in `distinctRents`?
-          // No, `previousBalance` is a number stored on the doc.
-
-          // We might have to fetch the tenant's profile summary style?
-          // No, too slow.
-
-          // Compromise:
-          // If `remainingBalance` <= 0, mark Paid. (Already did this).
-          // If `remainingBalance` > 0, check if `previousBalance` is suspicious?
-          // No.
-
-          // Let's stick to the Deduplicated List logic used in rent Controller.
-          // Is there a way to call `getCurrentRent` logic helper?
-          // No.
-
-          // Revert to "Remaining from DB" logic but ensure we picked the RIGHT rent record (Deduplicated).
-          // Maybe `pendingQuery` picked a "Ghost Record" that was duplicate?
-          // If we use `distinctRents`, we ignore ghost duplicates.
-          // If `displayRent` is from `distinctRents`, it's a valid record.
-          // Does `displayRent` (Feb) still have bad `previousBalance`? Yes.
-
-          // Solution: Real-time Calculation of Arrears for Dashboard?
-          // Arrears = Sum of `remainingBalance` of all PAST distinct rents.
-          // Current Remaining = (Current rent charges) + Arrears - TotalPaid.
-          // Wait, `remainingBalance` in DB is supposed to track this.
-
-          // If the DB is wrong, the Dashboard is wrong.
-          // The FIX in `getCurrentRent` was to IGNORE the DB's `previousBalance` and sum up past arrears manually.
-
-          // OK, I'll do that here for the Display Rent.
-          // 1. Calculate `truePreviousArrears` = Sum of `remainingBalance` of ALL `distinctRents` OLDER than `displayRent`.
-          // 2. Calculate `trueTotalPayable` = `displayRent.currentCharges` + `truePreviousArrears`.
-          // 3. `trueRemaining` = `trueTotalPayable` - `displayRent.totalPaid`.
-
-          // This is the robust fix.
-
-          const r = displayRent;
-          const olderRents = distinctRents.filter(old => new Date(old.rentStartDate) < new Date(r.rentStartDate));
-          const truePreviousArrears = olderRents.reduce((sum, old) => sum + (old.remainingBalance || 0), 0);
-
-          if (flat.flatNumber === "101") {
-            const storedCurrentCharges = (r.totalPayable || 0) - (r.previousBalance || 0);
-            const trueTotalPayable = storedCurrentCharges + truePreviousArrears;
-            const trueRemaining = trueTotalPayable - (r.totalPaid || 0);
-
-            console.log("DEBUG: --- Flat 101 Robust Calc ---");
-            console.log("DEBUG: R ID:", r._id, "Month:", r.month, "Year:", r.year);
-            console.log("DEBUG: distinctRents Count:", distinctRents.length);
-            console.log("DEBUG: olderRents Count:", olderRents.length);
-            console.log("DEBUG: True Previous Arrears (sum of older remaining):", truePreviousArrears);
-            console.log("DEBUG: Stored Current Charges (payable - prev):", storedCurrentCharges);
-            console.log("DEBUG: True Total Payable (current + truePrev):", trueTotalPayable);
-            console.log("DEBUG: Total Paid:", r.totalPaid);
-            console.log("DEBUG: Final True Remaining:", trueRemaining);
-            console.log("DEBUG: ---------------------------");
-          }
-
-          const currentCharges = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0); // Approximation (expenses might be old)
-          // Ideally use r.totalPayable - r.previousBalance.
-          // But r.previousBalance is tainted.
-
-          // Determine DB stored previous balance to subtract?
-          // r.totalPayable = current + prev.
-          // So current = r.totalPayable - r.previousBalance.
-          const storedCurrentCharges = (r.totalPayable || 0) - (r.previousBalance || 0);
-
-          const trueTotalPayable = storedCurrentCharges + truePreviousArrears;
-          const trueRemaining = trueTotalPayable - (r.totalPaid || 0);
-
-          if (trueRemaining <= 0) {
+          const effectiveRemaining = (displayRent.totalPayable || 0) - (displayRent.totalPaid || 0);
+          if (effectiveRemaining <= 0) {
             paymentStatus = "Paid";
-          } else if ((r.totalPaid || 0) > 0) {
+          } else if ((displayRent.totalPaid || 0) > 0) {
             paymentStatus = "Partially Paid";
-          } else {
-            paymentStatus = r.paymentStatus; // pending/overdue
           }
-
-          // Use `displayRent` as `latestRent` for the push
-          latestRent = displayRent;
         }
 
         const dueDateISTMoment = latestRent?.rentDueDate
           ? formatDateCorrectlyIST(latestRent.rentDueDate)
           : null;
-
-
-
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
