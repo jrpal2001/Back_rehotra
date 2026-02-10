@@ -212,7 +212,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
 
       status: r.status,
       paymentStatus: r.paymentStatus,
-      rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").format() : null,
+      rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : null,
       month: r.month,
       year: r.year,
       paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
@@ -730,7 +730,7 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
 
     status: r.status,
     paymentStatus: r.paymentStatus,
-    rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").format() : null,
+    rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : null,
     month: r.month,
     year: r.year,
     paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
@@ -2143,7 +2143,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
           rentDueDate: rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate
-            ? moment(rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").format()
+            ? moment(rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format()
             : "",
           assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentMap.get(flat.tenant?._id?.toString())?.rentStartDate || null,
           unassignedDate: null,
@@ -2180,7 +2180,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
           paymentStatus: rentInfo.paymentStatus || "Pending",
           month: rentInfo.month || "",
           year: rentInfo.year || "",
-          rentDueDate: rentInfo.rentDueDate ? moment(rentInfo.rentDueDate).utcOffset("+05:30").format() : "",
+          rentDueDate: rentInfo.rentDueDate ? moment(rentInfo.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : "",
         }
         : {
           totalPayable: 0,
@@ -2366,7 +2366,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           managerName: safe(flat.manager?.fullName),
         },
         rent: {
-          dueDate: rentInfo?.rentDueDate ? moment(rentInfo.rentDueDate).utcOffset("+05:30").format() : "",
+          dueDate: rentInfo?.rentDueDate ? moment(rentInfo.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : "",
           amount: safe(rentInfo?.totalPayable, 0),
           paymentStatus: safe(rentInfo?.paymentStatus),
         },
