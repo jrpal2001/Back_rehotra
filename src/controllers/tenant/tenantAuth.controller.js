@@ -80,8 +80,10 @@ const tenantProfile = asyncHandler(async (req, res) => {
     );
 
     const currentTenancyRentRecordsRaw = currentFlatRentRecords.filter(r => {
-      const rentDate = new Date(r.rentStartDate);
-      return rentDate >= currentAssignmentStart;
+      const rentDate = moment(r.rentStartDate);
+      const assignmentStart = moment(currentAssignmentStart);
+      // Use SAME DAY comparison or After
+      return rentDate.isSameOrAfter(assignmentStart, 'day');
     });
 
     // ✅ DEDUPLICATION: Handle re-assignment duplicates
@@ -634,65 +636,60 @@ const tenantProfile = asyncHandler(async (req, res) => {
             return otherRentStartDate < currentRentStartNormalized;
           });
 
-          // Calculate Arrears (Sum of remainingBalance of all prior active rents)
-          // ✅ FIX: Dynamic calculation instead of stored value
-          const dynamicPreviousArrears = currentTenancyRentRecords
-            .filter(r => {
-              if (r.status !== "Active") return false;
-              const rId = r._id?.toString();
-              // Exclude current rent
-              if (rId === currentRentId) return false;
+          // ✅ FIX: Net Previous Balance Calculation
+          // 1. Arrears = Sum of `remainingBalance` of all STRICTLY OLDER rents.
+          // 2. Credits = Sum of `carryForwardAmount` of all STRICTLY OLDER rents.
 
-              const otherRentStartDate = normalizeDateForComparison(r.rentStartDate);
-              if (!otherRentStartDate || !currentRentStartNormalized) return false;
+          // previousBalance (Net) = Arrears - Credits.
 
-              // Include only rents strictly before current rent
-              return otherRentStartDate < currentRentStartNormalized;
-            })
-            .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+          let trueArrears = 0;
+          let trueCredits = 0;
 
-          let rawPreviousBalance = 0;
-          if (hasPreviousRents) {
-            // Use dynamic arrears if available, otherwise fallback (though dynamic should be 0 if no prev rents)
-            rawPreviousBalance = dynamicPreviousArrears;
-          } else {
-            // Force to 0 if this is the first rent record
-            rawPreviousBalance = 0;
-          }
+          finalFormattedRentRecords.forEach(r => {
+            // Skip current rent
+            if (String(r.rentId) === String(latestActiveRent._id)) return;
 
-          // ✅ FIX: Allow negative previous balance (Credit)
-          // Do NOT clamp to 0 here.
-          // 🔥 FIX: Exclude current rent's payments because they are already counted in 'totalPaid'
-          const totalAdvanceAvailable = finalFormattedRentRecords.reduce((total, r) => {
-            if (String(r.rentId) === String(latestActiveRent._id)) return total; // Skip current rent
+            // Check if older
+            const rDate = new Date(r.rentStartDate);
+            const currDate = new Date(latestActiveRent.rentStartDate);
 
-            const rPayments = r.payments || [];
-            const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
-            return total + rAdvance;
-          }, 0);
+            if (rDate < currDate) {
+              trueArrears += (r.remainingBalance || 0);
 
-          // ✅ FIX: Allow negative previous balance (Credit)
-          // Do NOT clamp to 0 here.
-          let finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+              const rPayments = r.payments || [];
+              const rCredit = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
+              trueCredits += rCredit;
+            }
+          });
 
-          // 🔥 FIX: Also deduct any surplus from CURRENT rent payment to reflect "Net Balance"
-          // User wants to see: Arrears (120) - Current Surplus (320) = -200
-          // Current Surplus = TotalPaid (446) - Current Charges (126)
-          const currentCharges = (baseRentToCheck || 0) + (maintenanceToCheck || 0) + (latestActiveRent.expenses || 0);
-          const currentPaid = latestActiveRent.totalPaid || 0;
-          const currentRentSurplus = Math.max(0, currentPaid - currentCharges);
-
-          if (currentRentSurplus > 0) {
-            finalPreviousBalance -= currentRentSurplus;
-          }
+          // Allow negative previous balance (Credit)
+          let finalPreviousBalance = trueArrears - trueCredits;
 
           // 6️⃣ RECALCULATE Totals from Scratch (Components)
-          // Total = Base + Maint + Expenses + Previous(Adjusted)
-          const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (latestActiveRent.expenses || 0) + finalPreviousBalance);
+          // Total = Base + Maint + Expenses + Previous(Net)
+          // If Previous is negative, it reduces the total payable.
+          let finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (latestActiveRent.expenses || 0) + finalPreviousBalance);
 
           // Remaining = Total - Paid
           const totalPaidSoFar = latestActiveRent.totalPaid || 0;
           const finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
+
+          // ✅ Calculate Current Carry Forward (Surplus from THIS rent)
+          // If User paid MORE than TotalPayable, the excess is correctly stored in `carryForwardBalance` field.
+          // Note: Payment model stores it, but we can also derive it dynamically:
+          // Derived Surplus = TotalPaid - (TotalPayable before Paid deduction).
+          // Wait, if finalTotalPayable is 414, and Paid is 630.
+          // Surplus = 630 - 414 = 216.
+          const currentSurplus = Math.max(0, totalPaidSoFar - finalTotalPayable);
+
+          // ✅ FORCE Override Logic: If surplus exists, set previousBalance to NEGATIVE surplus (Credit)
+          // This matches `auth/current` API behavior strictly as requested.
+          if (currentSurplus > 0) {
+            finalPreviousBalance = -currentSurplus;
+            // Recalc TotalPayable to include this credit (Base Rent + Charges - Surplus)
+            const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + (latestActiveRent.expenses || 0);
+            finalTotalPayable = Math.max(0, rawTotalCharges + finalPreviousBalance);
+          }
 
           // ✅ Calculate month/year from recalculated period start for display
           const rentStartMoment = moment(currentPeriod.rentStartDate).tz("Asia/Kolkata");
@@ -736,7 +733,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             })),
             securityDeposit: tenant.securityDeposit?.remainingDeposit || 0,
 
-            // ✅ UPDATED: Use Net Previous Balance (matches getCurrentRent)
+            // ✅ UPDATED: Use Net Previous Balance
             previousBalance: finalPreviousBalance,
 
             totalPayable: finalTotalPayable,
@@ -749,12 +746,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // ✅ DYNAMIC STATUS: If calculated remaining balance is 0, it is Paid.
             totalPaymentStatus: (finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0)) <= 0 ? "Paid" : "Partially Paid",
 
-            carryForwardBalance: 0, // Consolidate into previousBalance (but keep UI field if needed)
-
             // ✅ Fix Payment Status based on remaining balance
             paymentStatus: finalRemainingBalance <= 0 ? "Paid" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : latestActiveRent.paymentStatus),
 
-            carryForwardBalance: finalPreviousBalance < 0 ? Math.abs(finalPreviousBalance) : 0,
+            // ✅ Show Calculated Carry Forward
+            carryForwardBalance: currentSurplus,
 
             rentDueDate: latestActiveRent.rentDueDate,
             rentDueDateIST: rentDueDateIST?.format("YYYY-MM-DD") || null,
