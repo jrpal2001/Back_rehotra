@@ -328,23 +328,14 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   // --- Helper to check if rent belongs to the Dashboard Month ---
   const isForDashboardMonth = (rent, dashMonth, dashYear) => {
-    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    // ✅ Logic Update: Always match Rent's stored `month` and `year`
+    // Reason: `rent.controller.js` already explicitly names the rent:
+    // - Prepaid: Month = Period Start Month (e.g., Jan Usage -> Jan Rent)
+    // - Postpaid: Month = Billing Month (e.g., Dec Usage -> Jan Rent)
+    // So "January Rent" should always appear in "January Dashboard", regardless of type.
     const rentMonth = rent.month;
     const rentYear = rent.year;
-
-    if (paymentMode === "Prepaid") {
-      // Prepaid: Rent Month matches Dashboard Month
-      return rentMonth === dashMonth && rentYear === dashYear;
-    } else {
-      // Postpaid: Rent Month is ONE MONTH BEFORE Dashboard Month
-      // e.g. Dashboard Feb -> Show Jan Rent
-      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
-      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
-
-      // Check if rMoment + 1 month === dMoment
-      // We use isSame check
-      return rMoment.add(1, "month").isSame(dMoment, 'month');
-    }
+    return rentMonth === dashMonth && rentYear === dashYear;
   };
 
   // 1. Current Month Rents (Prepaid M + Postpaid M-1)
