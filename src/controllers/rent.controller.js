@@ -1256,59 +1256,9 @@ const getCurrentRent = async (req, res) => {
     // 🧮 LOGIC ALIGNMENT WITH TENANT PROFILE
     // ============================================================
 
-    const fallbackAssignmentBase =
-      tenant?.conditions?.moveInDate ||
-      tenant?.conditions?.rentStartDate ||
-      tenant.leaseStart ||
-      tenant.createdAt ||
-      new Date(0);
-
-    // ✅ CRITICAL FIX: To handle re-occupied flats (same tenant, same flat, different times),
-    // we must filter strictly by the START of this current tenancy.
-    // We use the fallback base (moveInDate) as the definitive start of the current assignment.
-    // If specific active rents exist, we double check they align, but moveInDate is the source of truth for "Assignment Started".
-    const currentAssignmentStart = new Date(fallbackAssignmentBase);
-
-    // Filter the rent records to only include those that belong to THIS current tenancy
-    // i.e., Created AFTER or ON the assignment start date
-    // (Allow a small buffer for creation time vs move-in date alignment if needed, but strict is safer for now)
-    const currentTenancyRentRecords = currentFlatRentRecords.filter(r => {
-      const rentDate = new Date(r.rentStartDate);
-      // Rent must start on or after the assignment start
-      return rentDate >= currentAssignmentStart;
-    });
-
-    // ✅ DEDUPLICATION: Handle case where re-assignment created duplicate Active rents for the same month.
-    // Group by Month-Year and keep ONLY the LATEST created record.
-    // This removes "ghost" records from previous assignments that weren't cancelled.
-    const uniqueRentsMap = new Map();
-    // Sort by createdAt ASC so newer overwrites older in the map
-    currentTenancyRentRecords.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
-
-    currentTenancyRentRecords.forEach(r => {
-      const key = `${r.month}-${r.year}`;
-      uniqueRentsMap.set(key, r);
-    });
-
-    // Replace with deduplicated list
-    const validRentRecords = Array.from(uniqueRentsMap.values());
-    // Also re-assign to currentTenancyRentRecords for consistency (or use validRentRecords downstream)
-    const distinctTenancyRentRecords = validRentRecords;
-
-
-    console.log("DEBUG: currentAssignmentStart:", currentAssignmentStart);
-    console.log("DEBUG: distinctTenancyRentRecords:", distinctTenancyRentRecords.map(r => ({
-      id: r._id,
-      startDate: r.rentStartDate,
-      createdAt: r.createdAt,
-      remainingBalance: r.remainingBalance,
-      payments: r.payments
-    })));
-
-
     // 1. Calculate Previous Arrears (Sum remainingBalance of OTHER Active rents)
     // ✅ CRITICAL FIX: Only include rents that started BEFORE the current rent
-    const previousArrears = distinctTenancyRentRecords
+    const previousArrears = currentFlatRentRecords
       .filter(r => {
         if (r.status !== "Active") return false;
         if (r._id.toString() === rent._id.toString()) return false;
@@ -1317,21 +1267,17 @@ const getCurrentRent = async (req, res) => {
       })
       .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
 
-    console.log("DEBUG: previousArrears:", previousArrears);
-
     // 2. Calculate Available Advance (Carry Forward)
     // Sum carryForwardAmount from ALL payments in ALL *OTHER* rent records
     // 🔥 FIX: Exclude current rent's payments because they are already counted in 'totalPaid'
     // Including them here would double-count the deduction (once in previousBalance, once in totalPaid)
-    const totalAdvanceAvailable = distinctTenancyRentRecords.reduce((total, r) => {
+    const totalAdvanceAvailable = currentFlatRentRecords.reduce((total, r) => {
       if (r._id.toString() === rent._id.toString()) return total; // Skip current rent
 
       const rPayments = r.payments || [];
       const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
       return total + rAdvance;
     }, 0);
-
-    console.log("DEBUG: totalAdvanceAvailable:", totalAdvanceAvailable);
 
     // 3. Postpaid Hiding Logic
     let baseRentToCheck = rentData.baseRent || 0;
@@ -1369,11 +1315,24 @@ const getCurrentRent = async (req, res) => {
 
     // ✅ CRITICAL: Only show expenses created during THIS assignment
     // Detect assignment start from earliest ACTIVE rent for this tenant+flat
-    const activeRentsForFlat = distinctTenancyRentRecords.filter((r) => {
+    const activeRentsForFlat = currentFlatRentRecords.filter((r) => {
       if (r.status !== "Active") return false; // ignore cancelled/archived rents
       const rentFlatId = r.flat?._id || r.flat;
       return String(rentFlatId) === String(rent.flat);
     });
+
+    const fallbackAssignmentBase =
+      tenant?.conditions?.rentStartDate ||
+      tenant?.conditions?.moveInDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      new Date(0);
+
+    const currentAssignmentStart = activeRentsForFlat.length
+      ? activeRentsForFlat
+        .map((r) => r.createdAt || new Date(0))
+        .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0))
+      : fallbackAssignmentBase;
 
     // Helper to fetch expenses for a date range (filtered by current assignment)
     const fetchExpensesForPeriod = async (startDate, endDate) => {
@@ -1527,6 +1486,17 @@ const getCurrentRent = async (req, res) => {
     rentData.paymentStatusMessage = shouldHideRent
       ? "Rent is not due yet. Showing only expenses."
       : "Total pending amount including arrears.";
+
+    // ✅ CRITICAL: Force dynamic status update based on RECALCULATED remaining balance
+    // DB status might be stale if we dynamically updated totals (e.g. expenses removed/added)
+    if (rentData.remainingBalance <= 0) {
+      rentData.paymentStatus = "Paid";
+      // Clear delay days if fully paid
+      rentData.delayDays = 0;
+    } else if (rentData.totalPaid > 0) {
+      // If partial paid, ensure status reflects it (even if DB says Overdue/Pending)
+      rentData.paymentStatus = "Partially Paid";
+    }
 
     // ============================================================
     // 🗓️ IST FORMATTED DATES (for Flutter display - correct date display)

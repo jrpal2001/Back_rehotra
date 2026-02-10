@@ -746,11 +746,16 @@ const tenantProfile = asyncHandler(async (req, res) => {
             totalPayableWithSecurityDeposit: finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
             totalRemainingWithSecurityDeposit: finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
 
-            totalPaymentStatus: latestActiveRent.paymentStatus === "Paid" && (tenant.securityDeposit?.remainingDeposit > 0) ? "Partially Paid" : latestActiveRent.paymentStatus,
+            // ✅ DYNAMIC STATUS: If calculated remaining balance is 0, it is Paid.
+            totalPaymentStatus: (finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0)) <= 0 ? "Paid" : "Partially Paid",
+
+            carryForwardBalance: 0, // Consolidate into previousBalance (but keep UI field if needed)
+
+            // ✅ Fix Payment Status based on remaining balance
+            paymentStatus: finalRemainingBalance <= 0 ? "Paid" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : latestActiveRent.paymentStatus),
 
             carryForwardBalance: finalPreviousBalance < 0 ? Math.abs(finalPreviousBalance) : 0,
 
-            paymentStatus: latestActiveRent.paymentStatus,
             rentDueDate: latestActiveRent.rentDueDate,
             rentDueDateIST: rentDueDateIST?.format("YYYY-MM-DD") || null,
             rentDueDateFormatted: rentDueDateIST?.format("D MMM YYYY") || null,
