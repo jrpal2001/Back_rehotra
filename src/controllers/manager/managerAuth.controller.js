@@ -556,19 +556,10 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   // --- Helper to check if rent belongs to the Dashboard Month ---
   const isForDashboardMonth = (rent, dashMonth, dashYear) => {
-    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    // ✅ Logic Update: Always match Rent's stored `month` and `year`
     const rentMonth = rent.month;
     const rentYear = rent.year;
-
-    if (paymentMode === "Prepaid") {
-      // Prepaid: Rent Month matches Dashboard Month
-      return rentMonth === dashMonth && rentYear === dashYear;
-    } else {
-      // Postpaid: Rent Month is ONE MONTH BEFORE Dashboard Month
-      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
-      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
-      return rMoment.add(1, "month").isSame(dMoment, 'month');
-    }
+    return rentMonth === dashMonth && rentYear === dashYear;
   };
 
   // 1. Current Month Rents (Prepaid M + Postpaid M-1)

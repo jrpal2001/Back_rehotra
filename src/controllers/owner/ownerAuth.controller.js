@@ -621,17 +621,11 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
 
   // Filter Logic Helper
   const isForTargetMonth = (rent, dashMonth, dashYear) => {
-    const paymentMode = rent.tenant?.conditions?.paymentMode || "Postpaid";
+    // ✅ Logic Update: Always match Rent's stored `month` and `year`
+    // Match logic with getOwnerDashboard
     const rentMonth = rent.month;
     const rentYear = rent.year;
-
-    if (paymentMode === "Prepaid") {
-      return rentMonth === dashMonth && rentYear === dashYear;
-    } else {
-      const rMoment = moment({ year: rentYear, month: MONTH_NAMES.indexOf(rentMonth) });
-      const dMoment = moment({ year: dashYear, month: MONTH_NAMES.indexOf(dashMonth) });
-      return rMoment.add(1, "month").isSame(dMoment, 'month');
-    }
+    return rentMonth === dashMonth && rentYear === dashYear;
   };
 
   // Filter based on Dashboard Logic
@@ -2528,12 +2522,6 @@ const getOnTimePayments = asyncHandler(async (req, res) => {
 });
 
 const getLastMonthBalance = asyncHandler(async (req, res) => {
-  const { month, year } = req.query;
-
-  if (month || year) {
-    return fetchOwnerDashboardRents(req, res, "pending");
-  }
-
   return fetchOwnerDashboardRents(req, res, "lastMonthPending");
 });
 
