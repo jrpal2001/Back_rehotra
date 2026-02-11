@@ -1048,25 +1048,30 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         let displayRent = null;
 
         if (validRents.length > 0) {
-          // Check if Latest Valid Rent is PAid
-          const latestValid = validRents[0];
-          const latestRem = (latestValid.totalPayable || 0) - (latestValid.totalPaid || 0);
-
-          if (latestRem <= 0 || latestValid.paymentStatus === "Paid") {
-            // Latest is paid -> All previous should be considered settled
-            displayRent = latestValid;
+          if (paymentMode === "Prepaid") {
+            // ✅ Prepaid: Always show the LATEST rent (current billing period)
+            displayRent = validRents[0]; // validRents sorted DESC, [0] is latest
           } else {
-            // Latest has dues -> Find the oldest broken link (Oldest Pending/Overdue)
-            const pendingRents = validRents.filter(r =>
-              r.paymentStatus === "Pending" || r.paymentStatus === "Partially Paid" || r.paymentStatus === "Overdue"
-            );
+            // Postpaid: Check if Latest Valid Rent is Paid
+            const latestValid = validRents[0];
+            const latestRem = (latestValid.totalPayable || 0) - (latestValid.totalPaid || 0);
 
-            if (pendingRents.length > 0) {
-              // Show Oldest Pending
-              pendingRents.sort((a, b) => new Date(a.rentStartDate) - new Date(b.rentStartDate));
-              displayRent = pendingRents[0];
-            } else {
+            if (latestRem <= 0 || latestValid.paymentStatus === "Paid") {
+              // Latest is paid -> All previous should be considered settled
               displayRent = latestValid;
+            } else {
+              // Latest has dues -> Find the oldest broken link (Oldest Pending/Overdue)
+              const pendingRents = validRents.filter(r =>
+                r.paymentStatus === "Pending" || r.paymentStatus === "Partially Paid" || r.paymentStatus === "Overdue"
+              );
+
+              if (pendingRents.length > 0) {
+                // Show Oldest Pending
+                pendingRents.sort((a, b) => new Date(a.rentStartDate) - new Date(b.rentStartDate));
+                displayRent = pendingRents[0];
+              } else {
+                displayRent = latestValid;
+              }
             }
           }
         } else {
@@ -1392,7 +1397,9 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           .lean();
 
         let latestRent;
-        if (pendingRent) {
+        // ✅ Prepaid Fix: Always show LATEST rent (current period).
+        // Only use pendingRent (oldest) for Postpaid to show arrears/broken link.
+        if (paymentMode === "Postpaid" && pendingRent) {
           latestRent = pendingRent;
         } else {
           // Fallback: If everything is paid, show the latest rent info
