@@ -79,13 +79,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
       0
     );
 
+    // ✅ Filter rent records to include ONLY those within the current tenancy period
+    // This handles scenarios where a tenant lived in the flat previously.
     const currentTenancyRentRecordsRaw = currentFlatRentRecords.filter(r => {
       // ✅ STRICT COMPARISON: Convert both to IST YYYY-MM-DD strings
       // This eliminates ALL timezone ambiguity between UTC server and IST dates
       const rentDateIST = moment(r.rentStartDate).tz("Asia/Kolkata").format("YYYY-MM-DD");
       const assignmentStartIST = moment(currentAssignmentStart).tz("Asia/Kolkata").format("YYYY-MM-DD");
-
-      console.log(`[Rent Filter] RentId: ${r._id} | RentStartDate: ${r.rentStartDate} -> IST: ${rentDateIST} | MoveIn: ${currentAssignmentStart} -> IST: ${assignmentStartIST} | KEEP? ${rentDateIST >= assignmentStartIST}`);
 
       return rentDateIST >= assignmentStartIST;
     });
@@ -94,14 +94,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const uniqueRentsMap = new Map();
     currentTenancyRentRecordsRaw.forEach(r => {
       const key = `${r.month}-${r.year}`; // e.g. "January-2026"
-      console.log(`[Dedupe] RentId: ${r._id} | Key: ${key} | HasKey? ${uniqueRentsMap.has(key)}`);
       // If duplicate, keep the one created LATER (latest update)
       if (!uniqueRentsMap.has(key) || new Date(r.createdAt) > new Date(uniqueRentsMap.get(key).createdAt)) {
         uniqueRentsMap.set(key, r);
       }
     });
-
-    console.log(`[Dedupe Final] Total Unique Rents: ${uniqueRentsMap.size} | Keys: ${Array.from(uniqueRentsMap.keys()).join(", ")}`);
 
     const currentTenancyRentRecords = Array.from(uniqueRentsMap.values());
     currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate));
@@ -111,7 +108,6 @@ const tenantProfile = asyncHandler(async (req, res) => {
     // For Postpaid: Use oldest UNPAID rent
     // For Prepaid: Use most recent rent
     const activeRents = rentRecords.filter(rent => rent.status === "Active");
-    console.log(`[ActiveRents Check] Found ${activeRents.length} active rents (from DB)`);
     const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
 
     let latestActiveRent;
@@ -158,15 +154,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
       // If the earliest active rent is OLDER than our fallback/moveInDate, use it.
       // This handles cases where rentStartDate might be slightly off but rent records exist.
-      if (earliestCreated < currentAssignmentStart) {
-        // Only update if it makes sense (e.g. not 1970)
-        if (earliestCreated.getFullYear() > 2000) {
-          // Actually, we should stick to the STRICT moveInDate/rentStartDate for tenancy scoping 
-          // to avoid picking up previous tenancy records. 
-          // So we will NOT override it with rent records unless we are sure they belong to this tenancy.
-          // For now, let's trust the moveInDate based start we defined earlier.
-        }
-      }
+      // For simplicity, trust active records if they exist.
+      // BUT: Filter logic above handles filtering.
     }
 
     // ✅ Fetch flat expenses for this tenant from CURRENT assignment only
@@ -184,17 +173,14 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const recurringExpenses = flatExpenses.filter(exp => exp.addEveryMonth === true);
     const oneTimeExpenses = flatExpenses.filter(exp => exp.addEveryMonth === false);
 
-    // ✅ Format rent records and filter duplicates by overlapping periods
-    // Sort by createdAt descending to keep the most recent record for each period
-    // ✅ FIX: Use currentFlatRentRecords to only show history for this flat
-    const sortedRentRecords = [...currentTenancyRentRecords].sort((a, b) =>
-      new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
-    );
-
-    const formattedRentRecords = [];
+    // 4️⃣ Generate Rent Promises (Calculate Totals & Format)
+    // We process ALL filtered rents to build a complete history
     const seenPeriods = [];
+    const formattedRentRecords = [];
 
-    // Helper function to normalize dates for comparison (ignore time, only date)
+    // Sort logic handled above (currentTenancyRentRecords is already sorted DESC)
+    const sortedRentRecords = [...currentTenancyRentRecords]; // clone just in case
+
     const normalizeDate = (date) => {
       if (!date) return null;
       const d = new Date(date);
