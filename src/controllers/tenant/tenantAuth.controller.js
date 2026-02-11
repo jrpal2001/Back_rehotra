@@ -80,9 +80,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
     );
 
     const currentTenancyRentRecordsRaw = currentFlatRentRecords.filter(r => {
-      const rentDate = moment(r.rentStartDate);
-      const assignmentStart = moment(currentAssignmentStart);
-      // Use SAME DAY comparison or After
+      const rentDate = moment(r.rentStartDate).tz("Asia/Kolkata");
+      const assignmentStart = moment(currentAssignmentStart).tz("Asia/Kolkata");
+      // Use SAME DAY comparison or After (in IST to avoid UTC date-shift)
       return rentDate.isSameOrAfter(assignmentStart, 'day');
     });
 
@@ -742,8 +742,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
             totalPayableWithSecurityDeposit: finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0),
             totalRemainingWithSecurityDeposit: finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
 
-            // ✅ DYNAMIC STATUS: If calculated remaining balance is 0, it is Paid.
-            totalPaymentStatus: (finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0)) <= 0 ? "Paid" : "Partially Paid",
+            // ✅ DYNAMIC STATUS: Paid / Partially Paid / Pending
+            totalPaymentStatus: (finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0)) <= 0 ? "Paid" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : "Pending"),
 
             // ✅ Fix Payment Status based on remaining balance
             paymentStatus: finalRemainingBalance <= 0 ? "Paid" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : latestActiveRent.paymentStatus),
