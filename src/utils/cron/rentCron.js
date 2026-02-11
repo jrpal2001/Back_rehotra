@@ -276,12 +276,13 @@ export function startRentCron() {
       console.log(`⏰ [Cron] Overdue status update check started at ${now.format("YYYY-MM-DD HH:mm:ss")}`);
 
       // Find and update all rent records where:
-      // - Due date has passed (< today)
+      // - Due date has fully passed (before start of today IST)
       // - Payment status is still Pending or Partially Paid
       // - Status is Active
+      // ✅ FIX: Use startOf("day") so rents due TODAY are NOT marked overdue
       const overdueResult = await Rent.updateMany(
         {
-          rentDueDate: { $lt: now.toDate() },
+          rentDueDate: { $lt: now.clone().startOf("day").toDate() },
           paymentStatus: { $in: ["Pending", "Partially Paid"] },
           status: "Active",
         },

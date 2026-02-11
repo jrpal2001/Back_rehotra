@@ -1110,6 +1110,14 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           }
         }
 
+        // ✅ FIX: Runtime correction - if due date hasn't fully passed, it's not Overdue yet
+        if (paymentStatus === "Overdue" && dueDateSource?.rentDueDate) {
+          const dueDateEndOfDay = moment(dueDateSource.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+          if (new Date() <= dueDateEndOfDay) {
+            paymentStatus = "Pending";
+          }
+        }
+
         const dueDateISTMoment = dueDateSource?.rentDueDate
           ? formatDateCorrectlyIST(dueDateSource.rentDueDate)
           : null;
@@ -1461,6 +1469,14 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
             paymentStatus = "Partially Paid";
           } else {
             paymentStatus = statusSource.paymentStatus || "Pending";
+          }
+        }
+
+        // ✅ FIX: Runtime correction - if due date hasn't fully passed, it's not Overdue yet
+        if (paymentStatus === "Overdue" && dueDateSource?.rentDueDate) {
+          const dueDateEndOfDay = moment(dueDateSource.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+          if (new Date() <= dueDateEndOfDay) {
+            paymentStatus = "Pending";
           }
         }
 

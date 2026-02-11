@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import moment from "moment"; // 📦 for date calculations
+import moment from "moment-timezone"; // 📦 for IST date calculations
 const { Schema } = mongoose;
 
 const rentSchema = new Schema(
@@ -89,8 +89,10 @@ rentSchema.pre("save", function (next) {
       this.paymentStatus = "Partially Paid";
     } else {
       // Check for Overdue (Only if totalPaid is 0)
+      // ✅ FIX: Use end-of-day IST so rent is only "Overdue" starting the NEXT day
       const now = new Date();
-      if (this.rentDueDate && now > this.rentDueDate) {
+      const dueDateEndOfDay = moment(this.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+      if (this.rentDueDate && now > dueDateEndOfDay) {
         this.paymentStatus = "Overdue";
       } else {
         this.paymentStatus = "Pending";
