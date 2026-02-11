@@ -1088,12 +1088,21 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           }
         }
 
-        // ✅ Postpaid Fix: Use latest valid rent's due date (current billing period)
-        // displayRent may be the oldest pending rent (for status), but the due date
+        // ✅ Postpaid Fix: Use latest valid rent's due date AND status (current billing period)
+        // displayRent may be the oldest pending rent, but for Postpaid the dashboard
         // should reflect the current/latest billing period to match /auth/current
         let dueDateSource = latestRent;
         if (paymentMode === "Postpaid" && validRents.length > 0) {
           dueDateSource = validRents[0]; // validRents is sorted DESC, so [0] is latest
+          // Also update paymentStatus from the latest valid rent
+          const latestRemaining = (dueDateSource.totalPayable || 0) - (dueDateSource.totalPaid || 0);
+          if (latestRemaining <= 0) {
+            paymentStatus = "Paid";
+          } else if ((dueDateSource.totalPaid || 0) > 0) {
+            paymentStatus = "Partially Paid";
+          } else {
+            paymentStatus = dueDateSource.paymentStatus || "Pending";
+          }
         }
 
         const dueDateISTMoment = dueDateSource?.rentDueDate
@@ -1407,13 +1416,13 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           ? formatDateCorrectlyIST(latestRent.rentDueDate)
           : null;
 
-        // ✅ Postpaid Fix: Use latest valid rent's due date (current billing period)
-        // latestRent may be the oldest pending rent (for status), but the due date
+        // ✅ Postpaid Fix: Use latest valid rent's due date AND status (current billing period)
+        // latestRent may be the oldest pending rent, but for Postpaid the dashboard
         // should reflect the current/latest billing period to match /auth/current
         let dueDateSource = latestRent;
         if (paymentMode === "Postpaid" && pendingRent) {
           // pendingRent exists = oldest pending was selected for status
-          // But we need the latest valid rent's due date
+          // But we need the latest valid rent's due date and status
           const latestValidQuery = {
             flat: flat._id,
             tenant: flat.tenant._id,
@@ -1422,7 +1431,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           };
           const latestValidRent = await Rent.findOne(latestValidQuery)
             .sort({ rentStartDate: -1 })
-            .select("rentDueDate")
+            .select("rentDueDate totalPayable totalPaid paymentStatus")
             .lean();
           if (latestValidRent) {
             dueDateSource = latestValidRent;
@@ -1434,13 +1443,17 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           : dueDateISTMoment;
 
         // ✅ Fix Payment Status based on remaining balance
+        // For Postpaid: use latest valid rent's status; for Prepaid: use latestRent
         let paymentStatus = latestRent ? latestRent.paymentStatus : "";
-        if (latestRent) {
-          const calculatedRemaining = (latestRent.totalPayable || 0) - (latestRent.totalPaid || 0);
+        const statusSource = (paymentMode === "Postpaid" && dueDateSource) ? dueDateSource : latestRent;
+        if (statusSource) {
+          const calculatedRemaining = (statusSource.totalPayable || 0) - (statusSource.totalPaid || 0);
           if (calculatedRemaining <= 0) {
             paymentStatus = "Paid";
-          } else if (latestRent.totalPaid > 0) {
+          } else if (statusSource.totalPaid > 0) {
             paymentStatus = "Partially Paid";
+          } else {
+            paymentStatus = statusSource.paymentStatus || "Pending";
           }
         }
 

@@ -1,4 +1,4 @@
-import moment from "moment";
+import moment from "moment-timezone";
 
 /**
  * 💰 Calculate rent increase based on tenant conditions
@@ -118,12 +118,13 @@ export const calculatePaymentDeadline = (rent, paymentMode = "Postpaid") => {
  * @returns {boolean|null} - true if late, false if on-time, null if no payment made
  */
 export const isPaymentLate = (rent, paymentMode = "Postpaid") => {
-  if (!rent.lastPaymentDate) return null; // No payment made yet
+  if (!rent.lastPaymentDate || !rent.rentDueDate) return null;
 
-  const deadline = calculatePaymentDeadline(rent, paymentMode);
-  const paymentDate = new Date(rent.lastPaymentDate);
+  // Use IST timezone to extract correct date (server may run in UTC)
+  const payDateIST = moment(rent.lastPaymentDate).tz("Asia/Kolkata").startOf("day");
+  const dueDateIST = moment(rent.rentDueDate).tz("Asia/Kolkata").startOf("day");
 
-  return paymentDate > deadline;
+  return payDateIST.isAfter(dueDateIST);
 };
 
 /**
@@ -134,12 +135,13 @@ export const isPaymentLate = (rent, paymentMode = "Postpaid") => {
  * @returns {boolean} - true if on-time, false otherwise
  */
 export const isPaymentOnTime = (rent, paymentMode = "Postpaid") => {
-  if (!rent.lastPaymentDate) return false;
+  if (!rent.lastPaymentDate || !rent.rentDueDate) return false;
 
-  const deadline = calculatePaymentDeadline(rent, paymentMode);
-  const paymentDate = new Date(rent.lastPaymentDate);
+  // Use IST timezone to extract correct date (server may run in UTC)
+  const payDateIST = moment(rent.lastPaymentDate).tz("Asia/Kolkata").startOf("day");
+  const dueDateIST = moment(rent.rentDueDate).tz("Asia/Kolkata").startOf("day");
 
-  return paymentDate <= deadline;
+  return payDateIST.isSameOrBefore(dueDateIST);
 };
 
 /**
@@ -150,13 +152,13 @@ export const isPaymentOnTime = (rent, paymentMode = "Postpaid") => {
  * @returns {number} - Days late (0 if on-time or no payment)
  */
 export const calculateDaysLate = (rent, paymentMode = "Postpaid") => {
-  if (!rent.lastPaymentDate) return 0;
+  if (!rent.lastPaymentDate || !rent.rentDueDate) return 0;
 
-  const deadline = calculatePaymentDeadline(rent, paymentMode);
-  const paymentDate = new Date(rent.lastPaymentDate);
+  const payDateIST = moment(rent.lastPaymentDate).tz("Asia/Kolkata").startOf("day");
+  const dueDateIST = moment(rent.rentDueDate).tz("Asia/Kolkata").startOf("day");
 
-  const diff = paymentDate - deadline;
-  return diff > 0 ? Math.ceil(diff / (1000 * 60 * 60 * 24)) : 0;
+  const diffDays = payDateIST.diff(dueDateIST, "days");
+  return diffDays > 0 ? diffDays : 0;
 };
 
 /**
