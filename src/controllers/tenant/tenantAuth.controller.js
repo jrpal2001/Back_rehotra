@@ -604,11 +604,19 @@ const tenantProfile = asyncHandler(async (req, res) => {
           const rentEndDateUTC = moment.utc(latestActiveRent.rentEndDate).format("YYYY-MM-DD");
           const rentEndISTStrict = moment.tz(rentEndDateUTC, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
 
+          // 5️⃣ Check if this specific rent should be HIDDEN (Postpaid/Future)
           let isRentHidden = false;
 
-          // If Postpaid AND Today is ON OR BEFORE Rent End Date (IST)
-          // Rent becomes visible AFTER the period ends (next day)
-          if (paymentMode === "Postpaid" && nowIST.isSameOrBefore(rentEndISTStrict, 'day')) {
+          // Ensure accurate timezone comparison
+          const rentEndISTStrictForLog = moment(latestActiveRent.rentEndDate).tz("Asia/Kolkata");
+          const nowISTForLog = moment().tz("Asia/Kolkata");
+
+          console.log(`[Format Rent] ID: ${latestActiveRent._id} | PaymentMode: ${paymentMode} | RentEnd: ${rentEndISTStrictForLog.format()} | Now: ${nowISTForLog.format()} | ShouldHide? ${(paymentMode === "Postpaid" && nowISTForLog.isSameOrBefore(rentEndISTStrictForLog, 'day'))}`);
+
+          // Postpaid Hide Logic
+          if (paymentMode === "Postpaid" && nowISTForLog.isSameOrBefore(rentEndISTStrictForLog, 'day')) {
+            // If today is BEFORE or SAME day as rent end -> Hide it (not yet due)
+            // Exception: If current date > rentDueDate, we might show it? (No, standard logic)
             isRentHidden = true;
             // Zero out Base Rent and Maintenance for display
             baseRentToCheck = 0;
