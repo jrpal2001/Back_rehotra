@@ -510,7 +510,6 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   const flats = await FlatModel.find({
     owner: ownerId,
     _id: { $in: managedFlatIds },
-    createdAt: { $lte: periodEndDate } // Only flats created before or during the requested period
   }).select("_id isAvailable createdAt");
 
   const totalFlats = flats.length;
