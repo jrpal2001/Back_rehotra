@@ -80,10 +80,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
     );
 
     const currentTenancyRentRecordsRaw = currentFlatRentRecords.filter(r => {
-      const rentDate = moment(r.rentStartDate).tz("Asia/Kolkata");
-      const assignmentStart = moment(currentAssignmentStart).tz("Asia/Kolkata");
-      // Use SAME DAY comparison or After (in IST to avoid UTC date-shift)
-      return rentDate.isSameOrAfter(assignmentStart, 'day');
+      // ✅ STRICT COMPARISON: Convert both to IST YYYY-MM-DD strings
+      // This eliminates ALL timezone ambiguity between UTC server and IST dates
+      const rentDateIST = moment(r.rentStartDate).tz("Asia/Kolkata").format("YYYY-MM-DD");
+      const assignmentStartIST = moment(currentAssignmentStart).tz("Asia/Kolkata").format("YYYY-MM-DD");
+
+      return rentDateIST >= assignmentStartIST;
     });
 
     // ✅ DEDUPLICATION: Handle re-assignment duplicates
