@@ -114,10 +114,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
       const completedRents = activeRents.filter(r => new Date(r.rentEndDate) < now);
 
       if (completedRents.length > 0) {
-        // Sort rent records by date (Newest first)
-        // Use the filtered list for history
-        const sortedRentRecords = currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate));
-        latestActiveRent = sortedRentRecords[0];
+        // Sort completed rents by date (Newest first) — pick the latest COMPLETED rent
+        completedRents.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate));
+        latestActiveRent = completedRents[0];
       } else {
         // No completed rent (e.g. first month of tenancy), use most recent running rent
         // Use filtered list here too for consistency
