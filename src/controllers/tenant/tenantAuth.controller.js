@@ -85,6 +85,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
       const rentDateIST = moment(r.rentStartDate).tz("Asia/Kolkata").format("YYYY-MM-DD");
       const assignmentStartIST = moment(currentAssignmentStart).tz("Asia/Kolkata").format("YYYY-MM-DD");
 
+      console.log(`[Rent Filter] RentId: ${r._id} | RentStartDate: ${r.rentStartDate} -> IST: ${rentDateIST} | MoveIn: ${currentAssignmentStart} -> IST: ${assignmentStartIST} | KEEP? ${rentDateIST >= assignmentStartIST}`);
+
       return rentDateIST >= assignmentStartIST;
     });
 
