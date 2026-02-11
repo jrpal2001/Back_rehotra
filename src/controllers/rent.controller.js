@@ -421,43 +421,49 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     }
     console.log(`📝 Previous balance from last rent: ₹${previousBalance}`);
 
-    // ✅ FIX: Apply rent increase if conditions are met
+    // ✅ FIX: Apply rent increase using cycle-based formula
+    // Pattern: With incMonths=1 → 204, 208, 208, 212 (step, flat, step)
+    // Cycle = (incMonths + 1). Increase happens every Cycle months.
     let baseRent = tenant.rentAmount || 0;
     const conditions = tenant.conditions || {};
-    const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate, lastIncreaseDate } = conditions;
+    const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = conditions;
 
     if (rentIncreaseAfterMonths && rentIncreaseValue) {
-      const lastDate = lastIncreaseDate || rentStartDate;
-      if (lastDate) {
-        // ✅ Use IST timezone for consistent rent increase calculation
-        const nowIST = moment(period.rentStartDate).tz("Asia/Kolkata");
-        const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
-        const monthsPassed = nowIST.diff(lastDateIST, "months");
+      // Use the first active rent's start date and base rent as the origin
+      const firstRent = activeRentsForFlat.length > 0 ? activeRentsForFlat[0] : null;
+      const originDate = firstRent ? firstRent.rentStartDate : (condRentStartDate || period.rentStartDate);
+      const initialBaseRent = firstRent ? firstRent.baseRent : baseRent;
 
-        if (monthsPassed >= rentIncreaseAfterMonths) {
-          const previousRent = baseRent;
+      const currentStart = moment(period.rentStartDate).tz("Asia/Kolkata");
+      const originStart = moment(originDate).tz("Asia/Kolkata");
+      const monthsFromStart = currentStart.diff(originStart, "months", true);
+
+      if (monthsFromStart >= 0) {
+        // Cycle formula: determines how many increases have been applied
+        // With incMonths=1: Month 0→0 cycles, Month 1→1 cycle, Month 2→1 cycle, Month 3→2 cycles
+        const expectedCycles = Math.floor((monthsFromStart + 1) / (rentIncreaseAfterMonths + 1));
+
+        let targetRent = initialBaseRent;
+        if (expectedCycles > 0) {
           if (rentIncreaseType === "Percent") {
-            baseRent = Math.round(baseRent * (1 + rentIncreaseValue / 100));
+            for (let i = 0; i < expectedCycles; i++) {
+              targetRent = Math.round(targetRent * (1 + rentIncreaseValue / 100));
+            }
           } else if (rentIncreaseType === "Flat") {
-            baseRent = baseRent + rentIncreaseValue;
+            targetRent = targetRent + (rentIncreaseValue * expectedCycles);
           }
-          console.log(`📈 Rent increase applied: ₹${previousRent} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
+        }
 
-          // Update tenant's rentAmount and lastIncreaseDate
+        if (targetRent !== baseRent) {
+          const previousRentVal = baseRent;
+          baseRent = targetRent;
+          console.log(`📈 Rent increase applied (cycle ${expectedCycles}): ₹${previousRentVal} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
+
+          // Update tenant's rentAmount
           await Tenant.findByIdAndUpdate(tenant._id, {
             $set: {
               rentAmount: baseRent,
               "conditions.lastIncreaseDate": period.rentStartDate,
-            },
-            $push: {
-              rentIncreaseHistory: {
-                previousRent,
-                newRent: baseRent,
-                increaseType: rentIncreaseType,
-                increaseValue: rentIncreaseValue,
-                increasedOn: new Date(),
-                effectiveDate: period.rentStartDate
-              },
             },
           });
 
@@ -616,52 +622,55 @@ async function ensureCurrentRent(tenantId, baseDate = new Date()) {
   }
   console.log(`📝 Previous balance from last rent: ₹${previousBalance}`);
 
-  // ✅ FIX: Apply rent increase if conditions are met
+  // ✅ FIX: Apply rent increase using cycle-based formula
+  // Pattern: With incMonths=1 → 204, 208, 208, 212 (step, flat, step)
   let baseRent = tenant.rentAmount || 0;
   const conditions = tenant.conditions || {};
-  const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate, lastIncreaseDate } = conditions;
+  const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = conditions;
 
   if (rentIncreaseAfterMonths && rentIncreaseValue) {
-    const lastDate = lastIncreaseDate || rentStartDate;
-    if (lastDate) {
-      // ✅ Use IST timezone for consistent rent increase calculation
-      const nowIST = moment(period.rentStartDate).tz("Asia/Kolkata");
-      const lastDateIST = moment(lastDate).tz("Asia/Kolkata");
+    // Get first active rent for this tenant+flat as origin
+    const firstActiveRent = await Rent.findOne({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+    }).sort({ rentStartDate: 1 }).select("rentStartDate baseRent").lean();
 
-      // ✅ FIX: Use floating point diff to handle slight day variations (e.g. 29 days vs 30 days)
-      const monthsPassed = nowIST.diff(lastDateIST, "months", true);
-      console.log(`📅 Rent Increase Check: Last Increase: ${lastDateIST.format()}, Current Period: ${nowIST.format()}, Months Passed: ${monthsPassed}`);
+    const originDate = firstActiveRent ? firstActiveRent.rentStartDate : (condRentStartDate || period.rentStartDate);
+    const initialBaseRent = firstActiveRent ? firstActiveRent.baseRent : baseRent;
 
-      // Allow 3-day buffer (approx 0.1 months) to catch near-misses
-      if (monthsPassed >= (rentIncreaseAfterMonths - 0.1)) {
-        const previousRent = baseRent;
+    const currentStart = moment(period.rentStartDate).tz("Asia/Kolkata");
+    const originStart = moment(originDate).tz("Asia/Kolkata");
+    const monthsFromStart = currentStart.diff(originStart, "months", true);
+
+    if (monthsFromStart >= 0) {
+      const expectedCycles = Math.floor((monthsFromStart + 1) / (rentIncreaseAfterMonths + 1));
+
+      let targetRent = initialBaseRent;
+      if (expectedCycles > 0) {
         if (rentIncreaseType === "Percent") {
-          baseRent = Math.round(baseRent * (1 + rentIncreaseValue / 100));
+          for (let i = 0; i < expectedCycles; i++) {
+            targetRent = Math.round(targetRent * (1 + rentIncreaseValue / 100));
+          }
         } else if (rentIncreaseType === "Flat") {
-          baseRent = baseRent + rentIncreaseValue;
+          targetRent = targetRent + (rentIncreaseValue * expectedCycles);
         }
-        console.log(`📈 Rent increase applied: ₹${previousRent} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
+      }
 
-        // Update tenant's rentAmount and lastIncreaseDate
+      if (targetRent !== baseRent) {
+        const previousRentVal = baseRent;
+        baseRent = targetRent;
+        console.log(`📈 Rent increase applied (cycle ${expectedCycles}): ₹${previousRentVal} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
+
+        // Update tenant's rentAmount
         await Tenant.findByIdAndUpdate(tenant._id, {
           $set: {
             rentAmount: baseRent,
-            // Use the effective date of increase (period start), not execution time
             "conditions.lastIncreaseDate": period.rentStartDate,
-          },
-          $push: {
-            rentIncreaseHistory: {
-              previousRent,
-              newRent: baseRent,
-              increaseType: rentIncreaseType,
-              increaseValue: rentIncreaseValue,
-              increasedOn: new Date(), // Audit trail: when did we run this?
-              effectiveDate: period.rentStartDate // Historical record
-            },
           },
         });
 
-        // ✅ SYNC: Update Flat Master Rent to match the new market rate (Persist Increase)
+        // ✅ SYNC: Update Flat Master Rent
         await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
           rent: baseRent
         });
