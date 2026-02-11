@@ -84,10 +84,15 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const currentTenancyRentRecordsRaw = currentFlatRentRecords.filter(r => {
       // ✅ STRICT COMPARISON: Convert both to IST YYYY-MM-DD strings
       // This eliminates ALL timezone ambiguity between UTC server and IST dates
-      const rentDateIST = moment(r.rentStartDate).tz("Asia/Kolkata").format("YYYY-MM-DD");
-      const assignmentStartIST = moment(currentAssignmentStart).tz("Asia/Kolkata").format("YYYY-MM-DD");
+      // ✅ UPDATE: Use a 7-day buffer to account for potential "pre-possession" rent start
+      // or slight timezone shifts on server which might make rent start appear before move-in.
+      const rentDateIST = moment(r.rentStartDate).tz("Asia/Kolkata");
+      const assignmentStartIST = moment(currentAssignmentStart).tz("Asia/Kolkata");
 
-      return rentDateIST >= assignmentStartIST;
+      // Allow rent to start up to 7 days BEFORE assignment start
+      const bufferDate = assignmentStartIST.clone().subtract(7, 'days');
+
+      return rentDateIST.isSameOrAfter(bufferDate, 'day');
     });
 
     // ✅ DEDUPLICATION: Handle re-assignment duplicates
