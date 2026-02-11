@@ -92,21 +92,26 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     // ✅ DEDUPLICATION: Handle re-assignment duplicates
     const uniqueRentsMap = new Map();
-    // Sort by createdAt ASC so newer overwrites older in the map
-    currentTenancyRentRecordsRaw.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
-
     currentTenancyRentRecordsRaw.forEach(r => {
-      const key = `${r.month}-${r.year}`;
-      uniqueRentsMap.set(key, r);
+      const key = `${r.month}-${r.year}`; // e.g. "January-2026"
+      console.log(`[Dedupe] RentId: ${r._id} | Key: ${key} | HasKey? ${uniqueRentsMap.has(key)}`);
+      // If duplicate, keep the one created LATER (latest update)
+      if (!uniqueRentsMap.has(key) || new Date(r.createdAt) > new Date(uniqueRentsMap.get(key).createdAt)) {
+        uniqueRentsMap.set(key, r);
+      }
     });
 
+    console.log(`[Dedupe Final] Total Unique Rents: ${uniqueRentsMap.size} | Keys: ${Array.from(uniqueRentsMap.keys()).join(", ")}`);
+
     const currentTenancyRentRecords = Array.from(uniqueRentsMap.values());
+    currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate));
 
 
     // ✅ Get current rent status from the appropriate ACTIVE rent record
-    // For Postpaid: Use oldest UNPAID rent (tenant needs to pay pending dues first)
-    // For Prepaid: Use most recent rent (current period)
+    // For Postpaid: Use oldest UNPAID rent
+    // For Prepaid: Use most recent rent
     const activeRents = rentRecords.filter(rent => rent.status === "Active");
+    console.log(`[ActiveRents Check] Found ${activeRents.length} active rents (from DB)`);
     const paymentMode = tenant.conditions?.paymentMode || "Postpaid";
 
     let latestActiveRent;
