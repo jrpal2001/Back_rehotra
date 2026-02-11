@@ -1088,8 +1088,16 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           }
         }
 
-        const dueDateISTMoment = latestRent?.rentDueDate
-          ? formatDateCorrectlyIST(latestRent.rentDueDate)
+        // ✅ Postpaid Fix: Use latest valid rent's due date (current billing period)
+        // displayRent may be the oldest pending rent (for status), but the due date
+        // should reflect the current/latest billing period to match /auth/current
+        let dueDateSource = latestRent;
+        if (paymentMode === "Postpaid" && validRents.length > 0) {
+          dueDateSource = validRents[0]; // validRents is sorted DESC, so [0] is latest
+        }
+
+        const dueDateISTMoment = dueDateSource?.rentDueDate
+          ? formatDateCorrectlyIST(dueDateSource.rentDueDate)
           : null;
         occupiedFlats.push({
           flatId: flat._id,
@@ -1100,7 +1108,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           rent: flat.rent || "",
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
-          dueDate: latestRent ? latestRent.rentDueDate : "",
+          dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
           // ✅ New fields: avoid UTC date shift in UI
           dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
@@ -1399,6 +1407,32 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           ? formatDateCorrectlyIST(latestRent.rentDueDate)
           : null;
 
+        // ✅ Postpaid Fix: Use latest valid rent's due date (current billing period)
+        // latestRent may be the oldest pending rent (for status), but the due date
+        // should reflect the current/latest billing period to match /auth/current
+        let dueDateSource = latestRent;
+        if (paymentMode === "Postpaid" && pendingRent) {
+          // pendingRent exists = oldest pending was selected for status
+          // But we need the latest valid rent's due date
+          const latestValidQuery = {
+            flat: flat._id,
+            tenant: flat.tenant._id,
+            status: "Active",
+            rentEndDate: { $lte: new Date() },
+          };
+          const latestValidRent = await Rent.findOne(latestValidQuery)
+            .sort({ rentStartDate: -1 })
+            .select("rentDueDate")
+            .lean();
+          if (latestValidRent) {
+            dueDateSource = latestValidRent;
+          }
+        }
+
+        const finalDueDateISTMoment = dueDateSource?.rentDueDate
+          ? formatDateCorrectlyIST(dueDateSource.rentDueDate)
+          : dueDateISTMoment;
+
         // ✅ Fix Payment Status based on remaining balance
         let paymentStatus = latestRent ? latestRent.paymentStatus : "";
         if (latestRent) {
@@ -1419,10 +1453,10 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           rent: flat.rent || "",
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
-          dueDate: latestRent ? latestRent.rentDueDate : "",
+          dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
           // ✅ New fields: avoid UTC date shift in UI
-          dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
-          dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
+          dueDateIST: finalDueDateISTMoment?.format("YYYY-MM-DD") || null,
+          dueDateFormatted: finalDueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
           rentAmount: flat.tenant.rentAmount || flat.rent || "",
           paymentMode: flat.tenant?.conditions?.paymentMode || "",
