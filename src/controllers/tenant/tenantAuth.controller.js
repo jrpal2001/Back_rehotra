@@ -649,6 +649,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
               const currDate = new Date(latestActiveRent.rentStartDate);
 
               if (rDate < currDate) {
+                // ✅ Only count arrears and credits from Active rents
+                if (r.status !== "Active") return;
                 trueArrears += (r.remainingBalance || 0);
 
                 const rPayments = r.payments || [];
@@ -856,8 +858,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
         rentSummary: (() => {
           const activeRents = finalFormattedRentRecords.filter(r => r.status === "Active");
           const totalPaid = activeRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0);
-          // ✅ Calculate Total Advance Available (from ALL records, including Cancelled)
-          const totalAdvanceAvailable = finalFormattedRentRecords.reduce((total, r) => {
+          // ✅ Calculate Total Advance Available (only from Active records)
+          // Cancelled rents from previous assignments shouldn't leak carry forward
+          const totalAdvanceAvailable = activeRents.reduce((total, r) => {
             const rPayments = r.payments || [];
             const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
             return total + rAdvance;
