@@ -16,6 +16,7 @@ export const generateReceiptNumber = async (ownerId, type, date = new Date()) =>
         const owner = await Owner.findById(ownerId);
         if (!owner) throw new Error("Owner not found for receipt generation");
 
+        /* [PREVIOUS PATTERN START]
         // 2️⃣ Ensure Owner Code exists (Generate if missing)
         if (!owner.ownerCode) {
             // Generate code: "OWN" + last 6 chars of ID (clean & short)
@@ -28,7 +29,7 @@ export const generateReceiptNumber = async (ownerId, type, date = new Date()) =>
         // 3️⃣ Atomic Increment of Sequence
         // We use findOneAndUpdate to atomically increment and get the NEW value
         // This prevents race conditions where two payments might get same sequence
-        const updatedOwner = await Owner.findByIdAndUpdate(
+        const updatedOwnerOld = await Owner.findByIdAndUpdate(
             ownerId,
             {
                 $set: { ownerCode: owner.ownerCode }, // Ensure code is saved if we just generated it
@@ -38,22 +39,59 @@ export const generateReceiptNumber = async (ownerId, type, date = new Date()) =>
         );
 
         // 4️⃣ Format Components
-        const ownerCode = updatedOwner.ownerCode;
+        const ownerCode = updatedOwnerOld.ownerCode;
         const paymentType = type; // "RNT" or "SDP"
 
         // Date components (IST)
-        const dateIST = moment(date).tz("Asia/Kolkata");
-        const yyyymm = dateIST.format("YYYYMM");
-        const dd = dateIST.format("DD");
+        const dateISTOld = moment(date).tz("Asia/Kolkata");
+        const yyyymmOld = dateISTOld.format("YYYYMM");
+        const ddOld = dateISTOld.format("DD");
 
         // Sequence (Zero-padded to 4 digits: 0001, 0002...)
         // Note: If sequence > 9999, it will just be longer (e.g. 10000), which is fine
+        const sequenceOld = String(updatedOwnerOld.currentReceiptSequence).padStart(4, "0");
+
+        // 5️⃣ Construct Final String
+        const receiptNumberOld = `REC-${ownerCode}-${paymentType}-${yyyymmOld}-${ddOld}-${sequenceOld}`;
+        
+        return receiptNumberOld;
+        [PREVIOUS PATTERN END] */
+
+        // [NEW PATTERN START]
+        // 2️⃣ Atomic Increment of Sequence
+        const updatedOwner = await Owner.findByIdAndUpdate(
+            ownerId,
+            { $inc: { currentReceiptSequence: 1 } },
+            { new: true }
+        );
+
+        // 3️⃣ Generate 3 Random Characters from Name
+        const ownerName = updatedOwner.fullName ? updatedOwner.fullName.replace(/[^a-zA-Z]/g, "") : "OWNER";
+        let randomChars = "";
+
+        if (ownerName.length >= 3) {
+            for (let i = 0; i < 3; i++) {
+                const randomIndex = Math.floor(Math.random() * ownerName.length);
+                randomChars += ownerName[randomIndex];
+            }
+        } else {
+            // Fallback for short names: pad with random letters or 'X'
+            randomChars = ownerName.padEnd(3, "X");
+        }
+        randomChars = randomChars.toLowerCase();
+
+        // 4️⃣ Format Components (IST Date)
+        const dateIST = moment(date).tz("Asia/Kolkata");
+        const yyyymm = dateIST.format("YYYYMM");
+        const dd = dateIST.format("DD");
         const sequence = String(updatedOwner.currentReceiptSequence).padStart(4, "0");
 
         // 5️⃣ Construct Final String
-        const receiptNumber = `REC-${ownerCode}-${paymentType}-${yyyymm}-${dd}-${sequence}`;
+        // const receiptNumber = `REC-${ownerCode}-${paymentType}-${yyyymm}-${dd}-${sequence}`;
+        const receiptNumber = `${randomChars}-${yyyymm}-${dd}-${sequence}`;
 
         return receiptNumber;
+        // [NEW PATTERN END]
     } catch (error) {
         console.error("❌ Receipt Generation Error:", error);
         throw new Error(`Failed to generate receipt number: ${error.message}`);
