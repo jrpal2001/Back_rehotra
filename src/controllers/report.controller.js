@@ -1961,6 +1961,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
             baseRent: rent.baseRent || rent.rentAmount || 0,
             maintenanceCharges: rent.maintenanceCharges || 0,
             expenses: rent.dynamicExpenses ?? rent.expenses ?? 0,
+            previousBalance: rent.previousBalance || 0,
             totalAmount: rent.dynamicTotalPayable ?? rent.totalPayable ?? 0,
             totalPaid: rent.totalPaid || 0,
             remainingAmount: rent.dynamicRemainingBalance ?? rent.remainingBalance ?? 0,
