@@ -185,8 +185,8 @@ export async function sendNotificationToUsers(userIds, title, body, data = {}) {
 export async function notifyRentPaymentReceived(ownerId, managerId, details) {
     const { tenantName, buildingName, floorLabel, flatNumber, amount } = details;
 
-    const title = `💰 Rent Payment Received - ₹${amount}`;
-    let body = `📍 ${buildingName || 'Building'}`;
+    const title = `💰 Rent Received - ₹${amount}`;
+    let body = `🏢 ${buildingName || 'Building'}`;
     if (floorLabel) body += ` | ${floorLabel}`;
     body += ` | Flat ${flatNumber}`;
     body += `\n👤 ${tenantName || 'Tenant'} paid ₹${amount}`;
@@ -212,7 +212,7 @@ export async function notifyPendingRentReminder(ownerId, managerId, tenantId, de
     const { tenantName, buildingName, floorLabel, flatNumber, daysUntilDue, dueDate } = details;
 
     const title = `⏰ Rent Due in ${daysUntilDue} days`;
-    let body = `📍 ${buildingName || 'Building'}`;
+    let body = `🏢 ${buildingName || 'Building'}`;
     if (floorLabel) body += ` | ${floorLabel}`;
     body += ` | Flat ${flatNumber}`;
     body += `\n👤 ${tenantName || 'Tenant'}`;
@@ -239,7 +239,7 @@ export async function notifyUpcomingMonthRent(ownerId, managerId, tenantId, deta
     const { tenantName, buildingName, floorLabel, flatNumber, dueMonth, rentAmount } = details;
 
     const title = `📅 Rent Due Soon - ${dueMonth}`;
-    let body = `📍 ${buildingName || 'Building'}`;
+    let body = `🏢 ${buildingName || 'Building'}`;
     if (floorLabel) body += ` | ${floorLabel}`;
     body += ` | Flat ${flatNumber}`;
     body += `\n👤 ${tenantName || 'Tenant'}`;
@@ -266,7 +266,7 @@ export async function notifyYearlyRentIncrease(ownerId, managerId, tenantId, det
     const { tenantName, buildingName, floorLabel, flatNumber, oldRent, newRent } = details;
 
     const title = `📈 Rent Increased - Flat ${flatNumber}`;
-    let body = `📍 ${buildingName || 'Building'}`;
+    let body = `🏢 ${buildingName || 'Building'}`;
     if (floorLabel) body += ` | ${floorLabel}`;
     body += ` | Flat ${flatNumber}`;
     body += `\n👤 ${tenantName || 'Tenant'}`;
@@ -294,7 +294,7 @@ export async function notifyAgreementRenewal(ownerId, managerId, tenantId, detai
     const { tenantName, buildingName, floorLabel, flatNumber, renewalDate } = details;
 
     const title = `📝 Agreement Renewal Due`;
-    let body = `📍 ${buildingName || 'Building'}`;
+    let body = `🏢 ${buildingName || 'Building'}`;
     if (floorLabel) body += ` | ${floorLabel}`;
     body += ` | Flat ${flatNumber}`;
     body += `\n👤 ${tenantName || 'Tenant'}`;
@@ -325,7 +325,7 @@ export async function notifyMaintenanceRequest(ownerId, managerId, details) {
     const title = `Complaint: ${tenantName} - ${subject}`;
 
     // Full body with all details
-    let body = `📍 ${buildingName || 'Building'}`;
+    let body = `🏢 ${buildingName || 'Building'}`;
     if (floorLabel) body += ` | ${floorLabel}`;
     body += ` | Flat ${flatNumber}`;
     body += `\n📝 ${message || subject}`;
