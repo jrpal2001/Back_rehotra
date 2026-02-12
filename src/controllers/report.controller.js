@@ -1965,6 +1965,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
             totalAmount: rent.dynamicTotalPayable ?? rent.totalPayable ?? 0,
             totalPaid: rent.totalPaid || 0,
             remainingAmount: rent.dynamicRemainingBalance ?? rent.remainingBalance ?? 0,
+            carryForwardBalance: Math.max(0, (rent.totalPaid || 0) - (rent.dynamicTotalPayable ?? rent.totalPayable ?? 0)),
             paymentStatus: rent.paymentStatus,
             status: rent.status,  // ✅ Active or Cancelled
             paidDate: rent.lastPaymentDate || null,
