@@ -3513,16 +3513,17 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     const sortedRents = [...rentRecords].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 
     // For each rent, calculate expenses that belong to its period
+    // ✅ FIX: Use expenseDate + rent period (rentStartDate → rentEndDate) instead of createdAt
+    // Using createdAt caused double-counting when an expense dated in a previous month
+    // was created after the current rent, attributing it to the wrong period
     sortedRents.forEach((rent, index) => {
-      const rentCreatedAt = new Date(rent.createdAt);
-      // End of this rent's expense period is when the next rent starts (or now if last rent)
-      const nextRent = sortedRents[index + 1];
-      const rentPeriodEnd = nextRent ? new Date(nextRent.createdAt) : new Date();
+      const rentStart = new Date(rent.rentStartDate);
+      const rentEnd = new Date(rent.rentEndDate);
 
-      // Filter expenses that were created during THIS rent's period
+      // Filter expenses whose expenseDate falls within THIS rent's period
       const rentExpenses = expenses.filter(exp => {
-        const expCreatedAt = new Date(exp.createdAt);
-        return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+        const expDate = new Date(exp.expenseDate || exp.createdAt);
+        return expDate >= rentStart && expDate <= rentEnd;
       });
 
       // Calculate dynamic expense total for this rent
@@ -3874,9 +3875,11 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         totalAmount: totalBaseRent + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
         totalExpenses: totalExpensesAmount,
         totalServiceCharges,
+        previousBalance: rentRecords.reduce((sum, rent) => sum + (rent.previousBalance || 0), 0),
         totalPayable,
         totalPaid,
         remainingBalance,
+        carryForwardBalance: Math.max(0, totalPaid - totalPayable),
         totalPayments: totalPaymentsAmount,
         totalRentRecords: rentRecords.length,
         totalPaymentRecords: payments.length,
