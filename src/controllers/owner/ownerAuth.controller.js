@@ -349,10 +349,9 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   // --- Calculate Metrics ---
 
   // Current Month Total Rent (Generated Amount)
-  // Rule: (rent + maintenance + expenses) ONLY. Exclude previous balance.
+  // Rule: Use stored totalPayable (includes base + maint + expenses + previousBalance)
   const currentMonthTotalRent = currentMonthRents.reduce((sum, r) => {
-    const amount = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0);
-    return sum + amount;
+    return sum + (r.totalPayable || 0);
   }, 0);
 
   // Received
@@ -375,14 +374,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   // Last Month Total (for percentage calc)
   const lastMonthTotalRent = lastMonthRents.reduce((sum, r) => {
-    // Use Total Payable here as it likely represents the full obligation for that past month
-    // or should we stick to base+maint+exp? 
-    // User didn't specify, but percentage usually needs consistent base.
-    // Let's use totalPayable for last month to include everything (arrears etc) or same formula?
-    // "lastMonthRemainingRent ... It represents previous outstanding balance"
-    // Let's use the same (base+maint+exp) for consistency in "Rent Generated vs Remaining"
-    const amount = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0);
-    return sum + amount;
+    return sum + (r.totalPayable || 0);
   }, 0);
 
 
