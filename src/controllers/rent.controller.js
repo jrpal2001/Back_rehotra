@@ -1277,7 +1277,7 @@ const getCurrentRent = async (req, res) => {
       .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
 
     // 2. Calculate Available Advance (Carry Forward)
-    // Sum carryForwardAmount from ALL payments in ALL *OTHER* rent records
+    // Sum carryForwardAmount from ALL payments in ALL *OTHER* rent Records
     // 🔥 FIX: Exclude current rent's payments because they are already counted in 'totalPaid'
     // Including them here would double-count the deduction (once in previousBalance, once in totalPaid)
     // ✅ FIX: Only include ACTIVE rents - Cancelled rents from previous assignments shouldn't leak carry forward
