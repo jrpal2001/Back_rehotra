@@ -1321,7 +1321,7 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
   const landMaxPricePerSqft = parseInt(req.query.landMaxPricePerSqft) || null;
   const landListedByRole = req.query.landListedByRole?.trim() || "";
 
-  // ===== BUILDING SALE FILTERS =====
+  // ===== BUILDING SALE  FILTERS =====
   const buildingPropertyType = req.query.buildingPropertyType?.trim() || "";
   const buildingMinPrice = parseInt(req.query.buildingMinPrice) || null;
   const buildingMaxPrice = parseInt(req.query.buildingMaxPrice) || null;
