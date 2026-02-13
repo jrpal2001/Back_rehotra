@@ -49,7 +49,7 @@ router.delete("/property/:id", verifyJWT, sell.deleteBuildingSale);
 
 router.get("/all", verifyJWT, sell.all);
 
-// GET all with distance calculation and pagination
+// GET all with distance calculation and Pagination
 router.get("/all-nearby", verifyJWT, sell.allWithDistance);
 
 router.get(
