@@ -2249,6 +2249,11 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       const expenseObj = exp.toObject();
       const addedDate = new Date(exp.expenseDate || exp.createdAt);
 
+      // expenseDateIST: same format as expenseDate but in IST (for Flutter - drop-in replacement)
+      const expenseDateIST = moment(exp.expenseDate || exp.createdAt)
+        .tz("Asia/Kolkata")
+        .format("YYYY-MM-DDTHH:mm:ss.SSSZ");
+
       // Check if future
       const expenseIST = moment(exp.expenseDate || exp.createdAt).tz("Asia/Kolkata");
       const latestEndIST = moment(latestPeriodEnd).tz("Asia/Kolkata");
@@ -2266,6 +2271,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
         // Recurring expense - applies every month from the date it was added
         return {
           ...expenseObj,
+          expenseDateIST,
           isFuture: false, // Recurring is always relevant
           dateInfo: {
             ...dateInfo,
@@ -2334,6 +2340,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
 
         return {
           ...expenseObj,
+          expenseDateIST,
           isFuture: isFuture, // ✅ Added flag to root
           periodLabel: periodLabel, // ✅ Added period label to root for grouping
           dateInfo: {

@@ -65,20 +65,24 @@ export const generateReceiptNumber = async (ownerId, type, date = new Date()) =>
             { new: true }
         );
 
-        // 3️⃣ Generate 3 Random Characters from Name
-        const ownerName = updatedOwner.fullName ? updatedOwner.fullName.replace(/[^a-zA-Z]/g, "") : "OWNER";
+        // 3️⃣ Generate 3 Characters from Name
+        // Multi-word (e.g. "jyotiranjan pal"): first 2 of first word + first of last = "jyp"
+        // Single word (e.g. "jyotiranjan"): first 3 letters = "jyo"
+        const fullName = updatedOwner.fullName ? updatedOwner.fullName.trim() : "OWNER";
+        const words = fullName.split(/\s+/).filter((w) => w.length > 0);
         let randomChars = "";
 
-        if (ownerName.length >= 3) {
-            for (let i = 0; i < 3; i++) {
-                const randomIndex = Math.floor(Math.random() * ownerName.length);
-                randomChars += ownerName[randomIndex];
-            }
+        if (words.length >= 2) {
+            const firstWord = words[0].replace(/[^a-zA-Z]/g, "");
+            const lastWord = words[words.length - 1].replace(/[^a-zA-Z]/g, "");
+            randomChars = (firstWord.slice(0, 2) + lastWord.slice(0, 1)).toLowerCase();
+        } else if (words.length === 1) {
+            const single = words[0].replace(/[^a-zA-Z]/g, "");
+            randomChars = single.slice(0, 3).toLowerCase();
         } else {
-            // Fallback for short names: pad with random letters or 'X'
-            randomChars = ownerName.padEnd(3, "X");
+            randomChars = "own";
         }
-        randomChars = randomChars.toLowerCase();
+        randomChars = randomChars.padEnd(3, "x").slice(0, 3);
 
         // 4️⃣ Format Components (IST Date)
         const dateIST = moment(date).tz("Asia/Kolkata");
@@ -88,7 +92,7 @@ export const generateReceiptNumber = async (ownerId, type, date = new Date()) =>
 
         // 5️⃣ Construct Final String
         // const receiptNumber = `REC-${ownerCode}-${paymentType}-${yyyymm}-${dd}-${sequence}`;
-        const receiptNumber = `${randomChars}-${yyyymm}-${dd}-${sequence}`;
+        const receiptNumber = `${randomChars}-${yyyymm}${dd}-${sequence}`;
 
         return receiptNumber;
         // [NEW PATTERN END]
