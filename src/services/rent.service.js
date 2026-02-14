@@ -1,5 +1,5 @@
 // services/rent.service.js
-import moment from "moment";
+import moment from "moment-timezone";
 import Rent from "../models/rent.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 
@@ -131,7 +131,8 @@ function makePeriodFromRentStartDate(tenant, today = new Date()) {
     throw new Error("Tenant rentStartDate not found in conditions");
   }
 
-  const todayMoment = moment(today);
+  // Use IST so period is built for the correct calendar day (e.g. 14th in India)
+  const todayMoment = moment(today).tz("Asia/Kolkata");
 
   // Period starts today (which should be the rent start day)
   // e.g., if today is June 10, period starts June 10
@@ -171,11 +172,12 @@ export async function generateRentForTenantByCycle(tenantId, today = new Date())
     return null;
   }
 
-  const todayMoment = moment(today);
-  const rentStartMoment = moment(rentStartDate);
+  // Use IST so cron at 00:15 AM IST matches the correct calendar day (e.g. 14th)
+  const todayMoment = moment(today).tz("Asia/Kolkata");
+  const rentStartMoment = moment(rentStartDate).tz("Asia/Kolkata");
   const rentDay = rentStartMoment.date(); // e.g., 10
 
-  // Check if today matches the tenant's rent start day
+  // Check if today matches the tenant's rent start day (in IST)
   if (todayMoment.date() !== rentDay) {
     return null; // Not this tenant's renewal day
   }
@@ -243,7 +245,8 @@ export async function generateRentForTenantByCycle(tenantId, today = new Date())
  * Runs daily and checks which tenants have their rentStartDate day matching today
  */
 export async function generateRentForTenantsDueToday(today = new Date()) {
-  const todayMoment = moment(today);
+  // Use IST so cron at 00:15 AM IST matches the correct calendar day
+  const todayMoment = moment(today).tz("Asia/Kolkata");
   const todayDay = todayMoment.date(); // e.g., 10
 
   // Find all active tenants
@@ -259,7 +262,7 @@ export async function generateRentForTenantsDueToday(today = new Date()) {
       const rentStartDate = tenant.conditions?.rentStartDate;
       if (!rentStartDate) continue;
 
-      const rentStartMoment = moment(rentStartDate);
+      const rentStartMoment = moment(rentStartDate).tz("Asia/Kolkata");
       const rentDay = rentStartMoment.date();
 
       // Only process tenants whose rent day matches today
@@ -287,4 +290,27 @@ export async function generateRentForTenantsDueToday(today = new Date()) {
   }
 
   return results;
+}
+
+/**
+ * 🗓️ Returns tenant IDs whose rent cycle renews today (IST).
+ * Used by cron to call ensureCurrentRent so new period is created with full rent-increase logic.
+ */
+export async function getTenantIdsDueForRentToday(today = new Date()) {
+  const todayMoment = moment(today).tz("Asia/Kolkata");
+  const todayDay = todayMoment.date();
+
+  const tenants = await Tenant.find({
+    isActiveTenant: true,
+    "conditions.rentStartDate": { $exists: true, $ne: null }
+  }).select("_id conditions.rentStartDate").lean();
+
+  const ids = [];
+  for (const tenant of tenants) {
+    const rentStartDate = tenant.conditions?.rentStartDate;
+    if (!rentStartDate) continue;
+    const rentDay = moment(rentStartDate).tz("Asia/Kolkata").date();
+    if (rentDay === todayDay) ids.push(tenant._id);
+  }
+  return ids;
 }

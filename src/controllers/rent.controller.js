@@ -230,7 +230,7 @@ export function makePeriod(tenant, baseDate = new Date()) {
 /* ============================================================
    🏠 Ensure rent doc exists (for current month and current flat)
 ============================================================ */
-async function ensureCurrentRent(tenantId, baseDate = new Date()) {
+export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
   const tenant = await Tenant.findById(tenantId)
     .populate("flat building owner manager")
     .exec();
@@ -1665,11 +1665,13 @@ const getSharedFlatRentHistory = async (req, res) => {
     const stayEndDate = tenant.isActiveTenant ? new Date() : (tenant.conditions?.moveOutDate || new Date());
 
     // Find all rent records for this flat during tenant's stay period
+    // Rent model uses rentStartDate/rentEndDate (not periodStart/periodEnd)
     const rentRecords = await Rent.find({
       flat: tenant.flat._id,
+      status: "Active",
       $or: [
         // Rent period overlaps with tenant's stay
-        { periodStart: { $lte: stayEndDate }, periodEnd: { $gte: stayStartDate } },
+        { rentStartDate: { $lte: stayEndDate }, rentEndDate: { $gte: stayStartDate } },
         // Rent created during tenant's stay
         { createdAt: { $gte: stayStartDate, $lte: stayEndDate } }
       ]
@@ -1679,14 +1681,14 @@ const getSharedFlatRentHistory = async (req, res) => {
         path: "payments",
         select: "paymentDate amount paymentMethod receivedBy",
       })
-      .sort({ periodStart: 1 })
+      .sort({ rentStartDate: 1 })
       .lean();
 
-    // Format response
+    // Format response (use rentStartDate/rentEndDate from schema)
     const rentHistory = rentRecords.map(rent => ({
       rentId: rent._id,
-      periodStart: rent.periodStart,
-      periodEnd: rent.periodEnd,
+      periodStart: rent.rentStartDate,
+      periodEnd: rent.rentEndDate,
       rentDueDate: rent.rentDueDate,
       totalPayable: rent.totalPayable,
       totalPaid: rent.totalPaid,

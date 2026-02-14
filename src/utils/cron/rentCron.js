@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import moment from "moment-timezone";
-import { generateRentForTenantsDueToday } from "../../services/rent.service.js";
+import { getTenantIdsDueForRentToday } from "../../services/rent.service.js";
+import { ensureCurrentRent } from "../../controllers/rent.controller.js";
 import {
   notifyPendingRentReminder,
   notifyUpcomingMonthRent,
@@ -13,31 +14,42 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 /**
  * 🗓️ Daily Cron Job for Rent Generation
  * Runs every day at 00:15 AM IST
- * Checks which tenants have their rentStartDate day matching today
- * Generates rent only for those tenants whose cycle renews today
+ * Uses ensureCurrentRent so new period is created with full rent-increase logic (same as getCurrentRent).
+ * Dashboard (getDashboardAllFlats) then shows the new period without needing a manual getCurrentRent call.
  */
 export function startRentCron() {
-  // Daily cron at 00:15 AM IST - checks tenants whose rent cycle renews today
+  // Daily cron at 00:15 AM IST - ensure current rent exists for tenants whose cycle renews today (IST)
   cron.schedule("15 0 * * *", async () => {
     try {
-      const today = new Date();
-      console.log(`⏰ [Cron] Daily rent generation check started at ${today.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`);
+      const nowIST = moment().tz("Asia/Kolkata");
+      const today = nowIST.toDate();
+      console.log(`⏰ [Cron] Daily rent generation check started at ${nowIST.format("YYYY-MM-DD HH:mm:ss")} IST`);
 
-      const results = await generateRentForTenantsDueToday(today);
+      const tenantIds = await getTenantIdsDueForRentToday(today);
 
-      const successful = results.filter(r => r.status === "generated");
-      const failed = results.filter(r => r.status === "failed");
+      if (tenantIds.length === 0) {
+        console.log("ℹ️  [Cron] No tenants due for rent generation today");
+        return;
+      }
+
+      const successful = [];
+      const failed = [];
+
+      for (const tenantId of tenantIds) {
+        try {
+          await ensureCurrentRent(tenantId, today);
+          successful.push({ tenantId, status: "generated" });
+        } catch (e) {
+          failed.push({ tenantId, error: e.message, status: "failed" });
+          console.error(`❌ [Cron] ensureCurrentRent failed for tenant ${tenantId}:`, e.message);
+        }
+      }
 
       if (successful.length > 0) {
-        console.log(`✅ [Cron] Rent generated for ${successful.length} tenant(s):`, successful);
+        console.log(`✅ [Cron] Rent ensured for ${successful.length} tenant(s):`, successful);
       }
-
       if (failed.length > 0) {
-        console.error(`❌ [Cron] Failed to generate rent for ${failed.length} tenant(s):`, failed);
-      }
-
-      if (successful.length === 0 && failed.length === 0) {
-        console.log("ℹ️  [Cron] No tenants due for rent generation today");
+        console.error(`❌ [Cron] Failed for ${failed.length} tenant(s):`, failed);
       }
     } catch (err) {
       console.error("❌ [Cron] Daily rent generation failed:", err);
