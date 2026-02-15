@@ -1216,10 +1216,34 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { tenantId } = req.params;
-    const { rentAmount, leaseEnd, conditions, parking } = req.body;
+    let { rentAmount, leaseEnd, conditions, parking } = req.body;
 
-    // Get agreement file URL from S3 upload middleware (if uploaded)
+    // Form-data may send conditions as JSON string; parse if needed
+    if (typeof conditions === "string") {
+      try {
+        conditions = JSON.parse(conditions);
+      } catch {
+        conditions = undefined;
+      }
+    }
+
+    // Agreement: new file from S3 (upload), or use same field "agreement" to delete (form-data)
     const agreementUrl = req.s3Uploads?.agreement?.url || null;
+    const agreementField = req.body.agreement;
+    const agreementMeansDelete =
+      agreementField === "delete" ||
+      agreementField === "null" ||
+      (typeof agreementField === "string" && agreementField.trim().toLowerCase() === "delete") ||
+      agreementField === "";
+    const deleteAgreement =
+      agreementMeansDelete ||
+      req.body.deleteAgreement === true ||
+      req.body.deleteAgreement === "true" ||
+      req.body.deleteAgreement === "1" ||
+      req.body.deleteAgreement === "yes" ||
+      conditions?.deleteAgreement === true ||
+      conditions?.deleteAgreement === "true" ||
+      conditions?.agreement === null;
 
     if (!tenantId) {
       return res.status(400).json(ApiResponse.error("Tenant ID is required."));
@@ -1279,6 +1303,13 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
       };
     }
 
+    // Agreement: delete (explicit) | update/add (new upload) | keep existing
+    const resolveAgreement = () => {
+      if (deleteAgreement) return null;
+      if (agreementUrl) return agreementUrl;
+      return tenant.conditions?.agreement ?? null;
+    };
+
     // Update conditions if provided
     if (conditions) {
       tenant.conditions = {
@@ -1293,13 +1324,13 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
         rentStartDate: conditions.rentStartDate ?? tenant.conditions?.rentStartDate,
         leaseType: conditions.leaseType ?? tenant.conditions?.leaseType,
         lastIncreaseDate: conditions.lastIncreaseDate ?? tenant.conditions?.lastIncreaseDate,
-        agreement: agreementUrl || tenant.conditions?.agreement,
+        agreement: resolveAgreement(),
       };
-    } else if (agreementUrl) {
-      // Only agreement file uploaded without other conditions
+    } else if (agreementUrl || deleteAgreement) {
+      // Only agreement change: new file upload or explicit delete
       tenant.conditions = {
-        ...tenant.conditions,
-        agreement: agreementUrl,
+        ...(tenant.conditions || {}),
+        agreement: resolveAgreement(),
       };
     }
 
