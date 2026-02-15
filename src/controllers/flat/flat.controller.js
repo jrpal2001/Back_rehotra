@@ -862,6 +862,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         phone: flat.tenant.phone || "",
         profilePhoto: flat.tenant.profilePhoto || "",
         tenantType: flat.tenant.tenantType || "Primary",
+        agreement: flat.tenant.conditions?.agreement || null,
       } : (effectiveTenant ? {
         id: effectiveTenant._id || "",
         name: effectiveTenant.fullName || "",
@@ -869,6 +870,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         phone: effectiveTenant.phone || "",
         profilePhoto: effectiveTenant.profilePhoto || "",
         tenantType: effectiveTenant.tenantType || "Primary",
+        agreement: effectiveTenant.conditions?.agreement || null,
       } : null),
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,

@@ -894,7 +894,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         })(),
       },
 
-      // Rent Conditions
+      // Rent Conditions (agreement is per-tenant only)
       conditions: {
         rentIncreaseAfterMonths: tenant.conditions?.rentIncreaseAfterMonths || 0,
         rentIncreaseType: tenant.conditions?.rentIncreaseType || "",
@@ -907,6 +907,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         rentStartDate: tenant.conditions?.rentStartDate || "",
         leaseType: tenant.conditions?.leaseType || "",
         lastIncreaseDate: tenant.conditions?.lastIncreaseDate || "",
+        agreement: tenant.conditions?.agreement || null,
       },
 
       // Rent Increase History

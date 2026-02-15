@@ -2114,10 +2114,12 @@ const gettotalflats = asyncHandler(async (req, res) => {
     const list = flats.map((flat) => {
       const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
 
+      // ✅ Agreement must come from THIS flat's tenant only (not shared)
       const tenantInfo = isOccupied
         ? {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
+          agreement: flat.tenant?.conditions?.agreement || null,
           rentDueDate: rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate
             ? moment(rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format()
             : "",
@@ -2128,6 +2130,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
         : {
           tenantId: "",
           tenantName: "",
+          agreement: null,
           rentDueDate: "",
           assignedDate: null,
           unassignedDate: null,
@@ -2336,6 +2339,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
         tenant: {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
+          agreement: flat.tenant?.conditions?.agreement || null,
         },
         manager: {
           managerId: flat.manager?._id || "",
