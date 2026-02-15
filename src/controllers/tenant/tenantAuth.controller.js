@@ -662,8 +662,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // Allow negative previous balance (Credit)
             finalPreviousBalance = trueArrears - trueCredits;
 
-            // RECALCULATE Totals from Scratch (Components)
-            finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (latestActiveRent.expenses || 0) + finalPreviousBalance);
+            // RECALCULATE Totals from Scratch (Components) — use live expense total so deleted expenses are excluded
+            finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + dynamicExpenses + finalPreviousBalance);
 
             // Remaining = Total - Paid
             const totalPaidSoFar = latestActiveRent.totalPaid || 0;
@@ -675,7 +675,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // If surplus exists, set previousBalance to NEGATIVE surplus (Credit)
             if (currentSurplus > 0) {
               finalPreviousBalance = -currentSurplus;
-              const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + (latestActiveRent.expenses || 0);
+              const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + dynamicExpenses;
               finalTotalPayable = Math.max(0, rawTotalCharges + finalPreviousBalance);
             }
           } else {
@@ -683,12 +683,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // This ensures tenant prepaid view matches rentHistory / owner view.
             finalPreviousBalance = latestActiveRent.previousBalance || 0;
 
-            // Total = Base + Maint + Expenses + PreviousBalance
+            // Total = Base + Maint + Expenses + PreviousBalance (use live expense total)
             finalTotalPayable = Math.max(
               0,
               baseRentToCheck +
               maintenanceToCheck +
-              (latestActiveRent.expenses || 0) +
+              dynamicExpenses +
               finalPreviousBalance
             );
 
@@ -702,7 +702,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // so UI shows values like -223, consistent with postpaid behavior.
             if (currentSurplus > 0) {
               finalPreviousBalance = -currentSurplus;
-              const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + (latestActiveRent.expenses || 0);
+              const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + dynamicExpenses;
               finalTotalPayable = Math.max(0, rawTotalCharges + finalPreviousBalance);
               finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
             }
@@ -731,7 +731,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             rentEndDateFormatted: rentEndIST?.format("D MMM YYYY") || null,
             baseRent: baseRentToCheck,
             maintenanceCharges: maintenanceToCheck,
-            expenses: storedExpenses,
+            expenses: dynamicExpenses,
             displayExpenses: currentMonthExpenses.map(exp => ({
               expenseId: exp._id,
               serviceType: exp.serviceType,

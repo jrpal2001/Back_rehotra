@@ -6,7 +6,7 @@ import ApiResponse from "../utils/ApiResponse.js";
 import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
-import { notifyRentPaymentReceived } from "../services/notification.service.js";
+import { notifyRentPaymentReceived, notifyYearlyRentIncrease } from "../services/notification.service.js";
 import { formatDateCorrectlyIST } from "../utils/dateUtils.js";
 import { generateReceiptNumber } from "../utils/receiptGenerator.js"; // 🧾 Import Generator
 
@@ -226,6 +226,24 @@ export function makePeriod(tenant, baseDate = new Date()) {
   }
 }
 
+/**
+ * One-time expense clause for a rent period (for FlatExpense $or).
+ * Rule: expenseDate in (periodStart, periodEnd] OR expenseDate on the first day of NEXT period.
+ * So "15 Jan" (first day of Feb period) is counted in Jan period (15 Dec–14 Jan), not in Feb.
+ */
+function oneTimeExpenseClause(rentStartDate, rentEndDate) {
+  const S = rentStartDate;
+  const E = rentEndDate;
+  const nextPeriodStart = moment(E).tz("Asia/Kolkata").add(1, "day").startOf("day").toDate();
+  const nextPeriodEnd = moment(E).tz("Asia/Kolkata").add(2, "days").startOf("day").toDate();
+  return {
+    addEveryMonth: false,
+    $or: [
+      { expenseDate: { $gt: S, $lte: E } },
+      { expenseDate: { $gte: nextPeriodStart, $lt: nextPeriodEnd } },
+    ],
+  };
+}
 
 /* ============================================================
    🏠 Ensure rent doc exists (for current month and current flat)
@@ -390,13 +408,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       createdAt: { $gte: currentAssignmentStart },
       $or: [
         { addEveryMonth: true },
-        {
-          addEveryMonth: false,
-          expenseDate: {
-            $gte: period.rentStartDate,
-            $lte: period.rentEndDate,
-          },
-        },
+        oneTimeExpenseClause(period.rentStartDate, period.rentEndDate),
       ],
     }).lean();
 
@@ -439,9 +451,10 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       const monthsFromStart = currentStart.diff(originStart, "months", true);
 
       if (monthsFromStart >= 0) {
-        // Cycle formula: determines how many increases have been applied
-        // With incMonths=1: Month 0→0 cycles, Month 1→1 cycle, Month 2→1 cycle, Month 3→2 cycles
-        const expectedCycles = Math.floor((monthsFromStart + 1) / (rentIncreaseAfterMonths + 1));
+        // "Increase every N months" = increases at N, 2N, 3N... (e.g. N=2 → months 2, 4, 6, 8)
+        const expectedCycles = rentIncreaseAfterMonths
+          ? Math.floor(monthsFromStart / rentIncreaseAfterMonths)
+          : 0;
 
         let targetRent = initialBaseRent;
         if (expectedCycles > 0) {
@@ -470,6 +483,25 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
           await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
             rent: baseRent
           });
+
+          // 📱 Notify Owner, Manager, Tenant about rent increase
+          try {
+            await notifyYearlyRentIncrease(
+              tenant.owner?._id || tenant.owner,
+              tenant.manager?._id || tenant.manager || null,
+              tenant._id,
+              {
+                tenantName: tenant.fullName,
+                buildingName: tenant.building?.buildingName || "",
+                floorLabel: tenant.flat?.floorLabel || "",
+                flatNumber: tenant.flat?.flatNumber || "",
+                oldRent: previousRentVal,
+                newRent: baseRent,
+              }
+            );
+          } catch (notifyErr) {
+            console.error("⚠️ Rent increase notification failed:", notifyErr.message);
+          }
         }
       }
     }
@@ -504,7 +536,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
       // Safety: ensure we don't process negative time (though query sorted)
       if (monthsFromStart >= 0) {
-        const expectedCycles = Math.floor((monthsFromStart + 1) / (incMonths + 1));
+        // "Increase every N months" = increases at N, 2N, 3N...
+        const expectedCycles = incMonths ? Math.floor(monthsFromStart / incMonths) : 0;
 
         if (expectedCycles > 0) {
           // 3. Calculate Target Rent
@@ -523,10 +556,30 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
           // 4. Update if Mismatch
           if (rent.baseRent !== targetRent) {
-            console.log(`📈 Correction (Self-Heal): Rent ${rent._id} (Month +${monthsFromStart.toFixed(1)}) should be ${targetRent} (was ${rent.baseRent}). Updating.`);
+            const oldRentVal = rent.baseRent;
+            console.log(`📈 Correction (Self-Heal): Rent ${rent._id} (Month +${monthsFromStart.toFixed(1)}) should be ${targetRent} (was ${oldRentVal}). Updating.`);
 
             rent = await Rent.findByIdAndUpdate(rent._id, { baseRent: targetRent }, { new: true });
             isRentIncreased = true;
+
+            // 📱 Notify Owner, Manager, Tenant about rent increase
+            try {
+              await notifyYearlyRentIncrease(
+                rent.owner,
+                rent.manager || null,
+                rent.tenant,
+                {
+                  tenantName: tenant.fullName,
+                  buildingName: tenant.building?.buildingName || "",
+                  floorLabel: tenant.flat?.floorLabel || "",
+                  flatNumber: tenant.flat?.flatNumber || "",
+                  oldRent: oldRentVal,
+                  newRent: targetRent,
+                }
+              );
+            } catch (notifyErr) {
+              console.error("⚠️ Rent increase notification failed:", notifyErr.message);
+            }
 
             // Sync checks (Optional: update Tenant Master if this is the latest)
           }
@@ -591,13 +644,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     createdAt: { $gte: currentAssignmentStart },
     $or: [
       { addEveryMonth: true },
-      {
-        addEveryMonth: false,
-        expenseDate: {
-          $gte: period.rentStartDate,
-          $lte: period.rentEndDate,
-        },
-      },
+      oneTimeExpenseClause(period.rentStartDate, period.rentEndDate),
     ],
   }).lean();
 
@@ -644,7 +691,10 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     const monthsFromStart = currentStart.diff(originStart, "months", true);
 
     if (monthsFromStart >= 0) {
-      const expectedCycles = Math.floor((monthsFromStart + 1) / (rentIncreaseAfterMonths + 1));
+      // "Increase every N months" = increases at N, 2N, 3N...
+      const expectedCycles = rentIncreaseAfterMonths
+        ? Math.floor(monthsFromStart / rentIncreaseAfterMonths)
+        : 0;
 
       let targetRent = initialBaseRent;
       if (expectedCycles > 0) {
@@ -662,8 +712,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
         baseRent = targetRent;
         console.log(`📈 Rent increase applied (cycle ${expectedCycles}): ₹${previousRentVal} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
 
-        // Update tenant's rentAmount
-        await Tenant.findByIdAndUpdate(tenant._id, {
+          // Update tenant's rentAmount
+          await Tenant.findByIdAndUpdate(tenant._id, {
           $set: {
             rentAmount: baseRent,
             "conditions.lastIncreaseDate": period.rentStartDate,
@@ -675,6 +725,25 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
           rent: baseRent
         });
         console.log(`🏠 Flat master rent updated to ₹${baseRent}`);
+
+        // 📱 Notify Owner, Manager, Tenant about rent increase
+        try {
+          await notifyYearlyRentIncrease(
+            tenant.owner?._id || tenant.owner,
+            tenant.manager?._id || tenant.manager || null,
+            tenant._id,
+            {
+              tenantName: tenant.fullName,
+              buildingName: tenant.building?.buildingName || "",
+              floorLabel: tenant.flat?.floorLabel || "",
+              flatNumber: tenant.flat?.flatNumber || "",
+              oldRent: previousRentVal,
+              newRent: baseRent,
+            }
+          );
+        } catch (notifyErr) {
+          console.error("⚠️ Rent increase notification failed:", notifyErr.message);
+        }
       }
     }
   }
@@ -1021,13 +1090,7 @@ export const generateNextMonthRent = async (req, res) => {
       expenseDate: { $gte: currentAssignmentStart },
       $or: [
         { addEveryMonth: true },
-        {
-          addEveryMonth: false,
-          expenseDate: {
-            $gte: nextPeriod.rentStartDate,
-            $lte: nextPeriod.rentEndDate,
-          },
-        },
+        oneTimeExpenseClause(nextPeriod.rentStartDate, nextPeriod.rentEndDate),
       ],
     }).lean();
 
@@ -1174,12 +1237,8 @@ const getCurrentRent = async (req, res) => {
         const monthsFromStart = currentRentStart.diff(firstRentStart, "months", true);
 
         if (monthsFromStart >= 0) {
-          // Formula Explanation:
-          // User Expectation: M1=204, M2=208, M3=208, M4=212.
-          // Pattern: Step (inc), Flat, Step (inc). Sequence: 204, 208, 208, 212.
-          // This implies a cycle of (incMonths + 1). If incMonths=1, Cycle=2.
-          // The '+1' in numerator shifts the first increase to Month 2 (Index 1).
-          const expectedCycles = Math.floor((monthsFromStart + 1) / (incMonths + 1));
+          // "Increase every N months" = increases at N, 2N, 3N... (e.g. N=2 → months 2, 4, 6, 8)
+          const expectedCycles = incMonths ? Math.floor(monthsFromStart / incMonths) : 0;
 
           if (expectedCycles > 0) {
             // 3. Calculate Target Rent
@@ -1355,10 +1414,7 @@ const getCurrentRent = async (req, res) => {
         createdAt: { $gte: currentAssignmentStart },
         $or: [
           { addEveryMonth: true },
-          {
-            addEveryMonth: false,
-            expenseDate: { $gte: startDate, $lte: endDate },
-          },
+          oneTimeExpenseClause(startDate, endDate),
         ],
       }).select("serviceType amount expenseDate addEveryMonth remark").lean();
     };
@@ -1472,16 +1528,24 @@ const getCurrentRent = async (req, res) => {
       // But we should update the DB values correctly? No, this is GET api. We manipulate response data.
 
       // Simpler approach: Calculate Full Totals first, THEN apply Hidden Mask at end.
-      if (expenseDiff > 0) {
-        // This logic updates the valid totals in memory
-        if (!isRentHidden) {
-          rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
-          rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
+      if (expenseDiff !== 0) {
+        if (expenseDiff > 0) {
+          if (!isRentHidden) {
+            rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
+            rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
+          } else {
+            rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
+            rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
+          }
         } else {
-          // If Hidden, we already set totalPayable = Expenses + PrevBalance above.
-          // We just need to ensure Expenses component is updated.
-          rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
-          rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
+          // expenseDiff < 0: dynamic expenses less than stored (e.g. one-time moved to previous period)
+          if (!isRentHidden) {
+            rentData.totalPayable = Math.max(0, (rentData.totalPayable || 0) + expenseDiff);
+            rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
+          } else {
+            rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
+            rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
+          }
         }
         rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
       }

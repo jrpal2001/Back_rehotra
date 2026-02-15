@@ -2422,9 +2422,10 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
       }
     }
 
-    // Track if amount or includeInRent changed to update rent record
+    // Track if amount, includeInRent or expenseDate changed to update rent record
     const oldAmount = expense.amount;
     const oldIncludeInRent = expense.includeInRent;
+    const oldExpenseDate = expense.expenseDate ? new Date(expense.expenseDate) : new Date();
 
     // Update fields
     Object.keys(updates).forEach(key => {
@@ -2435,23 +2436,42 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
 
     await expense.save();
 
-    // Update rent record if includeInRent or amount changed
-    if (oldIncludeInRent !== expense.includeInRent || oldAmount !== expense.amount) {
-      const currentRent = await Rent.findOne({
-        flat: expense.flat,
-        paymentStatus: { $in: ["Pending", "Partially Paid"] }
-      }).sort({ createdAt: -1 });
+    // Update rent record: subtract from rent containing old date, add to rent containing new date (same logic as add/delete)
+    if (oldIncludeInRent !== expense.includeInRent || oldAmount !== expense.amount || (oldExpenseDate.getTime() !== (expense.expenseDate ? new Date(expense.expenseDate) : new Date()).getTime())) {
+      const byPeriod = (date) => {
+        const d = new Date(date);
+        d.setHours(0, 0, 0, 0);
+        return Rent.findOne({
+          tenant: expense.tenant,
+          flat: expense.flat,
+          rentStartDate: { $lte: d },
+          rentEndDate: { $gte: d },
+          status: "Active",
+        });
+      };
 
-      if (currentRent) {
-        // Remove old amount if it was included
-        if (oldIncludeInRent) {
-          currentRent.expenses = Math.max(0, (currentRent.expenses || 0) - oldAmount);
+      if (oldIncludeInRent) {
+        const oldRent = await byPeriod(oldExpenseDate);
+        if (oldRent) {
+          oldRent.expenses = Math.max(0, (oldRent.expenses || 0) - oldAmount);
+          await oldRent.save();
         }
-        // Add new amount if it should be included
-        if (expense.includeInRent) {
-          currentRent.expenses = (currentRent.expenses || 0) + expense.amount;
+      }
+      if (expense.includeInRent) {
+        const newDate = expense.expenseDate ? new Date(expense.expenseDate) : new Date();
+        newDate.setHours(0, 0, 0, 0);
+        const newRent = await Rent.findOne({
+          tenant: expense.tenant,
+          flat: expense.flat,
+          rentStartDate: { $lte: newDate },
+          rentEndDate: { $gte: newDate },
+          status: "Active",
+        });
+        // Don't add to a closed (Paid) period — same rule as add-expense
+        if (newRent && newRent.paymentStatus !== "Paid") {
+          newRent.expenses = (newRent.expenses || 0) + expense.amount;
+          await newRent.save();
         }
-        await currentRent.save();
       }
     }
 
@@ -2497,26 +2517,32 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
       }
     }
 
-    // If included in rent → Adjust rent record
+    // If included in rent → Adjust the rent whose period contains this expense (same logic as add)
     let removedFromRent = false;
     let removedAmount = 0;
 
     if (expense.includeInRent) {
-      const currentRent = await Rent.findOne({
-        flat: expense.flat,
-        paymentStatus: { $in: ["Pending", "Partially Paid"] }
-      }).sort({ createdAt: -1 });
+      const expenseDate = expense.expenseDate ? new Date(expense.expenseDate) : new Date();
+      expenseDate.setHours(0, 0, 0, 0);
 
-      if (currentRent) {
+      const targetRent = await Rent.findOne({
+        tenant: expense.tenant,
+        flat: expense.flat,
+        rentStartDate: { $lte: expenseDate },
+        rentEndDate: { $gte: expenseDate },
+        status: "Active",
+      });
+
+      if (targetRent) {
         removedFromRent = true;
         removedAmount = expense.amount;
 
-        currentRent.expenses = Math.max(
+        targetRent.expenses = Math.max(
           0,
-          (currentRent.expenses || 0) - removedAmount
+          (targetRent.expenses || 0) - removedAmount
         );
 
-        await currentRent.save();
+        await targetRent.save();
       }
     }
 
