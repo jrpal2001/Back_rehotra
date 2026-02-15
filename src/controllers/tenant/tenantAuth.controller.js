@@ -71,7 +71,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
     });
 
     // ✅ CRITICAL FIX: To handle re-occupied flats, filter strictly by current tenancy start.
-    const currentAssignmentStart = new Date(
+    let currentAssignmentStart = new Date(
       tenant.conditions?.moveInDate ||
       tenant.conditions?.rentStartDate ||
       tenant.leaseStart ||
@@ -150,17 +150,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
       return String(rentFlatId) === String(tenant.flat._id);
     });
 
-    // Earliest Active rent.createdAt for this tenant+flat = assignment start
-    // ✅ Use the currentAssignmentStart we calculated earlier
+    // Earliest Active rent.createdAt = when THIS assignment started (new rents created on re-assign).
+    // ✅ So unassign → re-assign same flat on 14 Dec: only expenses created on/after 14 Dec are shown.
     if (activeRentsForFlat.length > 0) {
       const earliestCreated = activeRentsForFlat
         .map((r) => r.createdAt || new Date(0))
         .reduce((min, cur) => (cur < min ? cur : min), activeRentsForFlat[0].createdAt || new Date(0));
-
-      // If the earliest active rent is OLDER than our fallback/moveInDate, use it.
-      // This handles cases where rentStartDate might be slightly off but rent records exist.
-      // For simplicity, trust active records if they exist.
-      // BUT: Filter logic above handles filtering.
+      currentAssignmentStart = new Date(Math.max(+currentAssignmentStart, +earliestCreated));
     }
 
     // ✅ Fetch flat expenses for this tenant from CURRENT assignment only
