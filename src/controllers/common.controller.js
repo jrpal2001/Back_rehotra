@@ -1073,7 +1073,8 @@ const assignTenant = asyncHandler(async (req, res) => {
       rentStartDate: conditions?.rentStartDate || new Date(),
       leaseType: conditions?.leaseType || "Until Tenant Leaves",
       lastIncreaseDate: null,
-      agreement: agreementUrl
+      // ✅ Only new upload; never carry over old agreement (e.g. after unassign → re-assign)
+      agreement: agreementUrl ?? null,
     };
 
     // Initialize security deposit based on payment at assignment time
@@ -1415,6 +1416,7 @@ const unassignTenant = asyncHandler(async (req, res) => {
 
     tenant.totalMembers = 0;
     tenant.parking = {};
+    // ✅ Clear conditions (including agreement) so re-assign does not show old agreement
     tenant.conditions = {};
     tenant.rentAmount = 0;
     tenant.leaseStart = null;
