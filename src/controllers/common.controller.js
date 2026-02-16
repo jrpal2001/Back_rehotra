@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { generateSMSOtp } from "../utils/sms/generateRandomCode.js";
+import { sendOtpSMS } from "../utils/sms/smsProvider.js";
 import { ApiError } from "../utils/ApiError.js";
 import Otp from "../models/users/Otp.model.js";
 import ApiResponse from "../utils/ApiResponse.js";
@@ -75,14 +76,26 @@ const sendOtp = asyncHandler(async (req, res) => {
     const otp = generateSMSOtp();
     console.log(`Generated OTP ${otp} for ${normalizedPhone} (role: ${normalizedRole})`);
 
-    await Otp.create({
-      phone: normalizedPhone,
-      otp,
-      role: normalizedRole,
-    });
 
-    // Uncomment and implement actual SMS sending when ready
-    // await sendSms(normalizedPhone, `Your OTP is ${otp}`);
+    try {
+      // 6️⃣ Send SMS via DLT provider (uses .env: SMS_API_KEY, SENDER_ID, TEMPLATE_ID, SMS_BASE_URL)
+      await sendOtpSMS({ number: normalizedPhone, otp });
+
+      // 7️⃣ Remove previous OTPs for this phone
+      await Otp.deleteMany({ phone: normalizedPhone });
+      // 8️⃣ Save OTP with expiry (5 minutes)
+      await Otp.create({
+        phone: normalizedPhone,
+        otp,
+        role: normalizedRole,
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+      });
+    } catch (smsError) {
+    console.error("SMS sending failed:", smsError);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to send OTP SMS"));
+  }
 
     return res.json(ApiResponse.success(
       { phone: normalizedPhone, role: normalizedRole },
@@ -234,6 +247,10 @@ const verifyOtp = asyncHandler(async (req, res) => {
 const createTenant = asyncHandler(async (req, res) => {
 });
 
+/**
+ * Create or get Rehotra ID. Used by owner after registration (Flutter saves new ID to profile).
+ * When existing Rehotra ID is found and logged-in owner has no rehotraID, we save it to their profile.
+ */
 const createRehotraid = asyncHandler(async (req, res) => {
   try {
     const { aadharCard, role } = req.body;
@@ -258,28 +275,30 @@ const createRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Aadhar card and role are required."));
     }
 
-    // Normalize role string
     const normalizedRole = role.toLowerCase();
-
-    // Correct mapping to match schema enum
     const roleMap = {
       owner: "Owner",
       manager: "Manager",
       tenant: "Tenant",
     };
-
     const mappedRole = roleMap[normalizedRole];
     if (!mappedRole) {
       return res.status(400).json(ApiResponse.error("Invalid role."));
     }
 
-    // Check for existing Rehotra ID
     const existingRehotra = await Rehotraid.findOne({
       aaddharCard: aadharCard,
       role: mappedRole,
     }).lean();
 
     if (existingRehotra) {
+      // Existing ID: if logged-in owner has no rehotraID, save this one to their profile
+      if (mappedRole === "Owner" && user.role === "Owner" && user._id) {
+        const ownerDoc = await Owner.findById(user._id).select("rehotraID").lean();
+        if (ownerDoc && !ownerDoc.rehotraID) {
+          await Owner.findByIdAndUpdate(user._id, { rehotraID: existingRehotra.rehotraidId });
+        }
+      }
       return res
         .status(200)
         .json(ApiResponse.success(
@@ -288,25 +307,21 @@ const createRehotraid = asyncHandler(async (req, res) => {
         ));
     }
 
-    // Generate Rehotra ID
     const totalUsers = await Rehotraid.countDocuments();
     const last4 = aadharCard.slice(-4);
     const rehotraidId = `${last4}R${mappedRole[0]}${(totalUsers + 1)
       .toString()
       .padStart(3, "0")}`;
 
-    // Save new record
     const newRehotraid = await Rehotraid.create({
       rehotraidId,
       role: mappedRole,
       aaddharCard: aadharCard,
-      createdBy: user._id,
     });
 
-    // Convert to object to append flag
     const responseData = {
       ...(newRehotraid.toObject ? newRehotraid.toObject() : newRehotraid),
-      isAadharUsed: false
+      isAadharUsed: false,
     };
 
     return res
@@ -3448,6 +3463,50 @@ const checkBlockStatus = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * DELETE /auth/account
+ * Deletes the logged-in user's account (Owner, Manager, or Tenant).
+ * Admin cannot use this; use admin flows to manage users.
+ * Rehotra ID is NOT deleted (Rehotraid collection is untouched) so when the user
+ * registers or is created again with the same Aadhaar + role, they get the same rehotraID.
+ */
+const deleteAccount = asyncHandler(async (req, res) => {
+  const user = req.user;
+  if (!user || !user._id) {
+    return res.status(401).json(ApiResponse.error("Unauthorized"));
+  }
+
+  const role = (user.role || "").toLowerCase();
+  if (!["owner", "manager", "tenant"].includes(role)) {
+    return res.status(403).json(
+      ApiResponse.error("Account deletion is not allowed for this role. Use admin panel if needed.")
+    );
+  }
+
+  const userId = user._id;
+  let deleted = null;
+
+  // Only delete the user document. Do NOT delete Rehotraid – same rehotraID is reused on re-register/create.
+  if (role === "tenant") {
+    deleted = await Tenant.findByIdAndDelete(userId);
+  } else if (role === "manager") {
+    deleted = await Manager.findByIdAndDelete(userId);
+  } else if (role === "owner") {
+    deleted = await Owner.findByIdAndDelete(userId);
+  }
+
+  if (!deleted) {
+    return res.status(404).json(ApiResponse.error("Account not found or already deleted."));
+  }
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { deleted: true, role: user.role },
+      "Account deleted successfully"
+    )
+  );
+});
+
 export const commonController = {
   sendOtp,
   verifyOtp,
@@ -3458,6 +3517,7 @@ export const commonController = {
   validateSession,
   logout,
   checkBlockStatus, // ✅ Check if user is blocked/inactive
+  deleteAccount,
   createServices,
   getServices,
   updateServices,

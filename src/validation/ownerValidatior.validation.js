@@ -9,6 +9,7 @@ const ownerRegisterSchema = Joi.object({
     .pattern(/^[0-9]{10}$/)
     .required()
     .label("Phone Number"),
+  aadharCard: Joi.string().trim().length(12).optional().allow("", null).label("Aadhaar (optional – for same Rehotra ID on re-register)"),
 });
 export const validateOwnerRegister = validate(ownerRegisterSchema);
 

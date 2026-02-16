@@ -61,6 +61,9 @@ router.use(verifyJWT);
 // 🚪 Logout (Protected)
 router.post('/logout', commonController.logout);
 
+// 🗑️ Delete own account (Protected – Owner, Manager, Tenant only)
+router.delete('/account', commonController.deleteAccount);
+
 // 🚫 Check Block Status (Protected) - Check if user is blocked/inactive
 router.get('/check-block-status', commonController.checkBlockStatus);
 

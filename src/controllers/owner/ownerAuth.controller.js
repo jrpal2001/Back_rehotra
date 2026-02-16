@@ -15,6 +15,7 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
 import { NotificationSetting, NOTIFICATION_KEYS } from "../../models/notification.model.js";
+import { Rehotraid } from "../../models/users/Rehotraid.model.js";
 import {
   calculatePaymentDeadline,
   isPaymentLate,
@@ -723,24 +724,30 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
 });
 
 const ownerRegister = asyncHandler(async (req, res) => {
-  const { fullName, phone } = req.body;
-  console.log("🚀 ~ body:", req.body)
+  const { fullName, phone, aadharCard } = req.body;
 
-
-  // ✅ Check if owner already exists
   const existingOwner = await Owner.findOne({ phone });
-  console.log("🚀 ~ existingOwner:", existingOwner)
   if (existingOwner) {
     throw new ApiError(409, "Owner already registered with this phone number");
   }
 
-  console.log("🚀 ~ phone:", phone)
-  // ✅ Create new owner
-  const owner = await Owner.create({
-    fullName,
-    phone,
-  });
-  console.log("🚀 ~ owner:", owner)
+  // Reuse same Rehotra ID if they had one before (e.g. after delete + re-register with same Aadhaar)
+  let rehotraID = null;
+  const aadharTrimmed = aadharCard && String(aadharCard).trim();
+  if (aadharTrimmed && aadharTrimmed.length === 12) {
+    const existingRehotra = await Rehotraid.findOne({
+      aaddharCard: aadharTrimmed,
+      role: "Owner",
+    });
+    if (existingRehotra) {
+      rehotraID = existingRehotra.rehotraidId;
+    }
+  }
+
+  const ownerPayload = { fullName, phone };
+  if (rehotraID) ownerPayload.rehotraID = rehotraID;
+
+  const owner = await Owner.create(ownerPayload);
 
   return res
     .status(201)
