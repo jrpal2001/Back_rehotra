@@ -48,7 +48,7 @@ export const sendSMS = async ({ number, message, senderId = SENDER_ID, templateI
 };
 
 /**
- * Default OTP message (Edumarc default OTP template).
+ * Default OTP message (Edumarc default OTP template ).
  * Override with SMS_OTP_MESSAGE in .env. Use {{otp}} or {#var#} for OTP placeholder.
  */
 const DEFAULT_OTP_MESSAGE =
