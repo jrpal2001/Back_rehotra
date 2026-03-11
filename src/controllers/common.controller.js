@@ -79,7 +79,7 @@ const sendOtp = asyncHandler(async (req, res) => {
 
     try {
       // 6️⃣ Send SMS via DLT provider (uses .env: SMS_API_KEY, SENDER_ID, TEMPLATE_ID, SMS_BASE_URL)
-      await sendOtpSMS({ number: normalizedPhone, otp });
+      // await sendOtpSMS({ number: normalizedPhone, otp });
 
       // 7️⃣ Remove previous OTPs for this phone
       await Otp.deleteMany({ phone: normalizedPhone });
