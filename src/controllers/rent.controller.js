@@ -860,6 +860,232 @@ export const ensureCurrentRentHttp = async (req, res) => {
 };
 
 /* ============================================================
+   📅 Backdate: Generate rent for a specific month (no backfill)
+   Body: { month, year } or { date: "YYYY-MM-DD" } (date takes precedence)
+============================================================ */
+export const generateRentByMonth = async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const { month: bodyMonth, year: bodyYear, date: bodyDate } = req.body || {};
+
+    let month, year;
+
+    if (bodyDate) {
+      const parsed = moment(bodyDate, "YYYY-MM-DD", true);
+      if (!parsed.isValid()) {
+        return res.status(400).json(ApiResponse.error("Invalid date. Use YYYY-MM-DD."));
+      }
+      month = parsed.month() + 1; // 1-12
+      year = parsed.year();
+    } else if (bodyMonth != null && bodyYear != null) {
+      month = Number(bodyMonth);
+      year = Number(bodyYear);
+      if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > 2100) {
+        return res.status(400).json(ApiResponse.error("Invalid month (1-12) or year."));
+      }
+    } else {
+      return res.status(400).json(ApiResponse.error("Provide either (month and year) or date (YYYY-MM-DD)."));
+    }
+
+    const tenant = await Tenant.findById(tenantId)
+      .populate("flat building owner manager")
+      .exec();
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+    if (!tenant.flat) {
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+    }
+
+    const rentStartDate = tenant.conditions?.rentStartDate || tenant.conditions?.moveInDate || tenant.leaseStart;
+    if (!rentStartDate) {
+      return res.status(400).json(ApiResponse.error("Tenant has no rent start date (conditions.rentStartDate / moveInDate / leaseStart)."));
+    }
+
+    const rentStartMoment = moment(rentStartDate).tz("Asia/Kolkata");
+    const dayOfMonth = rentStartMoment.date();
+    const daysInTargetMonth = moment.tz({ year, month: month - 1, date: 1 }, "Asia/Kolkata").daysInMonth();
+    const safeDay = Math.min(dayOfMonth, daysInTargetMonth);
+    const baseDate = moment.tz({ year, month: month - 1, date: safeDay }, "Asia/Kolkata").toDate();
+
+    const period = makePeriod(tenant, baseDate);
+
+    const assignmentStart = moment(rentStartDate).tz("Asia/Kolkata").startOf("day");
+    const periodStart = moment(period.rentStartDate).tz("Asia/Kolkata").startOf("day");
+    if (periodStart.isBefore(assignmentStart)) {
+      return res.status(400).json(ApiResponse.error("Requested period is before tenant assignment start."));
+    }
+
+    const flatId = tenant.flat._id || tenant.flat;
+    const existingRent = await Rent.findOne({
+      tenant: tenant._id,
+      flat: flatId,
+      status: "Active",
+      $or: [
+        { rentStartDate: period.rentStartDate, rentEndDate: period.rentEndDate },
+        { rentStartDate: { $lte: period.rentEndDate }, rentEndDate: { $gte: period.rentStartDate } },
+      ],
+    });
+
+    if (existingRent) {
+      return res.status(200).json(
+        ApiResponse.success(existingRent, "Rent already exists for this period")
+      );
+    }
+
+    const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
+    const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+    const currentMaintenanceCharges = flatDoc?.maintenanceCharges || 0;
+
+    const fallbackAssignmentBase =
+      tenant.conditions?.rentStartDate ||
+      tenant.conditions?.moveInDate ||
+      tenant.leaseStart ||
+      tenant.createdAt ||
+      new Date(0);
+
+    const expensesList = await FlatExpense.find({
+      flat: flatId,
+      tenant: tenant._id,
+      includeInRent: true,
+      createdAt: { $gte: fallbackAssignmentBase },
+      $or: [
+        { addEveryMonth: true },
+        oneTimeExpenseClause(period.rentStartDate, period.rentEndDate),
+      ],
+    }).lean();
+    const flatExpenseTotal = expensesList.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+
+    const lastRent = await Rent.findOne({
+      tenant: tenant._id,
+      flat: flatId,
+      status: "Active",
+      rentStartDate: { $lt: period.rentStartDate },
+    }).sort({ rentStartDate: -1 });
+
+    let previousBalance = 0;
+    if (lastRent) {
+      const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+      if (lastRemaining > 0) previousBalance = lastRemaining;
+    }
+
+    let baseRent = tenant.rentAmount || 0;
+    const conditions = tenant.conditions || {};
+    const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = conditions;
+
+    if (rentIncreaseAfterMonths && rentIncreaseValue) {
+      const firstActiveRent = await Rent.findOne({
+        tenant: tenant._id,
+        flat: flatId,
+        status: "Active",
+      }).sort({ rentStartDate: 1 }).select("rentStartDate baseRent").lean();
+
+      const originDate = firstActiveRent ? firstActiveRent.rentStartDate : (condRentStartDate || period.rentStartDate);
+      const initialBaseRent = firstActiveRent ? firstActiveRent.baseRent : baseRent;
+
+      const currentStart = moment(period.rentStartDate).tz("Asia/Kolkata");
+      const originStart = moment(originDate).tz("Asia/Kolkata");
+      const monthsFromStart = currentStart.diff(originStart, "months", true);
+
+      if (monthsFromStart >= 0) {
+        const expectedCycles = rentIncreaseAfterMonths ? Math.floor(monthsFromStart / rentIncreaseAfterMonths) : 0;
+        let targetRent = initialBaseRent;
+        if (expectedCycles > 0) {
+          if (rentIncreaseType === "Percent") {
+            for (let i = 0; i < expectedCycles; i++) {
+              targetRent = Math.round(targetRent * (1 + rentIncreaseValue / 100));
+            }
+          } else if (rentIncreaseType === "Flat") {
+            targetRent = targetRent + (rentIncreaseValue * expectedCycles);
+          }
+        }
+        baseRent = targetRent;
+      }
+    }
+
+    const totalPayable = baseRent + previousBalance + currentMaintenanceCharges + flatExpenseTotal;
+
+    const rentDoc = await Rent.create({
+      tenant: tenant._id,
+      flat: flatId,
+      building: tenant.building._id || tenant.building,
+      owner: tenant.owner._id || tenant.owner,
+      manager: tenant.manager?._id || tenant.manager || null,
+      flatNumber: flatDoc?.flatNumber || null,
+      buildingName: buildingDoc?.buildingName || null,
+      ...period,
+      baseRent,
+      previousBalance,
+      maintenanceCharges: currentMaintenanceCharges,
+      expenses: flatExpenseTotal,
+      totalPaid: 0,
+      totalPayable,
+      remainingBalance: totalPayable,
+      paymentStatus: "Pending",
+      status: "Active",
+    });
+
+    await Tenant.findByIdAndUpdate(tenant._id, {
+      $addToSet: { rentHistory: rentDoc._id },
+      rentStatus: "Pending",
+    });
+    console.log(`📝 [Backdate] Added rent ${rentDoc._id} for ${period.month} ${period.year} to tenant ${tenant._id}`);
+
+    return res.status(201).json(
+      ApiResponse.success(rentDoc, `Rent generated for ${period.month} ${period.year}`)
+    );
+  } catch (err) {
+    console.error("❌ generateRentByMonth error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to generate rent by month", err.message));
+  }
+};
+
+/* ============================================================
+   📋 List rents by tenant (for backdate UI: which months exist)
+============================================================ */
+export const listRentsByTenant = async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const { fromYear, fromMonth, toYear, toMonth } = req.query;
+
+    const tenant = await Tenant.findById(tenantId).select("flat conditions").lean();
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+    if (!tenant.flat) {
+      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+    }
+
+    const query = { tenant: tenantId, flat: tenant.flat, status: "Active" };
+
+    if (fromYear != null && fromMonth != null) {
+      const start = moment.tz({ year: Number(fromYear), month: Number(fromMonth) - 1, date: 1 }, "Asia/Kolkata").startOf("day").toDate();
+      query.rentStartDate = query.rentStartDate || {};
+      query.rentStartDate.$gte = start;
+    }
+    if (toYear != null && toMonth != null) {
+      const end = moment.tz({ year: Number(toYear), month: Number(toMonth) - 1, date: 1 }, "Asia/Kolkata").endOf("month").toDate();
+      query.rentStartDate = query.rentStartDate || {};
+      query.rentStartDate.$lte = end;
+    }
+
+    const rents = await Rent.find(query)
+      .sort({ rentStartDate: 1 })
+      .select("_id month year rentStartDate rentEndDate rentDueDate baseRent totalPayable totalPaid remainingBalance paymentStatus")
+      .lean();
+
+    return res.status(200).json(
+      ApiResponse.success(rents, "Rent list fetched successfully")
+    );
+  } catch (err) {
+    console.error("❌ listRentsByTenant error:", err);
+    return res.status(500).json(ApiResponse.error("Failed to list rents", err.message));
+  }
+};
+
+/* ============================================================
    💰 Add Payment API
    
    Note: Payment.pre('save') hook handles updating rent totals,
@@ -1807,4 +2033,6 @@ export const rentController = {
   getPaymentMethods,
   triggerPendingRentReminder,
   getSharedFlatRentHistory,
+  generateRentByMonth,
+  listRentsByTenant,
 };

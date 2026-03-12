@@ -162,6 +162,12 @@ router.post("/generate-next/:tenantId", rentController.generateNextMonthRent);
 // 📅 Get Current Rent
 router.get("/current/:tenantId", rentController.getCurrentRent);
 
+// 📅 Backdate: Generate rent for a specific month (body: { month, year } or { date: "YYYY-MM-DD" })
+router.post("/rent/generate-by-month/:tenantId", rentController.generateRentByMonth);
+
+// 📋 List rents by tenant (optional query: fromYear, fromMonth, toYear, toMonth)
+router.get("/rent/list-by-tenant/:tenantId", rentController.listRentsByTenant);
+
 // 🧪 Test: Trigger Pending Rent Reminder (for testing)
 router.get("/test/trigger-rent-reminder", rentController.triggerPendingRentReminder);
 
