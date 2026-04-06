@@ -9,7 +9,6 @@ import ApiResponse from "../utils/ApiResponse.js";
 import { Owner } from "../models/users/Owner.model.js";
 import { Manager } from "../models/users/Manager.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
-import { validateVerifyOtp } from "../validation/ownerValidatior.validation.js";
 import { Rehotraid } from "../models/users/Rehotraid.model.js";
 import { User } from "../models/users/User.model.js";
 import Service from "../models/Services.js";
@@ -19,6 +18,7 @@ import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import moment from "moment-timezone";
 import { notifyNewTenantAdded } from "../services/notification.service.js";
+import { authService } from "../services/auth.service.js";
 import { makePeriod } from "./rent.controller.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
 import { LandSell } from "../models/landsell.model.js";
@@ -112,133 +112,22 @@ const verifyOtp = asyncHandler(async (req, res) => {
   try {
     const { phone, otp, role } = req.validatedBody || req.body;
 
-    // Accept both FcmToken and FcmTokens
-    const incomingFcmToken =
-      req.body.FcmTokens ||
-      req.body.FcmToken ||
-      "";
+    const { data, message } = await authService.verifyOtp({
+      phone,
+      otp,
+      role,
+      FcmTokens: req.body?.FcmTokens,
+      FcmToken: req.body?.FcmToken,
+      deviceInfo: req.body?.deviceInfo || req.header("x-device-info") || "Unknown Device",
+    });
 
-    console.log("🔥 Incoming FCM Token:", incomingFcmToken);
-
-    const currentTime = new Date();
-
-    const isDemoOtp = otp === "123456";
-    let otpRecord = null;
-
-    if (!isDemoOtp) {
-      otpRecord = await Otp.findOne({ phone, otp, role });
-
-      if (!otpRecord) {
-        return res.status(400).json(ApiResponse.error("Invalid OTP or already used"));
-      }
-
-      if (otpRecord.verified) {
-        return res.status(400).json(ApiResponse.error("This OTP has already been used. Please request a new one."));
-      }
-
-      if (otpRecord.expiresAt < currentTime) {
-        await Otp.findByIdAndDelete(otpRecord._id);
-        return res.status(400).json(ApiResponse.error("OTP has expired. Please request a new one."));
-      }
-
-      otpRecord.verified = true;
-      await otpRecord.save();
-
-      // Delete other OTPs
-      await Otp.deleteMany({ phone, role, _id: { $ne: otpRecord._id } });
-    } else {
-      console.log("⚙️ Using demo OTP 123456 (skip DB check)");
-    }
-
-    // ============================================
-    //            ROLE-SPECIFIC HANDLING
-    // ============================================
-    if (role === "Owner") {
-      const user = await Owner.findOne({ phone }).select("-__v");
-
-      if (!user)
-        return res.status(404).json(ApiResponse.error("Owner record not found"));
-
-      // BLOCK CHECK
-      if (user.isBlocked === true) {
-        return res
-          .status(403)
-          .json(ApiResponse.error("Your account is blocked. Please contact the admin."));
-      }
-
-      // ============================================
-      //        🔥 SINGLE DEVICE: Replace All FCM Tokens
-      // ============================================
-      if (incomingFcmToken && incomingFcmToken.trim() !== "") {
-        const tokenToAdd = incomingFcmToken.trim();
-
-        // ✅ Clear all existing FCM tokens and keep only the new one
-        user.FcmTokens = [tokenToAdd];
-        console.log("✅ FCM Token replaced (single device):", tokenToAdd);
-      } else {
-        // No new token received - clear all existing tokens
-        user.FcmTokens = [];
-        console.log("⚠️ No FCM token received. Cleared all existing tokens.");
-      }
-
-      // Generate tokens
-      const accessToken = user.generateAccessToken();
-      const refreshToken = user.generateRefreshToken();
-
-      // Get device info from request (can be sent from mobile app)
-      const deviceInfo = req.body?.deviceInfo || req.header("x-device-info") || "Unknown Device";
-
-      // Single device login - clear all existing tokens and set only the new one
-      // This automatically logs out any previous device
-      user.refreshTokens = [{
-        token: refreshToken,
-        deviceInfo: deviceInfo,
-        createdAt: new Date()
-      }];
-
-      // Save updated user
-      await user.save();
-
-      const cleanUser = user.toObject();
-      delete cleanUser.refreshTokens;
-
-      cleanUser.rehotraID = user.rehotraID ?? null;
-
-      return res.json(
-        ApiResponse.success(
-          {
-            owner: cleanUser,
-            accessToken,
-            refreshToken,
-            rehotraID: cleanUser.rehotraID,
-          },
-          isDemoOtp
-            ? "✅ Demo OTP verified successfully (Owner)"
-            : "OTP verified successfully (Owner)"
-        )
-      );
-    }
-
-    // Manager & Tenant only validate OTP
-    if (role === "Manager" || role === "Tenant") {
-      const UserModel = role === "Manager" ? Manager : Tenant;
-      const user = await UserModel.findOne({ phone }).select("rehotraID");
-
-      const rehotraID = user?.rehotraID || "";
-
-      return res.json(
-        ApiResponse.success(
-          { rehotraID },
-          isDemoOtp
-            ? "✅ Demo OTP verified successfully. Please verify the Rehotra ID."
-            : "OTP verified successfully. Please verify the Rehotra ID."
-        )
-      );
-    }
-
-    return res.status(400).json(ApiResponse.error("Invalid role"));
+    return res.json(ApiResponse.success(data, message));
 
   } catch (error) {
+    if (error instanceof ApiError) {
+      return res.status(error.statusCode || 400).json(ApiResponse.error(error.message));
+    }
+
     console.error("❌ Error in verifyOtp:", error);
     return res.status(500).json(ApiResponse.error("Failed to verify OTP"));
   }
