@@ -381,7 +381,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
   // Periods overlap if: (start1 <= end2) AND (start2 <= end1)
   let rent = await Rent.findOne({
     tenant: tenant._id,
-    flat: tenant.flat._id || tenant.flat, // Match current flat
+    flat: sourceFlatId, // 🆕 FIX: Use assignment's flat, not tenant.flat
     status: "Active", // Only find active rents
     // Check for overlapping periods
     $or: [
@@ -399,8 +399,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
   });
 
   // Get flat and building details
-  const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
-  const buildingDoc = tenant.building._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+  const flatDoc = (assignment?.flat?._id ? assignment.flat : null) || await FlatModel.findById(sourceFlatId).lean();
+  const buildingDoc = (assignment?.building?._id ? assignment.building : null) || (tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean());
 
   // ✅ Get current maintenanceCharges from Flat model
   const currentMaintenanceCharges = flatDoc?.maintenanceCharges || 0;
@@ -456,7 +456,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     // We detect assignment start from the earliest Active rent.createdAt for this tenant+flat.
     const activeRentsForFlat = await Rent.find({
       tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       status: "Active",
     })
       .sort({ rentStartDate: 1 })
@@ -475,7 +475,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
       : fallbackAssignmentBase;
 
     const expensesList = await FlatExpense.find({
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       tenant: tenant._id,
       includeInRent: true,
       // Date Filter: Must be created during THIS tenancy period (this assignment)
@@ -495,7 +495,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     // ✅ FIX: Calculate previousBalance from last rent's remainingBalance
     const lastRent = await Rent.findOne({
       tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       status: "Active",
       rentStartDate: { $lt: period.rentStartDate }, // Any rent before this period
     }).sort({ rentStartDate: -1 });
@@ -510,8 +510,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     // ✅ FIX: Apply rent increase using cycle-based formula
     // Pattern: With incMonths=1 → 204, 208, 208, 212 (step, flat, step)
     // Cycle = (incMonths + 1). Increase happens every Cycle months.
-    let baseRent = tenant.rentAmount || 0;
-    const conditions = tenant.conditions || {};
+    let baseRent = assignment?.rentAmount || tenant.rentAmount || 0;
+    const conditions = assignment?.conditions || tenant.conditions || {};
     const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = conditions;
 
     if (rentIncreaseAfterMonths && rentIncreaseValue) {
@@ -554,7 +554,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
             },
           });
 
-          await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
+          await FlatModel.findByIdAndUpdate(sourceFlatId, {
             rent: baseRent
           });
 
@@ -665,7 +665,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     // 🛠️ SELF-HEALING: Check if previousBalance is consistent
     const actualLastRent = await Rent.findOne({
       tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       status: "Active",
       rentStartDate: { $lt: rent.rentStartDate },
     }).sort({ rentStartDate: -1 });
@@ -717,7 +717,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
   const currentAssignmentStart = fallbackAssignmentBase;
 
   const expensesList = await FlatExpense.find({
-    flat: tenant.flat._id || tenant.flat,
+    flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
     tenant: tenant._id,
     includeInRent: true,
     // Date Filter: Must be created during THIS tenancy period (this assignment)
@@ -737,7 +737,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
   // ✅ FIX: Calculate previousBalance from last rent's remainingBalance
   const lastRent = await Rent.findOne({
     tenant: tenant._id,
-    flat: tenant.flat._id || tenant.flat,
+    flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
     status: "Active",
     rentStartDate: { $lt: period.rentStartDate }, // Any rent before this period
   }).sort({ rentStartDate: -1 });
@@ -810,15 +810,15 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
 
   // ✅ FIX: Apply rent increase using cycle-based formula
   // Pattern: With incMonths=1 → 204, 208, 208, 212 (step, flat, step)
-  let baseRent = tenant.rentAmount || 0;
-  const conditions = tenant.conditions || {};
+  let baseRent = assignment?.rentAmount || tenant.rentAmount || 0;
+  const conditions = assignment?.conditions || tenant.conditions || {};
   const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = conditions;
 
   if (rentIncreaseAfterMonths && rentIncreaseValue) {
     // Get first active rent for this tenant+flat as origin
     const firstActiveRent = await Rent.findOne({
       tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       status: "Active",
     }).sort({ rentStartDate: 1 }).select("rentStartDate baseRent").lean();
 
@@ -860,7 +860,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
         });
 
         // ✅ SYNC: Update Flat Master Rent
-        await FlatModel.findByIdAndUpdate(tenant.flat._id || tenant.flat, {
+        await FlatModel.findByIdAndUpdate(sourceFlatId, {
           rent: baseRent
         });
         console.log(`🏠 Flat master rent updated to ₹${baseRent}`);
@@ -899,7 +899,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
   // ✅ Double-check no duplicate/overlapping rent exists (safety check)
   const existingRentCheck = await Rent.findOne({
     tenant: tenant._id,
-    flat: tenant.flat._id || tenant.flat,
+    flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
     status: "Active",
     // Check for overlapping periods
     $or: [
@@ -923,7 +923,7 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     // Calculate Arrears (Sum of remainingBalance of ALL prior active rents for this tenant/flat)
     const previousRents = await Rent.find({
       tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       status: "Active",
       rentStartDate: { $lt: existingRentCheck.rentStartDate },
     });
@@ -963,10 +963,11 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
 
   rent = await Rent.create({
     tenant: tenant._id,
-    flat: tenant.flat._id || tenant.flat,
-    building: tenant.building._id || tenant.building,
-    owner: tenant.owner._id || tenant.owner,
-    manager: tenant.manager?._id || tenant.manager || null,
+    flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
+    building: assignment?.building?._id || assignment?.building || tenant.building?._id || tenant.building,
+    owner: assignment?.owner?._id || assignment?.owner || tenant.owner?._id || tenant.owner,
+    manager: assignment?.manager?._id || assignment?.manager || tenant.manager?._id || tenant.manager || null,
+    assignment: assignment?._id || null, // 🆕 Link to assignment
     // Denormalized fields for historical accuracy
     flatNumber: flatDoc?.flatNumber || null,
     buildingName: buildingDoc?.buildingName || null,
@@ -988,7 +989,14 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     $addToSet: { rentHistory: rent._id },  // Add rent ID (avoid duplicates)
     rentStatus: "Pending",  // Set initial rent status
   });
-  console.log(`📝 Added rent ${rent._id} to tenant ${tenant._id} rentHistory`);
+
+  // 🆕 Also update Assignment's rentHistory
+  if (assignment) {
+    await Assignment.findByIdAndUpdate(assignment._id, {
+      $addToSet: { rentHistory: rent._id },
+      rentStatus: "Pending",
+    });
+  }
 
   return rent;
 }
@@ -1873,7 +1881,15 @@ const getCurrentRent = async (req, res) => {
     // ✅ FIX: For Postpaid tenants, check for unpaid previous rents first
     // Return oldest unpaid rent before creating/returning current period rent
     const tenantCheck = await Tenant.findById(tenantId).select("conditions flat").lean();
-    const paymentMode = tenantCheck?.conditions?.paymentMode || "Postpaid";
+
+    // 🆕 If assignmentId available, use Assignment's conditions for paymentMode
+    let paymentMode = tenantCheck?.conditions?.paymentMode || "Postpaid";
+    if (assignmentId) {
+      const assignmentForMode = await Assignment.findById(assignmentId).select("conditions").lean();
+      if (assignmentForMode?.conditions?.paymentMode) {
+        paymentMode = assignmentForMode.conditions.paymentMode;
+      }
+    }
 
     // 🆕 Use assignment's flat if available, otherwise fall back to tenant's flat
     const scopedFlatId = resolvedFlatId || tenantCheck?.flat;
@@ -1887,6 +1903,7 @@ const getCurrentRent = async (req, res) => {
       const latestCompletedRent = await Rent.findOne({
         tenant: tenantId,
         flat: scopedFlatId,
+        ...(assignmentId && { assignment: assignmentId }), // 🆕 Scope by assignment
         status: "Active",
         rentEndDate: { $lt: now } // Only past periods
       }).sort({ rentStartDate: -1 }); // Newest first
@@ -2019,7 +2036,12 @@ const getCurrentRent = async (req, res) => {
 
     // 2. Fetch full details for calculation (Payment History & Other Rents)
     // We need all rent records to calculate dynamic arrears and carry forward
-    const rentRecords = await Rent.find({ tenant: tenantId })
+    const rentRecordsQuery = { tenant: tenantId };
+    // 🆕 Scope by assignment to prevent cross-assignment data bleeding
+    if (assignmentId) {
+      rentRecordsQuery.assignment = assignmentId;
+    }
+    const rentRecords = await Rent.find(rentRecordsQuery)
       .populate("payments", "carryForwardAmount")
       .lean();
 
@@ -2029,6 +2051,15 @@ const getCurrentRent = async (req, res) => {
 
     // 3. Fetch Tenant for Security Deposit
     const tenant = await Tenant.findById(tenantId).select("securityDeposit conditions").lean();
+
+    // 🆕 If assignmentId provided, use assignment's security deposit and conditions
+    if (assignmentId) {
+      const assignmentData = await Assignment.findById(assignmentId).select("securityDeposit conditions").lean();
+      if (assignmentData) {
+        if (assignmentData.securityDeposit) tenant.securityDeposit = assignmentData.securityDeposit;
+        if (assignmentData.conditions) tenant.conditions = assignmentData.conditions;
+      }
+    }
 
     // 4. Find the *current* populated rent for response
     const populated = await Rent.findById(rent._id)
@@ -2314,10 +2345,13 @@ const getCurrentRent = async (req, res) => {
 
     // ✅ CRITICAL: Force dynamic status update based on RECALCULATED remaining balance
     // DB status might be stale if we dynamically updated totals (e.g. expenses removed/added)
-    if (rentData.remainingBalance <= 0) {
+    if (rentData.remainingBalance <= 0 && rentData.totalPayable > 0) {
       rentData.paymentStatus = "Paid";
       // Clear delay days if fully paid
       rentData.delayDays = 0;
+    } else if (rentData.remainingBalance <= 0 && rentData.totalPayable <= 0) {
+      // 🆕 FIX: When totalPayable is 0 (new assignment, hidden rent), show Pending not Paid
+      rentData.paymentStatus = "Pending";
     } else if (rentData.totalPaid > 0) {
       // If partial paid, ensure status reflects it (even if DB says Overdue/Pending)
       rentData.paymentStatus = "Partially Paid";

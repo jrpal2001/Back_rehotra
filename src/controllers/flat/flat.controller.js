@@ -635,12 +635,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
     // Fetch flat with relations
     const flat = await Flat.findById(flatId)
-      .populate("tenant", "_id fullName phone rehotraID totalMembers maritalStatus profilePhoto idProof addressProof panCard conditions leaseStart familyDetails")
+      .populate("tenant", "_id fullName phone email address rehotraID totalMembers maritalStatus profilePhoto idProof addressProof panCard conditions leaseStart familyDetails dateOfBirth gender religion education")
       .populate("owner", "_id fullName phone email")
       .populate("manager", "_id fullName phone email")
       .populate({
         path: "previousTenants.tenant",
-        select: "fullName phone totalMembers rehotraID idProof profilePhoto",
+        select: "fullName phone totalMembers rehotraID idProof profilePhoto email address dateOfBirth gender religion education",
       })
       .lean();
 
@@ -662,6 +662,13 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       moveInDate: "",
       moveOutDate: "N/A",
       paymentStatus: "",
+      assignedId: "", // new assignedId
+      email: "",
+      address: "",
+      dob: "",
+      gender: "",
+      religion: "",
+      education: "",
       // Rent-related fields
       rentDetails: {
         rentAmount: "",
@@ -798,6 +805,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rentDetails: rentDetails,
         assignmentId: effectiveAssignment?._id || null,
         assignmentStatus: effectiveAssignment?.status || "Active",
+        email: effectiveTenant.email || "",
+        address: effectiveTenant.address || "",
+        dob: formatDateCorrectlyIST(effectiveTenant.dateOfBirth)?.format("YYYY-MM-DD") || "",
+        gender: effectiveTenant.gender || "",
+        religion: effectiveTenant.religion || "",
+        education: effectiveTenant.education || "",
       };
     }
 
@@ -818,6 +831,13 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
           moveInDate: formatDateCorrectlyIST(t.moveInDate)?.format("YYYY-MM-DD") || "",
           moveOutDate: formatDateCorrectlyIST(t.moveOutDate)?.format("YYYY-MM-DD") || "",
           rentAmount: t.rentAmount || "",
+          assignedId: t.assignment || "",
+          email: t.tenant?.email || "",
+          address: t.tenant?.address || "",
+          dob: formatDateCorrectlyIST(t.tenant?.dateOfBirth)?.format("YYYY-MM-DD") || "",
+          gender: t.tenant?.gender || "",
+          religion: t.tenant?.religion || "",
+          education: t.tenant?.education || "",
         }))
         .filter((t) => t.id || t.name || t.rehotraID || t.phone)
         .sort((a, b) => new Date(b.moveOutDate) - new Date(a.moveOutDate));
@@ -836,6 +856,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       tenantType: a.tenantType || "Roommate",
       assignmentId: a._id,
       moveInDate: formatDateCorrectlyIST(a.conditions?.moveInDate || a.leaseStart)?.format("YYYY-MM-DD") || "",
+      email: a.tenant?.email || "",
+      address: a.tenant?.address || "",
+      dob: formatDateCorrectlyIST(a.tenant?.dateOfBirth)?.format("YYYY-MM-DD") || "",
+      gender: a.tenant?.gender || "",
+      religion: a.tenant?.religion || "",
+      education: a.tenant?.education || "",
     }));
 
     // Calculate capacity info
@@ -867,6 +893,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         profilePhoto: effectiveTenant.profilePhoto || "",
         tenantType: effectiveAssignment?.tenantType || "Primary",
         agreement: effectiveAssignment?.conditions?.agreement || effectiveTenant.conditions?.agreement || null,
+        email: effectiveTenant.email || "",
+        address: effectiveTenant.address || "",
+        dob: formatDateCorrectlyIST(effectiveTenant.dateOfBirth)?.format("YYYY-MM-DD") || "",
+        gender: effectiveTenant.gender || "",
+        religion: effectiveTenant.religion || "",
+        education: effectiveTenant.education || "",
       } : null,
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,
@@ -881,6 +913,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         profilePhoto: a.tenant?.profilePhoto || "",
         tenantType: a.tenantType || "Primary",
         assignmentId: a._id,
+        email: a.tenant?.email || "",
+        address: a.tenant?.address || "",
+        dob: formatDateCorrectlyIST(a.tenant?.dateOfBirth)?.format("YYYY-MM-DD") || "",
+        gender: a.tenant?.gender || "",
+        religion: a.tenant?.religion || "",
+        education: a.tenant?.education || "",
       })),
     };
 
@@ -989,7 +1027,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone rentAmount rentDueDay totalMembers conditions address",
+        select: "fullName phone address rehotraID profilePhoto",
       })
       .populate({
         path: "manager",
@@ -1011,7 +1049,16 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
       if (flat.tenant) {
         // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
         // If all paid, then show the latest future rent.
-        const paymentMode = flat.tenant?.conditions?.paymentMode || "Prepaid";
+        // 🆕 Look up active assignment for this tenant+flat with full details
+        const activeAssignment = await Assignment.findOne({
+          tenant: flat.tenant._id,
+          flat: flat._id,
+          status: "Active",
+        }).select("_id rentAmount rentDueDay totalMembers conditions").lean();
+
+        // ✅ Use Assignment data instead of Tenant data
+        const paymentMode = activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "Prepaid";
+
 
         // ---------------------------------------------------------
         // ✅ FIX: Improved Status Calculation & Postpaid Handling
@@ -1119,12 +1166,6 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         const dueDateISTMoment = dueDateSource?.rentDueDate
           ? formatDateCorrectlyIST(dueDateSource.rentDueDate)
           : null;
-        // 🆕 Look up active assignment for this tenant+flat
-        const activeAssignment = await Assignment.findOne({
-          tenant: flat.tenant._id,
-          flat: flat._id,
-          status: "Active",
-        }).select("_id").lean();
 
         occupiedFlats.push({
           flatId: flat._id,
@@ -1141,8 +1182,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
-          rentAmount: flat.tenant.rentAmount || flat.rent || "",
-          paymentMode: flat.tenant?.conditions?.paymentMode || "",
+          rentAmount: activeAssignment?.rentAmount || flat.tenant.rentAmount || flat.rent || "",
+          paymentMode: activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "",
           manager: flat.manager ? {
             managerId: flat.manager._id || "",
             fullName: flat.manager.fullName || "",
@@ -1371,7 +1412,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone rentAmount rentDueDay totalMembers conditions address",
+        select: "fullName phone address rehotraID profilePhoto",
       })
       .populate({
         path: "previousTenants.tenant",
@@ -1389,7 +1430,16 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
       if (flat.tenant) {
         // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
         // If all paid, then show the latest future rent.
-        const paymentMode = flat.tenant?.conditions?.paymentMode || "Prepaid";
+        // 🆕 Look up active assignment for this tenant+flat with full details
+        const activeAssignment = await Assignment.findOne({
+          tenant: flat.tenant._id,
+          flat: flat._id,
+          status: "Active",
+        }).select("_id rentAmount rentDueDay totalMembers conditions").lean();
+
+        // ✅ Use Assignment data instead of Tenant data
+        const paymentMode = activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "Prepaid";
+
 
         // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
         // If all paid, then show the latest rent.
@@ -1486,12 +1536,6 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           }
         }
 
-        // 🆕 Look up active assignment for this tenant+flat
-        const activeAssignment = await Assignment.findOne({
-          tenant: flat.tenant._id,
-          flat: flat._id,
-          status: "Active",
-        }).select("_id").lean();
 
         occupiedFlats.push({
           flatId: flat._id,
@@ -1508,8 +1552,8 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           dueDateIST: finalDueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: finalDueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
-          rentAmount: flat.tenant.rentAmount || flat.rent || "",
-          paymentMode: flat.tenant?.conditions?.paymentMode || "",
+          rentAmount: activeAssignment?.rentAmount || flat.tenant.rentAmount || flat.rent || "",
+          paymentMode: activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "",
         });
       }
 

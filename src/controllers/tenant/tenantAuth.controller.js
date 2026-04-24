@@ -138,7 +138,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const totalLeaseMonths = calculateLeaseMonths(tenant.leaseStart, tenant.leaseEnd);
 
     // Fetch all rent records for this tenant
-    const rentRecords = await Rent.find({ tenant: tenant._id })
+    // Fetch all rent records for this tenant
+    const rentQuery = { tenant: tenant._id };
+    // 🆕 If assignmentId provided, scope rent records to this specific assignment
+    if (assignmentId) {
+      rentQuery.assignment = new mongoose.Types.ObjectId(assignmentId);
+    }
+    const rentRecords = await Rent.find(rentQuery)
       .populate("flat", "flatNumber floorLabel flatType")
       .populate("building", "buildingName buildingAddress")
       .populate("owner", "fullName phone email")
@@ -876,10 +882,16 @@ const tenantProfile = asyncHandler(async (req, res) => {
             totalRemainingWithSecurityDeposit: finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0),
 
             // ✅ DYNAMIC STATUS: Paid / Partially Paid / Pending
-            totalPaymentStatus: (finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0)) <= 0 ? "Paid" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : "Pending"),
+            totalPaymentStatus: (() => {
+              const totalWithDeposit = finalRemainingBalance + (tenant.securityDeposit?.remainingDeposit || 0);
+              if (totalWithDeposit <= 0 && (finalTotalPayable + (tenant.securityDeposit?.remainingDeposit || 0)) > 0) return "Paid";
+              if (totalWithDeposit <= 0) return "Pending";
+              if (latestActiveRent.totalPaid > 0) return "Partially Paid";
+              return "Pending";
+            })(),
 
             // ✅ Fix Payment Status based on remaining balance
-            paymentStatus: finalRemainingBalance <= 0 ? "Paid" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : latestActiveRent.paymentStatus),
+            paymentStatus: finalRemainingBalance <= 0 && finalTotalPayable > 0 ? "Paid" : (finalRemainingBalance <= 0 && finalTotalPayable <= 0 ? "Pending" : (latestActiveRent.totalPaid > 0 ? "Partially Paid" : latestActiveRent.paymentStatus)),
 
             // ✅ Show Calculated Carry Forward
             carryForwardBalance: currentSurplus,
