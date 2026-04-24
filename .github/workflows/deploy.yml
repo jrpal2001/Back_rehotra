@@ -10,37 +10,34 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
       - name: Deploy to EC2 via SSH
-        uses: appleboy/ssh-action@v1.0.0
+        uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
+          username: ubuntu
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
-            # Go to home
-            cd /home/ubuntu
+            set -e
 
-            # Clone repo if not exists
-            if [ ! -d "app" ]; then
-              git clone https://github.com/jrpal2001/phase-2-rehotra.git app
-            fi
+            echo "🚀 Starting deployment..."
 
-            # Go into project
-            cd app
+            cd /home/ubuntu/phase-2-rehotra
 
-            # Pull latest code
-            git pull origin main
+            echo "📥 Pulling latest code"
+            git fetch origin
+            git reset --hard origin/main
+            git clean -fd
 
-            # Install dependencies
-            npm install
+            echo "🔐 Writing .env file"
+            printf "%s\n" "${{ secrets.ENV_FILE }}" > .env
 
-            # Restart or start app safely
-            pm2 describe rehotra-second-phase-backend > /dev/null \
-              && pm2 restart rehotra-second-phase-backend \
-              || pm2 start server.js --name rehotra-second-phase-backend
+            echo "📦 Installing dependencies"
+            npm install --production
 
-            # Save PM2 process (auto restart on reboot)
+            echo "♻️ Restarting server"
+            pm2 restart rehotra-second-phase-backend || pm2 start server.js --name rehotra-second-phase-backend
+
+            echo "💾 Saving PM2"
             pm2 save
+
+            echo "✅ Deployment completed"
