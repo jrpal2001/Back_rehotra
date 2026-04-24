@@ -35,7 +35,7 @@ jobs:
             npm install --production
 
             echo "♻️ Restarting server"
-            pm2 restart rehotra-second-phase-backend || pm2 start server.js --name rehotra-second-phase-backend
+            pm2 restart rehotra-second-phase-backend --update-env || pm2 start server.js --name rehotra-second-phase-backend
 
             echo "💾 Saving PM2"
             pm2 save
