@@ -11,6 +11,9 @@ const paymentSchema = new Schema(
     owner: { type: Schema.Types.ObjectId, ref: "Owner", required: true },
     manager: { type: Schema.Types.ObjectId, ref: "Manager", default: null },
 
+    // 🔗 Assignment (source of truth for tenant-flat relationship)
+    assignment: { type: Schema.Types.ObjectId, ref: "Assignment", default: null },
+
     // 💵 Payment info
     paymentDate: { type: Date, required: true, default: Date.now },
     amount: { type: Number, required: true, min: 1 },
@@ -78,12 +81,21 @@ paymentSchema.pre("save", async function (next) {
 
     await rent.save();
 
-    // 6️⃣ Update Tenant's rentStatus to match current rent's paymentStatus
-    const Tenant = mongoose.model("Tenant");
-    await Tenant.findByIdAndUpdate(rent.tenant, {
-      rentStatus: rent.paymentStatus,
-    });
-    console.log(`📝 Updated tenant ${rent.tenant} rentStatus to ${rent.paymentStatus}`);
+    // 6️⃣ Update Assignment's rentStatus (or Tenant for backward compat)
+    if (this.assignment) {
+      const Assignment = mongoose.model("Assignment");
+      await Assignment.findByIdAndUpdate(this.assignment, {
+        rentStatus: rent.paymentStatus,
+      });
+      console.log(`📝 Updated assignment ${this.assignment} rentStatus to ${rent.paymentStatus}`);
+    } else {
+      // Backward compat: update Tenant's rentStatus
+      const Tenant = mongoose.model("Tenant");
+      await Tenant.findByIdAndUpdate(rent.tenant, {
+        rentStatus: rent.paymentStatus,
+      });
+      console.log(`📝 Updated tenant ${rent.tenant} rentStatus to ${rent.paymentStatus}`);
+    }
 
     next();
   } catch (err) {

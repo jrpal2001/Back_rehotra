@@ -6,9 +6,34 @@ import ApiResponse from "../utils/ApiResponse.js";
 import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
-import { notifyRentPaymentReceived, notifyYearlyRentIncrease } from "../services/notification.service.js";
+import Assignment from "../models/Assignment.model.js";
+import {
+  notifyRentDiscountApplied,
+  notifyRentPaymentReceived,
+  notifyYearlyRentIncrease,
+} from "../services/notification.service.js";
 import { formatDateCorrectlyIST } from "../utils/dateUtils.js";
 import { generateReceiptNumber } from "../utils/receiptGenerator.js"; // 🧾 Import Generator
+
+/* ============================================================
+   🆕 Shared Helper: Resolve tenantId + flatId from assignmentId
+   Used by all rent APIs to support assignmentId-only routes
+============================================================ */
+const resolveFromAssignment = async (assignmentId) => {
+  const assignment = await Assignment.findById(assignmentId)
+    .select("tenant flat building owner manager status")
+    .lean();
+  if (!assignment) throw new Error("Assignment not found");
+  return {
+    tenantId: assignment.tenant,
+    flatId: assignment.flat,
+    buildingId: assignment.building,
+    ownerId: assignment.owner,
+    managerId: assignment.manager,
+    status: assignment.status,
+    assignment,
+  };
+};
 
 /* ============================================================
    🧭 Helper: Generate Rent Period (Prepaid/Postpaid)
@@ -245,35 +270,88 @@ function oneTimeExpenseClause(rentStartDate, rentEndDate) {
   };
 }
 
-/* ============================================================
-   🏠 Ensure rent doc exists (for current month and current flat)
-============================================================ */
-export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
-  const tenant = await Tenant.findById(tenantId)
-    .populate("flat building owner manager")
-    .exec();
-  if (!tenant) throw new Error("Tenant not found");
+function calculateTotalPayable({
+  baseRent = 0,
+  previousBalance = 0,
+  maintenanceCharges = 0,
+  expenses = 0,
+  discountAmount = 0,
+}) {
+  return Math.max(
+    0,
+    (baseRent || 0) +
+    (previousBalance || 0) +
+    (maintenanceCharges || 0) +
+    (expenses || 0) -
+    (discountAmount || 0)
+  );
+}
 
-  // Check if tenant is currently assigned to a flat
-  if (!tenant.flat) {
-    throw new Error("Tenant is not currently assigned to any flat");
+/* ============================================================
+   🏠 Ensure rent doc exists (for current month and current flat)(main api to generate rent)
+============================================================ */
+export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignmentId = null) {
+  let tenant = null;
+  let assignment = null;
+  let sourceFlatId, sourceConditions, sourceLeaseStart;
+
+  if (assignmentId) {
+    assignment = await Assignment.findById(assignmentId)
+      .populate("flat building owner manager")
+      .exec();
+    if (!assignment) throw new Error("Assignment not found");
+    if (assignment.status !== "Active") throw new Error("Assignment is not active");
+
+    tenant = await Tenant.findById(tenantId).populate("flat building owner manager").exec();
+    if (!tenant) throw new Error("Tenant not found");
+
+    sourceFlatId = assignment.flat?._id || assignment.flat;
+    sourceConditions = assignment.conditions || {};
+    sourceLeaseStart = assignment.leaseStart;
+  } else {
+    tenant = await Tenant.findById(tenantId)
+      .populate("flat building owner manager")
+      .exec();
+    if (!tenant) throw new Error("Tenant not found");
+    if (!tenant.flat) {
+      throw new Error("Tenant is not currently assigned to any flat");
+    }
+
+    assignment = await Assignment.findOne({
+      tenant: tenant._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+    });
+
+    sourceFlatId = tenant.flat._id || tenant.flat;
+    sourceConditions = assignment?.conditions || tenant.conditions || {};
+    sourceLeaseStart = assignment?.leaseStart || tenant.leaseStart;
   }
 
-  const period = makePeriod(tenant, baseDate);
+  // Create a pseudo-tenant object for makePeriod to read conditions
+  const tenantForPeriod = {
+    conditions: sourceConditions,
+    leaseStart: sourceLeaseStart,
+  };
+
+  const period = makePeriod(tenantForPeriod, baseDate);
 
   // ✅ FIX: Recursive Backfill Check
   // If there's a gap between last rent (or move-in) and this target period, fill it first.
-  const lastRentCheck = await Rent.findOne({
+  const rentQuery = {
     tenant: tenant._id,
-    flat: tenant.flat._id || tenant.flat,
+    flat: sourceFlatId,
     status: "Active"
-  }).sort({ rentStartDate: -1 });
+  };
+  if (assignment) rentQuery.assignment = assignment._id;
+
+  const lastRentCheck = await Rent.findOne(rentQuery).sort({ rentStartDate: -1 });
 
   let expectedStart;
   if (lastRentCheck) {
     expectedStart = moment(lastRentCheck.rentEndDate).add(1, 'day').startOf('day');
   } else {
-    const moveIn = moment(tenant.conditions?.rentStartDate || tenant.conditions?.moveInDate || tenant.leaseStart).startOf('day');
+    const moveIn = moment(sourceConditions?.rentStartDate || sourceConditions?.moveInDate || sourceLeaseStart).startOf('day');
     expectedStart = moveIn;
   }
 
@@ -285,14 +363,10 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     console.log(`🔄 Backfill: Gap detected. Expected: ${expectedStart.format()}, Target: ${targetStart.format()}. Backfilling...`);
 
     // Recursive call to create the missed rent
-    await ensureCurrentRent(tenantId, expectedStart.toDate());
+    await ensureCurrentRent(tenantId, expectedStart.toDate(), assignmentId);
 
     // 🔄 REFRESH Check after creation to advance the loop
-    const refreshedLastRequest = await Rent.findOne({
-      tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
-      status: "Active"
-    }).sort({ rentStartDate: -1 });
+    const refreshedLastRequest = await Rent.findOne(rentQuery).sort({ rentStartDate: -1 });
 
     if (refreshedLastRequest) {
       expectedStart = moment(refreshedLastRequest.rentEndDate).add(1, 'day').startOf('day');
@@ -602,13 +676,19 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       if (lastRemaining > 0) expectedPreviousBalance = lastRemaining;
     }
 
-    const currentTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+    const currentTotalPayable = calculateTotalPayable({
+      baseRent: rent.baseRent || 0,
+      previousBalance: expectedPreviousBalance,
+      maintenanceCharges: rent.maintenanceCharges || 0,
+      expenses: rent.expenses || 0,
+      discountAmount: rent.discountAmount || 0,
+    });
 
     // If there is a mismatch (allowing small floating point diffs), update it
     if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 1) {
       console.log(`🛠️ Self-Healing Rent ${rent._id}: Correcting Balance. Prev: ${rent.previousBalance} -> ${expectedPreviousBalance}, Total: ${rent.totalPayable} -> ${currentTotalPayable}`);
 
-      const remaining = currentTotalPayable - (rent.totalPaid || 0);
+      const remaining = Math.max(0, currentTotalPayable - (rent.totalPaid || 0));
 
       rent = await Rent.findByIdAndUpdate(rent._id, {
         previousBalance: expectedPreviousBalance,
@@ -664,6 +744,65 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 
   let previousBalance = 0;
   if (lastRent) {
+
+
+    // 💸 GAP FIX: Prorate late fee if rolling over during an uncompleted late fee interval
+    if (lastRent.paymentStatus === "Overdue" && lastRent.nextLateFeeDate) {
+      const assignment = await Assignment.findById(lastRent.assignment);
+      const lateFeeSettings = assignment?.conditions?.lateFee;
+
+      if (lateFeeSettings && lateFeeSettings.enabled) {
+        const { frequency, type, value } = lateFeeSettings;
+        if (value && value > 0) {
+          const now = moment().tz("Asia/Kolkata");
+          const nextTarget = moment(lastRent.nextLateFeeDate).tz("Asia/Kolkata");
+
+          if (now.isBefore(nextTarget)) {
+            let intervalDays = 0;
+            if (frequency === "Daily") intervalDays = 1;
+            else if (frequency === "Weekly") intervalDays = 7;
+            else if (frequency === "Monthly") intervalDays = 0; // Monthly hits on day 1, no proration across gap
+
+            if (intervalDays > 0) {
+              const lastTarget = nextTarget.clone().subtract(intervalDays, "days");
+              const elapsedDays = now.clone().startOf("day").diff(lastTarget.clone().startOf("day"), "days");
+
+              if (elapsedDays > 0 && elapsedDays < intervalDays) {
+                let fullFee = 0;
+                if (type === "Flat") fullFee = value;
+                else if (type === "Percent") fullFee = ((lastRent.baseRent || 0) * value) / 100;
+
+                if (fullFee > 0) {
+                  const proratedFee = Number(((fullFee / intervalDays) * elapsedDays).toFixed(2));
+                  if (proratedFee > 0) {
+                    lastRent.lateFeeAmount = (lastRent.lateFeeAmount || 0) + proratedFee;
+
+                    // Recalculate totalPayable locally bypassing pre(save) safely
+                    lastRent.totalPayable = Math.max(
+                      0,
+                      (lastRent.baseRent || 0) +
+                      (lastRent.previousBalance || 0) +
+                      (lastRent.maintenanceCharges || 0) +
+                      (lastRent.expenses || 0) +
+                      lastRent.lateFeeAmount -
+                      (lastRent.discountAmount || 0)
+                    );
+                    lastRent.remainingBalance = Math.max(0, lastRent.totalPayable - (lastRent.totalPaid || 0));
+
+                    console.log(`⏱️ Applied Gap Rollover Prorated Late Fee: ₹${proratedFee} for ${elapsedDays} elapsed days on rent ${lastRent._id}`);
+                    await lastRent.save();
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    //the end of the late fee weekly eage case
+
+
     const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
     if (lastRemaining > 0) previousBalance = lastRemaining;
   }
@@ -712,8 +851,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
         baseRent = targetRent;
         console.log(`📈 Rent increase applied (cycle ${expectedCycles}): ₹${previousRentVal} → ₹${baseRent} (${rentIncreaseType}: ${rentIncreaseValue})`);
 
-          // Update tenant's rentAmount
-          await Tenant.findByIdAndUpdate(tenant._id, {
+        // Update tenant's rentAmount
+        await Tenant.findByIdAndUpdate(tenant._id, {
           $set: {
             rentAmount: baseRent,
             "conditions.lastIncreaseDate": period.rentStartDate,
@@ -748,8 +887,14 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     }
   }
 
-  // ✅ totalPayable = baseRent + previousBalance + maintenanceCharges + expenses
-  const totalPayable = baseRent + previousBalance + currentMaintenanceCharges + flatExpenseTotal;
+  // ✅ totalPayable = baseRent + previousBalance + maintenanceCharges + expenses - discountAmount
+  const totalPayable = calculateTotalPayable({
+    baseRent,
+    previousBalance,
+    maintenanceCharges: currentMaintenanceCharges,
+    expenses: flatExpenseTotal,
+    discountAmount: 0,
+  });
 
   // ✅ Double-check no duplicate/overlapping rent exists (safety check)
   const existingRentCheck = await Rent.findOne({
@@ -788,13 +933,19 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
       expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
     }
 
-    const currentTotalPayable = (existingRentCheck.baseRent || 0) + expectedPreviousBalance + (existingRentCheck.maintenanceCharges || 0) + (existingRentCheck.expenses || 0);
+    const currentTotalPayable = calculateTotalPayable({
+      baseRent: existingRentCheck.baseRent || 0,
+      previousBalance: expectedPreviousBalance,
+      maintenanceCharges: existingRentCheck.maintenanceCharges || 0,
+      expenses: existingRentCheck.expenses || 0,
+      discountAmount: existingRentCheck.discountAmount || 0,
+    });
 
     // If there is a mismatch (allowing small floating point diffs), update it
     if (Math.abs((existingRentCheck.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((existingRentCheck.totalPayable || 0) - currentTotalPayable) > 1) {
       console.log(`🛠️ Self-Healing Existing Rent ${existingRentCheck._id}: Correcting Balance. Prev: ${existingRentCheck.previousBalance} -> ${expectedPreviousBalance}, Total: ${existingRentCheck.totalPayable} -> ${currentTotalPayable}`);
 
-      const remaining = currentTotalPayable - (existingRentCheck.totalPaid || 0);
+      const remaining = Math.max(0, currentTotalPayable - (existingRentCheck.totalPaid || 0));
 
       existingRentCheck = await Rent.findByIdAndUpdate(existingRentCheck._id, {
         previousBalance: expectedPreviousBalance,
@@ -824,8 +975,9 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
     previousBalance: previousBalance,  // ✅ FIX: From last rent's remainingBalance
     maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
     expenses: flatExpenseTotal, // ✅ Combined Recurring + One-time
+    discountAmount: 0,
     totalPaid: 0,
-    totalPayable: totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses
+    totalPayable: totalPayable, // baseRent + previousBalance + maintenanceCharges + expenses - discountAmount
     remainingBalance: totalPayable,
     paymentStatus: "Pending",
     status: "Active",
@@ -846,7 +998,14 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date()) {
 ============================================================ */
 export const ensureCurrentRentHttp = async (req, res) => {
   try {
-    const { tenantId } = req.params;
+    let { tenantId, assignmentId } = req.params;
+
+    // 🆕 Resolve tenantId from assignmentId if only assignmentId provided
+    if (assignmentId && !tenantId) {
+      const resolved = await resolveFromAssignment(assignmentId);
+      tenantId = resolved.tenantId;
+    }
+
     const rent = await ensureCurrentRent(tenantId, new Date());
     return res
       .status(200)
@@ -865,7 +1024,8 @@ export const ensureCurrentRentHttp = async (req, res) => {
 ============================================================ */
 export const generateRentByMonth = async (req, res) => {
   try {
-    const { tenantId } = req.params;
+    // Support both assignmentId (new) and tenantId (backward compat)
+    const { tenantId, assignmentId } = req.params;
     const { month: bodyMonth, year: bodyYear, date: bodyDate } = req.body || {};
 
     let month, year;
@@ -887,20 +1047,66 @@ export const generateRentByMonth = async (req, res) => {
       return res.status(400).json(ApiResponse.error("Provide either (month and year) or date (YYYY-MM-DD)."));
     }
 
-    const tenant = await Tenant.findById(tenantId)
-      .populate("flat building owner manager")
-      .exec();
-    if (!tenant) {
-      return res.status(404).json(ApiResponse.error("Tenant not found"));
-    }
-    if (!tenant.flat) {
-      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+    // ==============================
+    // 🆕 Resolve data source: Assignment (preferred) or Tenant (fallback)
+    // ==============================
+    let assignment = null;
+    let tenant = null;
+    let sourceRentAmount, sourceConditions, sourceFlatId, sourceOwnerId, sourceManagerId, sourceBuildingId, sourceLeaseStart;
+
+    if (assignmentId) {
+      assignment = await Assignment.findById(assignmentId)
+        .populate("flat building owner manager")
+        .exec();
+      if (!assignment) {
+        return res.status(404).json(ApiResponse.error("Assignment not found"));
+      }
+      if (assignment.status !== "Active") {
+        return res.status(400).json(ApiResponse.error("Assignment is not active"));
+      }
+      sourceRentAmount = assignment.rentAmount;
+      sourceConditions = assignment.conditions || {};
+      sourceFlatId = assignment.flat?._id || assignment.flat;
+      sourceOwnerId = assignment.owner?._id || assignment.owner;
+      sourceManagerId = assignment.manager?._id || assignment.manager;
+      sourceBuildingId = assignment.building?._id || assignment.building;
+      sourceLeaseStart = assignment.leaseStart;
+      tenant = await Tenant.findById(assignment.tenant).exec();
+    } else {
+      tenant = await Tenant.findById(tenantId)
+        .populate("flat building owner manager")
+        .exec();
+      if (!tenant) {
+        return res.status(404).json(ApiResponse.error("Tenant not found"));
+      }
+      if (!tenant.flat) {
+        return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+      }
+      // Try to find active assignment for this tenant+flat
+      assignment = await Assignment.findOne({
+        tenant: tenant._id,
+        flat: tenant.flat._id || tenant.flat,
+        status: "Active",
+      });
+      sourceRentAmount = assignment?.rentAmount || tenant.rentAmount;
+      sourceConditions = assignment?.conditions || tenant.conditions || {};
+      sourceFlatId = tenant.flat._id || tenant.flat;
+      sourceOwnerId = tenant.owner?._id || tenant.owner;
+      sourceManagerId = tenant.manager?._id || tenant.manager;
+      sourceBuildingId = tenant.building?._id || tenant.building;
+      sourceLeaseStart = assignment?.leaseStart || tenant.leaseStart;
     }
 
-    const rentStartDate = tenant.conditions?.rentStartDate || tenant.conditions?.moveInDate || tenant.leaseStart;
+    const rentStartDate = sourceConditions?.rentStartDate || sourceConditions?.moveInDate || sourceLeaseStart;
     if (!rentStartDate) {
-      return res.status(400).json(ApiResponse.error("Tenant has no rent start date (conditions.rentStartDate / moveInDate / leaseStart)."));
+      return res.status(400).json(ApiResponse.error("No rent start date found (conditions.rentStartDate / moveInDate / leaseStart)."));
     }
+
+    // Build period using makePeriod helper
+    const tenantForPeriod = {
+      conditions: sourceConditions,
+      leaseStart: sourceLeaseStart,
+    };
 
     const rentStartMoment = moment(rentStartDate).tz("Asia/Kolkata");
     const dayOfMonth = rentStartMoment.date();
@@ -908,18 +1114,18 @@ export const generateRentByMonth = async (req, res) => {
     const safeDay = Math.min(dayOfMonth, daysInTargetMonth);
     const baseDate = moment.tz({ year, month: month - 1, date: safeDay }, "Asia/Kolkata").toDate();
 
-    const period = makePeriod(tenant, baseDate);
+    const period = makePeriod(tenantForPeriod, baseDate);
 
     const assignmentStart = moment(rentStartDate).tz("Asia/Kolkata").startOf("day");
     const periodStart = moment(period.rentStartDate).tz("Asia/Kolkata").startOf("day");
     if (periodStart.isBefore(assignmentStart)) {
-      return res.status(400).json(ApiResponse.error("Requested period is before tenant assignment start."));
+      return res.status(400).json(ApiResponse.error("Requested period is before assignment start."));
     }
 
-    const flatId = tenant.flat._id || tenant.flat;
+    // Check for existing rent
     const existingRent = await Rent.findOne({
       tenant: tenant._id,
-      flat: flatId,
+      flat: sourceFlatId,
       status: "Active",
       $or: [
         { rentStartDate: period.rentStartDate, rentEndDate: period.rentEndDate },
@@ -933,19 +1139,16 @@ export const generateRentByMonth = async (req, res) => {
       );
     }
 
-    const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
-    const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+    const flatDoc = (assignment?.flat?._id ? assignment.flat : null) ||
+      (tenant?.flat?._id ? tenant.flat : await FlatModel.findById(sourceFlatId).lean());
+    const buildingDoc = (assignment?.building?._id ? assignment.building : null) ||
+      (tenant?.building?._id ? tenant.building : await BuildingModel.findById(sourceBuildingId).lean());
     const currentMaintenanceCharges = flatDoc?.maintenanceCharges || 0;
 
-    const fallbackAssignmentBase =
-      tenant.conditions?.rentStartDate ||
-      tenant.conditions?.moveInDate ||
-      tenant.leaseStart ||
-      tenant.createdAt ||
-      new Date(0);
+    const fallbackAssignmentBase = rentStartDate || new Date(0);
 
     const expensesList = await FlatExpense.find({
-      flat: flatId,
+      flat: sourceFlatId,
       tenant: tenant._id,
       includeInRent: true,
       createdAt: { $gte: fallbackAssignmentBase },
@@ -958,7 +1161,7 @@ export const generateRentByMonth = async (req, res) => {
 
     const lastRent = await Rent.findOne({
       tenant: tenant._id,
-      flat: flatId,
+      flat: sourceFlatId,
       status: "Active",
       rentStartDate: { $lt: period.rentStartDate },
     }).sort({ rentStartDate: -1 });
@@ -969,14 +1172,13 @@ export const generateRentByMonth = async (req, res) => {
       if (lastRemaining > 0) previousBalance = lastRemaining;
     }
 
-    let baseRent = tenant.rentAmount || 0;
-    const conditions = tenant.conditions || {};
-    const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = conditions;
+    let baseRent = sourceRentAmount || 0;
+    const { rentIncreaseAfterMonths, rentIncreaseType, rentIncreaseValue, rentStartDate: condRentStartDate } = sourceConditions;
 
     if (rentIncreaseAfterMonths && rentIncreaseValue) {
       const firstActiveRent = await Rent.findOne({
         tenant: tenant._id,
-        flat: flatId,
+        flat: sourceFlatId,
         status: "Active",
       }).sort({ rentStartDate: 1 }).select("rentStartDate baseRent").lean();
 
@@ -1003,14 +1205,21 @@ export const generateRentByMonth = async (req, res) => {
       }
     }
 
-    const totalPayable = baseRent + previousBalance + currentMaintenanceCharges + flatExpenseTotal;
+    const totalPayable = calculateTotalPayable({
+      baseRent,
+      previousBalance,
+      maintenanceCharges: currentMaintenanceCharges,
+      expenses: flatExpenseTotal,
+      discountAmount: 0,
+    });
 
     const rentDoc = await Rent.create({
       tenant: tenant._id,
-      flat: flatId,
-      building: tenant.building._id || tenant.building,
-      owner: tenant.owner._id || tenant.owner,
-      manager: tenant.manager?._id || tenant.manager || null,
+      flat: sourceFlatId,
+      building: sourceBuildingId,
+      owner: sourceOwnerId,
+      manager: sourceManagerId || null,
+      assignment: assignment?._id || null,  // 🆕 Link to assignment
       flatNumber: flatDoc?.flatNumber || null,
       buildingName: buildingDoc?.buildingName || null,
       ...period,
@@ -1018,6 +1227,7 @@ export const generateRentByMonth = async (req, res) => {
       previousBalance,
       maintenanceCharges: currentMaintenanceCharges,
       expenses: flatExpenseTotal,
+      discountAmount: 0,
       totalPaid: 0,
       totalPayable,
       remainingBalance: totalPayable,
@@ -1025,10 +1235,19 @@ export const generateRentByMonth = async (req, res) => {
       status: "Active",
     });
 
+    // Link to assignment's rentHistory if exists
+    if (assignment) {
+      await Assignment.findByIdAndUpdate(assignment._id, {
+        $addToSet: { rentHistory: rentDoc._id },
+        rentStatus: "Pending",
+      });
+    }
+    // Backward compat: also update tenant
     await Tenant.findByIdAndUpdate(tenant._id, {
       $addToSet: { rentHistory: rentDoc._id },
       rentStatus: "Pending",
     });
+
     console.log(`📝 [Backdate] Added rent ${rentDoc._id} for ${period.month} ${period.year} to tenant ${tenant._id}`);
 
     return res.status(201).json(
@@ -1047,18 +1266,42 @@ export const generateRentByMonth = async (req, res) => {
 ============================================================ */
 export const listRentsByTenant = async (req, res) => {
   try {
-    const { tenantId } = req.params;
+    // Support both assignmentId (new) and tenantId (backward compat)
+    const { tenantId, assignmentId } = req.params;
     const { fromYear, fromMonth, toYear, toMonth } = req.query;
 
-    const tenant = await Tenant.findById(tenantId).select("flat conditions").lean();
-    if (!tenant) {
-      return res.status(404).json(ApiResponse.error("Tenant not found"));
-    }
-    if (!tenant.flat) {
-      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
-    }
+    let query = {};
 
-    const query = { tenant: tenantId, flat: tenant.flat, status: "Active" };
+    if (assignmentId) {
+      // 🆕 New flow: scope by assignment
+      const assignment = await Assignment.findById(assignmentId).select("tenant flat status").lean();
+      if (!assignment) {
+        return res.status(404).json(ApiResponse.error("Assignment not found"));
+      }
+      query = { assignment: assignmentId, status: "Active" };
+    } else {
+      // Backward compat: scope by tenant + flat
+      const tenant = await Tenant.findById(tenantId).select("flat conditions").lean();
+      if (!tenant) {
+        return res.status(404).json(ApiResponse.error("Tenant not found"));
+      }
+      if (!tenant.flat) {
+        return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+      }
+
+      // Try to find active assignment for better scoping
+      const activeAssignment = await Assignment.findOne({
+        tenant: tenantId,
+        flat: tenant.flat,
+        status: "Active",
+      }).select("_id").lean();
+
+      if (activeAssignment) {
+        query = { assignment: activeAssignment._id, status: "Active" };
+      } else {
+        query = { tenant: tenantId, flat: tenant.flat, status: "Active" };
+      }
+    }
 
     if (fromYear != null && fromMonth != null) {
       const start = moment.tz({ year: Number(fromYear), month: Number(fromMonth) - 1, date: 1 }, "Asia/Kolkata").startOf("day").toDate();
@@ -1073,7 +1316,7 @@ export const listRentsByTenant = async (req, res) => {
 
     const rents = await Rent.find(query)
       .sort({ rentStartDate: 1 })
-      .select("_id month year rentStartDate rentEndDate rentDueDate baseRent totalPayable totalPaid remainingBalance paymentStatus")
+      .select("_id month year rentStartDate rentEndDate rentDueDate baseRent discountAmount totalPayable totalPaid remainingBalance paymentStatus assignment")
       .lean();
 
     return res.status(200).json(
@@ -1093,7 +1336,7 @@ export const listRentsByTenant = async (req, res) => {
 ============================================================ */
 const addPayment = async (req, res) => {
   try {
-    const { tenantId } = req.params;
+    let { tenantId, assignmentId } = req.params;
     const {
       amount,
       paymentMethod,
@@ -1102,6 +1345,12 @@ const addPayment = async (req, res) => {
       transactionId,
       rentId,
     } = req.body;
+
+    // 🆕 Resolve tenantId from assignmentId if only assignmentId provided
+    if (assignmentId && !tenantId) {
+      const resolved = await resolveFromAssignment(assignmentId);
+      tenantId = resolved.tenantId;
+    }
 
     if (!amount || !paymentMethod) {
       return res
@@ -1112,14 +1361,20 @@ const addPayment = async (req, res) => {
     // Fetch rent by rentId or ensure current rent
     let rent = rentId ? await Rent.findById(rentId) : null;
     if (!rent) {
-      rent = await ensureCurrentRent(tenantId, paymentDate || new Date());
+      if (assignmentId) {
+        // Find latest rent for assignment
+        rent = await Rent.findOne({ assignment: assignmentId }).sort({ rentEndDate: -1 });
+        if (!rent) return res.status(404).json(ApiResponse.error("No rent generated for this assignment yet."));
+      } else if (tenantId) {
+        rent = await ensureCurrentRent(tenantId, paymentDate || new Date());
+      }
     }
 
     // ✅ IMPORTANT VALIDATION
-    if (String(rent.tenant) !== String(tenantId)) {
-      return res
-        .status(400)
-        .json(ApiResponse.error("This rent does not belong to the given tenant."));
+    if (assignmentId && String(rent.assignment) !== String(assignmentId)) {
+      return res.status(400).json(ApiResponse.error("This rent does not belong to the given assignment."));
+    } else if (tenantId && String(rent.tenant) !== String(tenantId)) {
+      return res.status(400).json(ApiResponse.error("This rent does not belong to the given tenant."));
     }
 
     // ✅ Check rent is active
@@ -1174,6 +1429,7 @@ const addPayment = async (req, res) => {
       building: rent.building,
       owner: rent.owner,
       manager: isManager ? user._id : null,
+      assignment: rent.assignment || null,
       amount: Number(amount),
       paymentMethod,
       paymentDate: paymentDate || new Date(),
@@ -1231,6 +1487,133 @@ const addPayment = async (req, res) => {
 };
 
 /* ============================================================
+   🎯 Apply Discount On Rent
+   POST /rent/apply-discount/:rentId
+============================================================ */
+const applyDiscount = async (req, res) => {
+  try {
+    const { rentId } = req.params;
+    const { discountAmount, remarks } = req.body || {};
+
+    if (!rentId) {
+      return res.status(400).json(ApiResponse.error("rentId is required"));
+    }
+
+    const parsedDiscount = Number(discountAmount);
+    if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("discountAmount must be a valid non-negative number"));
+    }
+
+    const rent = await Rent.findById(rentId);
+    if (!rent) {
+      return res.status(404).json(ApiResponse.error("Rent not found"));
+    }
+
+    if (rent.status !== "Active") {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Discount can only be applied on active rent records"));
+    }
+
+    const user = req.user;
+    const isOwner = user?.role === "Owner" && String(rent.owner) === String(user._id);
+    const isManager = user?.role === "Manager" && String(rent.manager) === String(user._id);
+    if (!isOwner && !isManager) {
+      return res.status(403).json(ApiResponse.error("Not authorized"));
+    }
+
+    const grossPayable =
+      (rent.baseRent || 0) +
+      (rent.previousBalance || 0) +
+      (rent.maintenanceCharges || 0) +
+      (rent.expenses || 0);
+
+    if (parsedDiscount > grossPayable) {
+      return res.status(400).json(
+        ApiResponse.error("discountAmount cannot exceed total charge before discount")
+      );
+    }
+
+    const previousDiscount = rent.discountAmount || 0;
+    rent.discountAmount = parsedDiscount;
+
+    if (typeof remarks === "string" && remarks.trim()) {
+      rent.remarks = remarks.trim();
+    }
+
+    rent.totalPayable = calculateTotalPayable({
+      baseRent: rent.baseRent || 0,
+      previousBalance: rent.previousBalance || 0,
+      maintenanceCharges: rent.maintenanceCharges || 0,
+      expenses: rent.expenses || 0,
+      discountAmount: parsedDiscount,
+    });
+    rent.remainingBalance = Math.max(0, rent.totalPayable - (rent.totalPaid || 0));
+
+    if (rent.totalPaid >= rent.totalPayable) {
+      rent.paymentStatus = "Paid";
+    } else if (rent.totalPaid > 0) {
+      rent.paymentStatus = "Partially Paid";
+    } else {
+      rent.paymentStatus = "Pending";
+    }
+
+    await rent.save();
+
+    if (rent.assignment) {
+      await Assignment.findByIdAndUpdate(rent.assignment, {
+        rentStatus: rent.paymentStatus,
+      });
+    } else {
+      await Tenant.findByIdAndUpdate(rent.tenant, {
+        rentStatus: rent.paymentStatus,
+      });
+    }
+
+    try {
+      const flatInfo = await FlatModel.findById(rent.flat)
+        .populate("building", "buildingName")
+        .select("flatNumber floorLabel building")
+        .lean();
+      const tenantInfo = await Tenant.findById(rent.tenant).select("fullName").lean();
+
+      await notifyRentDiscountApplied(rent.tenant, {
+        tenantName: tenantInfo?.fullName || "Tenant",
+        buildingName: flatInfo?.building?.buildingName || "",
+        floorLabel: flatInfo?.floorLabel || "",
+        flatNumber: flatInfo?.flatNumber || "Unknown",
+        month: rent.month,
+        year: rent.year,
+        previousDiscount,
+        discountAmount: parsedDiscount,
+        finalPayable: rent.totalPayable || 0,
+      });
+    } catch (notifyErr) {
+      console.error("⚠️ Rent discount notification failed:", notifyErr.message);
+    }
+
+    const updatedRent = await Rent.findById(rent._id)
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .populate("tenant", "fullName");
+
+    return res.status(200).json(
+      ApiResponse.success(
+        updatedRent,
+        parsedDiscount === 0 ? "Discount removed successfully" : "Discount applied successfully"
+      )
+    );
+  } catch (err) {
+    console.error("❌ applyDiscount error:", err);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to apply discount", err.message));
+  }
+};
+
+/* ============================================================
    🔁 Generate Next Month Rent
    
    Features:
@@ -1239,31 +1622,80 @@ const addPayment = async (req, res) => {
 ============================================================ */
 export const generateNextMonthRent = async (req, res) => {
   try {
-    const { tenantId } = req.params;
+    const { tenantId, assignmentId } = req.params;
     const baseDate = req.body.baseDate || new Date();
-    const tenant = await Tenant.findById(tenantId)
-      .populate("flat building")
-      .exec();
 
-    if (!tenant)
-      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    // ==============================
+    // 🆕 Resolve data source: Assignment (preferred) or Tenant (fallback)
+    // ==============================
+    let assignment = null;
+    let tenant = null;
+    let sourceRentAmount, sourceConditions, sourceFlatId, sourceOwnerId, sourceManagerId, sourceBuildingId, sourceLeaseStart;
 
-    if (!tenant.flat)
-      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+    if (assignmentId) {
+      assignment = await Assignment.findById(assignmentId)
+        .populate("flat building owner manager")
+        .exec();
+      if (!assignment) {
+        return res.status(404).json(ApiResponse.error("Assignment not found"));
+      }
+      if (assignment.status !== "Active") {
+        return res.status(400).json(ApiResponse.error("Assignment is not active"));
+      }
+      sourceRentAmount = assignment.rentAmount;
+      sourceConditions = assignment.conditions || {};
+      sourceFlatId = assignment.flat?._id || assignment.flat;
+      sourceOwnerId = assignment.owner?._id || assignment.owner;
+      sourceManagerId = assignment.manager?._id || assignment.manager;
+      sourceBuildingId = assignment.building?._id || assignment.building;
+      sourceLeaseStart = assignment.leaseStart;
+      tenant = await Tenant.findById(assignment.tenant).exec();
+    } else {
+      tenant = await Tenant.findById(tenantId)
+        .populate("flat building owner manager")
+        .exec();
+      if (!tenant) {
+        return res.status(404).json(ApiResponse.error("Tenant not found"));
+      }
+      if (!tenant.flat) {
+        return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
+      }
+      // Try to find active assignment for this tenant+flat
+      assignment = await Assignment.findOne({
+        tenant: tenant._id,
+        flat: tenant.flat._id || tenant.flat,
+        status: "Active",
+      });
+      sourceRentAmount = assignment?.rentAmount || tenant.rentAmount;
+      sourceConditions = assignment?.conditions || tenant.conditions || {};
+      sourceFlatId = tenant.flat._id || tenant.flat;
+      sourceOwnerId = tenant.owner?._id || tenant.owner;
+      sourceManagerId = tenant.manager?._id || tenant.manager;
+      sourceBuildingId = tenant.building?._id || tenant.building;
+      sourceLeaseStart = assignment?.leaseStart || tenant.leaseStart;
+    }
+
+    const tenantForPeriod = {
+      conditions: sourceConditions,
+      leaseStart: sourceLeaseStart,
+    };
 
     // ✅ Calculate next period
-    const currentPeriod = makePeriod(tenant, baseDate);
+    const currentPeriod = makePeriod(tenantForPeriod, baseDate);
     const nextStart = moment(currentPeriod.rentStartDate).add(1, "month").toDate();
-    const nextPeriod = makePeriod(tenant, nextStart);
+    const nextPeriod = makePeriod(tenantForPeriod, nextStart);
 
     // Prevent duplicates - only check Active rents
-    const existingRent = await Rent.findOne({
-      tenant: tenantId,
-      flat: tenant.flat._id || tenant.flat,
+    const existingRentQuery = {
+      tenant: tenant._id,
+      flat: sourceFlatId,
       month: nextPeriod.month,
       year: nextPeriod.year,
       status: "Active",
-    });
+    };
+    if (assignment) existingRentQuery.assignment = assignment._id;
+
+    const existingRent = await Rent.findOne(existingRentQuery);
     if (existingRent)
       return res
         .status(200)
@@ -1271,13 +1703,16 @@ export const generateNextMonthRent = async (req, res) => {
 
     // ✅ Carry forward unpaid balance from last month
     const lastMonth = moment(nextStart).subtract(1, "month");
-    const lastRent = await Rent.findOne({
-      tenant: tenantId,
-      flat: tenant.flat._id || tenant.flat,
+    const lastRentQuery = {
+      tenant: tenant._id,
+      flat: sourceFlatId,
       month: lastMonth.format("MMMM"),
       year: lastMonth.year(),
       status: "Active",
-    });
+    };
+    if (assignment) lastRentQuery.assignment = assignment._id;
+
+    const lastRent = await Rent.findOne(lastRentQuery);
 
     let arrears = 0;
     if (lastRent && lastRent.remainingBalance > 0) {
@@ -1286,7 +1721,8 @@ export const generateNextMonthRent = async (req, res) => {
 
     // ✅ Check for advance payments (carryForward amounts) from all previous payments
     const advancePayments = await Payment.find({
-      tenant: tenantId,
+      tenant: tenant._id,
+      flat: sourceFlatId,
       carryForwardAmount: { $gt: 0 },
     }).lean();
 
@@ -1299,17 +1735,19 @@ export const generateNextMonthRent = async (req, res) => {
     const consolidatedPreviousBalance = arrears - totalAdvance;
 
     let previousBalance = consolidatedPreviousBalance; // Variable used in create
-    let adjustedBaseRent = tenant.rentAmount;
+    let adjustedBaseRent = sourceRentAmount;
 
     // Get flat and building details for denormalization
-    const flatDoc = tenant.flat._id ? tenant.flat : await FlatModel.findById(tenant.flat).lean();
-    const buildingDoc = tenant.building?._id ? tenant.building : await BuildingModel.findById(tenant.building).lean();
+    const flatDoc = (assignment?.flat?._id ? assignment.flat : null) ||
+      (tenant?.flat?._id ? tenant.flat : await FlatModel.findById(sourceFlatId).lean());
+    const buildingDoc = (assignment?.building?._id ? assignment.building : null) ||
+      (tenant?.building?._id ? tenant.building : await BuildingModel.findById(sourceBuildingId).lean());
 
     // ✅ Calculate expenses (Recurring + One-time for next period)
-    const currentAssignmentStart = tenant.conditions?.moveInDate || tenant.leaseStart || new Date();
+    const currentAssignmentStart = sourceConditions?.moveInDate || sourceLeaseStart || new Date();
 
     const expensesList = await FlatExpense.find({
-      flat: tenant.flat._id || tenant.flat,
+      flat: sourceFlatId,
       tenant: tenant._id,
       includeInRent: true,
       // Date Filter: Must be created during THIS tenancy period
@@ -1330,16 +1768,23 @@ export const generateNextMonthRent = async (req, res) => {
     const maintenanceCharges = flatDoc?.maintenanceCharges || 0;
 
     // ✅ Create next month rent - Logic updated to match spreadsheet
-    const totalPayable = Math.max(0, adjustedBaseRent + previousBalance + maintenanceCharges + flatExpenseTotal);
+    const totalPayable = calculateTotalPayable({
+      baseRent: adjustedBaseRent,
+      previousBalance,
+      maintenanceCharges,
+      expenses: flatExpenseTotal,
+      discountAmount: 0,
+    });
     const initialTotalPaid = 0; // consumed in previousBalance
     const initialRemainingBalance = totalPayable;
 
     const newRent = await Rent.create({
       tenant: tenant._id,
-      flat: tenant.flat._id || tenant.flat,
-      building: tenant.building._id || tenant.building,
-      owner: tenant.owner,
-      manager: tenant.manager || null,
+      flat: sourceFlatId,
+      building: sourceBuildingId,
+      owner: sourceOwnerId,
+      manager: sourceManagerId || null,
+      assignment: assignment?._id || null, // 🆕 Link to assignment
       // Denormalized fields
       flatNumber: flatDoc?.flatNumber || null,
       buildingName: buildingDoc?.buildingName || null,
@@ -1348,6 +1793,7 @@ export const generateNextMonthRent = async (req, res) => {
       previousBalance, // ✅ Can be negative
       maintenanceCharges: maintenanceCharges,
       expenses: flatExpenseTotal,
+      discountAmount: 0,
       totalPaid: initialTotalPaid,
       totalPayable,
       remainingBalance: initialRemainingBalance,
@@ -1364,16 +1810,24 @@ export const generateNextMonthRent = async (req, res) => {
       }
     }
 
-    // ✅ Add new rent to tenant's rentHistory and update rentStatus
-    await Tenant.findByIdAndUpdate(tenantId, {
+    // Link to assignment's rentHistory if exists
+    if (assignment) {
+      await Assignment.findByIdAndUpdate(assignment._id, {
+        $addToSet: { rentHistory: newRent._id },
+        rentStatus: newRent.paymentStatus,
+      });
+    }
+
+    // Backward compat: also update tenant
+    await Tenant.findByIdAndUpdate(tenant._id, {
       $addToSet: { rentHistory: newRent._id },  // Add rent ID (avoid duplicates)
       rentStatus: newRent.paymentStatus,  // Update to new rent's status
     });
-    console.log(`📝 Added next month rent ${newRent._id} to tenant ${tenantId} rentHistory`);
+    console.log(`📝 Added next month rent ${newRent._id} to tenant ${tenant._id} rentHistory`);
 
     return res
       .status(201)
-      .json(ApiResponse.success("Next month's rent generated", newRent));
+      .json(ApiResponse.success(newRent, `Next month rent generated for ${nextPeriod.month} ${nextPeriod.year}`));
   } catch (err) {
     console.error("❌ generateNextMonthRent error:", err);
     return res
@@ -1387,26 +1841,52 @@ export const generateNextMonthRent = async (req, res) => {
 ============================================================ */
 const getCurrentRent = async (req, res) => {
   try {
-    const { tenantId } = req.params;
+    let { tenantId, assignmentId } = req.params;
+
+    // 🆕 Resolve tenantId from assignmentId if only assignmentId provided
+    let resolvedFlatId = null;
+    if (assignmentId && !tenantId) {
+      const resolved = await resolveFromAssignment(assignmentId);
+      tenantId = resolved.tenantId;
+      resolvedFlatId = resolved.flatId;
+    }
+
+    // 🆕 If no assignmentId from URL, try to find the active assignment for this tenant
+    if (!assignmentId) {
+      const tenantForAssignment = await Tenant.findById(tenantId).select("flat").lean();
+      if (tenantForAssignment?.flat) {
+        const activeAssignment = await Assignment.findOne({
+          tenant: tenantId,
+          flat: tenantForAssignment.flat,
+          status: "Active",
+        }).select("_id").lean();
+        if (activeAssignment) {
+          assignmentId = activeAssignment._id;
+        }
+      }
+    }
 
     // 1. Ensure current rent exists (and trigger backfill recursive logic)
-    // This makes sure all historical rents are created up to "now"
-    await ensureCurrentRent(tenantId, new Date());
+    // ✅ FIX: Pass assignmentId so new rents get properly linked
+    await ensureCurrentRent(tenantId, new Date(), assignmentId || null);
 
     // ✅ FIX: For Postpaid tenants, check for unpaid previous rents first
     // Return oldest unpaid rent before creating/returning current period rent
     const tenantCheck = await Tenant.findById(tenantId).select("conditions flat").lean();
     const paymentMode = tenantCheck?.conditions?.paymentMode || "Postpaid";
 
+    // 🆕 Use assignment's flat if available, otherwise fall back to tenant's flat
+    const scopedFlatId = resolvedFlatId || tenantCheck?.flat;
+
     let rent;
 
-    if (paymentMode === "Postpaid" && tenantCheck?.flat) {
+    if (paymentMode === "Postpaid" && scopedFlatId) {
       // Check for any unpaid Active rent (oldest first)
       // ✅ Postpaid: Show LATEST COMPLETED rent (Active & Ended)
       const now = new Date();
       const latestCompletedRent = await Rent.findOne({
         tenant: tenantId,
-        flat: tenantCheck.flat,
+        flat: scopedFlatId,
         status: "Active",
         rentEndDate: { $lt: now } // Only past periods
       }).sort({ rentStartDate: -1 }); // Newest first
@@ -1416,19 +1896,41 @@ const getCurrentRent = async (req, res) => {
         rent = latestCompletedRent;
       } else {
         // Fallback
-        rent = await ensureCurrentRent(tenantId, new Date());
+        rent = await ensureCurrentRent(tenantId, new Date(), assignmentId || null);
       }
     } else {
       // Prepaid or no flat - use normal logic
-      rent = await ensureCurrentRent(tenantId, new Date());
+      rent = await ensureCurrentRent(tenantId, new Date(), assignmentId || null);
     }
 
     if (rent) {
+      // ============================================================
+      // 🛠️ SELF-HEALING: Link orphan rents to their active assignment
+      // If this rent has assignment: null but we have a valid assignmentId,
+      // patch ALL orphan rents for this tenant+flat
+      // ============================================================
+      if (assignmentId && !rent.assignment) {
+        console.log(`🛠️ [Self-Heal] Linking orphan rents for tenant ${tenantId} + flat ${scopedFlatId || rent.flat} to assignment ${assignmentId}`);
+        const patchResult = await Rent.updateMany(
+          {
+            tenant: tenantId,
+            flat: scopedFlatId || rent.flat,
+            status: "Active",
+            $or: [{ assignment: null }, { assignment: { $exists: false } }],
+          },
+          { $set: { assignment: assignmentId } }
+        );
+        console.log(`✅ [Self-Heal] Patched ${patchResult.modifiedCount} orphan rent(s)`);
+
+        // Re-fetch the current rent with the updated assignment
+        rent = await Rent.findById(rent._id);
+      }
+
       // 🛠️ SELF-HEALING (Response Level): Check if previousBalance is consistent
       // Calculate Arrears (Sum of remainingBalance of ALL prior active rents for this tenant/flat)
       const previousRents = await Rent.find({
         tenant: tenantId,
-        flat: tenantCheck?.flat || rent.flat, // Use flat from tenant check or rent itself
+        flat: scopedFlatId || rent.flat, // Use assignment's flat, tenant's flat, or rent's flat
         status: "Active",
         rentStartDate: { $lt: rent.rentStartDate },
       }).sort({ rentStartDate: 1 }); // ASC for First Principles Check
@@ -1438,7 +1940,13 @@ const getCurrentRent = async (req, res) => {
         expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
       }
 
-      const currentTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+      const currentTotalPayable = calculateTotalPayable({
+        baseRent: rent.baseRent || 0,
+        previousBalance: expectedPreviousBalance,
+        maintenanceCharges: rent.maintenanceCharges || 0,
+        expenses: rent.expenses || 0,
+        discountAmount: rent.discountAmount || 0,
+      });
 
       console.log(`🔍 Self-Healing Check: Rent ${rent._id}, PrevDB: ${rent.previousBalance}, Expected: ${expectedPreviousBalance}, Diff: ${Math.abs((rent.previousBalance || 0) - expectedPreviousBalance)}`);
 
@@ -1488,8 +1996,14 @@ const getCurrentRent = async (req, res) => {
       }
 
       if (needsUpdate) {
-        const newTotalPayable = (rent.baseRent || 0) + expectedPreviousBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
-        const remaining = newTotalPayable - (rent.totalPaid || 0);
+        const newTotalPayable = calculateTotalPayable({
+          baseRent: rent.baseRent || 0,
+          previousBalance: expectedPreviousBalance,
+          maintenanceCharges: rent.maintenanceCharges || 0,
+          expenses: rent.expenses || 0,
+          discountAmount: rent.discountAmount || 0,
+        });
+        const remaining = Math.max(0, newTotalPayable - (rent.totalPaid || 0));
 
         rent = await Rent.findByIdAndUpdate(rent._id, {
           baseRent: rent.baseRent,
@@ -1672,23 +2186,14 @@ const getCurrentRent = async (req, res) => {
 
     // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
     // If overpaid, this will be negative (credit)
-    // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
-    // If overpaid, this will be negative (credit)
     let finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
 
-    // 🔥 FIX: Also deduct any surplus from CURRENT rent payment to reflect "Net Balance"
-    // User wants to see: Arrears (120) - Current Surplus (320) = -200
-    // Current Surplus = TotalPaid (446) - Current Charges (126)
-
-    // Calculate Current Charges correctly
-    // Note: expenses should be the dynamic ones, stored expenses might be stale if not paid
-    // But for payment surplus logic, we should use what is *actually* payable for this month
-    const currentCharges = (rentData.baseRent || 0) + (rentData.maintenanceCharges || 0) + (dynamicCurrentExpenses || 0);
+    // 🔥 FIX: Surplus = amount paid BEYOND the rent's ACTUAL total payable (from DB)
+    // Only a true overpayment (totalPaid > rent.totalPayable in DB) should count as surplus.
+    // Previous logic used currentCharges (without previousBalance) which broke when discount > charges.
+    const actualRentTotalPayable = populated.totalPayable || 0; // DB value includes previousBalance + all charges - discount
     const currentPaid = rentData.totalPaid || 0;
-
-    // Surplus is amount paid *beyond* current month's charges
-    // This surplus conceptually goes towards clearing arrears first, then carry forward
-    const currentRentSurplus = Math.max(0, currentPaid - currentCharges);
+    const currentRentSurplus = Math.max(0, currentPaid - actualRentTotalPayable);
 
     if (currentRentSurplus > 0) {
       finalPreviousBalance -= currentRentSurplus;
@@ -1713,10 +2218,17 @@ const getCurrentRent = async (req, res) => {
     // 5. Update Rent Data
     rentData.baseRent = baseRentToCheck;
     rentData.maintenanceCharges = maintenanceToCheck;
+    rentData.discountAmount = rentData.discountAmount || 0;
 
     // Recalculate Totals from scratch (Components) to avoid double-counting
     // Total = Base + Maint + Expenses + Previous(Adjusted)
-    const finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + (rentData.expenses || 0) + finalPreviousBalance);
+    const finalTotalPayable = calculateTotalPayable({
+      baseRent: baseRentToCheck,
+      previousBalance: finalPreviousBalance,
+      maintenanceCharges: maintenanceToCheck,
+      expenses: rentData.expenses || 0,
+      discountAmount: rentData.discountAmount || 0,
+    });
     const finalRemainingBalance = Math.max(0, finalTotalPayable - (rentData.totalPaid || 0));
 
     rentData.totalPayable = finalTotalPayable;
@@ -1760,7 +2272,13 @@ const getCurrentRent = async (req, res) => {
             rentData.totalPayable = (rentData.totalPayable || 0) + expenseDiff;
             rentData.remainingBalance = (rentData.remainingBalance || 0) + expenseDiff;
           } else {
-            rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
+            rentData.totalPayable = calculateTotalPayable({
+              baseRent: 0,
+              previousBalance: finalPreviousBalance,
+              maintenanceCharges: 0,
+              expenses: dynamicCurrentExpenses,
+              discountAmount: rentData.discountAmount || 0,
+            });
             rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
           }
         } else {
@@ -1769,7 +2287,13 @@ const getCurrentRent = async (req, res) => {
             rentData.totalPayable = Math.max(0, (rentData.totalPayable || 0) + expenseDiff);
             rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
           } else {
-            rentData.totalPayable = Math.max(0, dynamicCurrentExpenses + finalPreviousBalance);
+            rentData.totalPayable = calculateTotalPayable({
+              baseRent: 0,
+              previousBalance: finalPreviousBalance,
+              maintenanceCharges: 0,
+              expenses: dynamicCurrentExpenses,
+              discountAmount: rentData.discountAmount || 0,
+            });
             rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
           }
         }
@@ -1929,7 +2453,13 @@ const triggerPendingRentReminder = async (req, res) => {
 const getSharedFlatRentHistory = async (req, res) => {
   try {
     const user = req.user;
-    const { tenantId } = req.params;
+    let { tenantId, assignmentId } = req.params;
+
+    // 🆕 Resolve tenantId from assignmentId if only assignmentId provided
+    if (assignmentId && !tenantId) {
+      const resolved = await resolveFromAssignment(assignmentId);
+      tenantId = resolved.tenantId;
+    }
 
     if (!user) {
       return res.status(401).json(ApiResponse.error("Unauthorized"));
@@ -2028,6 +2558,7 @@ const getSharedFlatRentHistory = async (req, res) => {
 export const rentController = {
   ensureCurrentRentHttp,
   addPayment,
+  applyDiscount,
   generateNextMonthRent,
   getCurrentRent,
   getPaymentMethods,

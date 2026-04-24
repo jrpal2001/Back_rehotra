@@ -6,7 +6,7 @@ import { ownerCreateController } from '../../controllers/owner/ownerCreate.contr
 import { buildingController } from '../../controllers/building/building.controller.js';
 import { locationController } from "../../controllers/location.controller.js";
 import { locationController as stateCityController } from "../../controllers/statecity.controller.js";
-import { validateOwnerRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant, validateVerifyRehotraid, validateOwnerEditProfile } from '../../validation/ownerValidatior.validation.js';
+import { validateOwnerRegister, validateTenantRegister, validateSendOtp, validateVerifyOtp, validateCreateManager, validateCreateTenant, validateVerifyRehotraid, validateOwnerEditProfile } from '../../validation/ownerValidatior.validation.js';
 import { verifyJWT } from '../../Middlewares/AdminauthMiddlewares.js';
 import { upload } from '../../Middlewares/multerMiddleware.js';
 import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
@@ -17,10 +17,12 @@ import { download } from '../../controllers/download.controller.js';
 import { securityDepositController } from '../../controllers/securityDeposit.controller.js';
 // import { currencyController } from '../../controllers/currency.controller.js';
 
+import { assignmentController } from '../../controllers/assignment/assignment.controller.js';
 
 const router = express.Router();
 
 // ✅ Public Routes (No authentication required)
+router.post('/tenant/register', validateTenantRegister, tenantAuthController.tenantRegister);
 router.post('/owner/register', validateOwnerRegister, ownerAuthController.ownerRegister);
 // ✅ OTP Routes (Public - No authentication required)
 router.post('/send-otp', validateSendOtp, commonController.sendOtp);
@@ -94,16 +96,16 @@ router.get('/owner/buildings-with-managers', ownerAuthController.getOwnerBuildin
 router.get('/owner/building/:buildingId/floors-with-flats', buildingController.getBuildingFloorsWithFlats);
 router.get('/owner/flats-for-manager-assignment', ownerAuthController.getFlatsForManagerAssignment);
 router.post('/owner/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
-router.patch('/owner/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
-router.patch('/owner/unassign/:tenantId', commonController.unassignTenant);
+router.patch('/owner/flat/updateAssignedTenant/:assignmentId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
+router.patch('/owner/unassign/:assignmentId', commonController.unassignTenant);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
 router.patch('/owner/notifications/toggle', ownerAuthController.toggleOwnerNotification);
 router.get('/owner/my-tenants', ownerAuthController.getMyCreatedTenants);  // Get ONLY own created tenants
 
 // 💵 Security Deposit Routes
-router.get('/owner/tenant/:tenantId/security-deposit', securityDepositController.getSecurityDepositDetails);
-router.post('/owner/tenant/:tenantId/security-deposit/payment', upload.any(), securityDepositController.addSecurityDepositPayment);
+router.get('/owner/assignment/:assignmentId/security-deposit', securityDepositController.getSecurityDepositDetails);
+router.post('/owner/assignment/:assignmentId/security-deposit/payment', upload.any(), securityDepositController.addSecurityDepositPayment);
 
 // 💰 Owner Flat Expense Routes
 router.get('/owner/flat/service-types', commonController.getServiceTypes);
@@ -125,8 +127,8 @@ router.route('/manager/profile/:id').patch(upload.any(), uploadManagerDocsToS3, 
 router.post('/manager/createtenant', upload.any(), uploadManagerDocsToS3, validateCreateTenant, ownerCreateController.createTenant);
 router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
-router.patch('/manager/flat/updateAssignedTenant/:tenantId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
-router.patch('/manager/unassign/:tenantId', commonController.unassignTenant);
+router.patch('/manager/flat/updateAssignedTenant/:assignmentId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
+router.patch('/manager/unassign/:assignmentId', commonController.unassignTenant);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/manager/my-tenants', ownerAuthController.getMyCreatedTenants);  // Get ONLY own created tenants
 
@@ -140,39 +142,71 @@ router.get('/manager/flat/expense/:flatId', commonController.getFlatExpenses);
 router.patch('/manager/flat/expense/:expenseId', commonController.updateFlatExpense);
 router.delete('/manager/flat/expense/:expenseId', commonController.deleteFlatExpense);
 
-// Tenant Routes (Protected)
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
+router.get('/tenant/profile/:assignmentId', tenantAuthController.tenantProfile);
 router.route('/tenant/profile/:id').patch(upload.any(), uploadManagerDocsToS3, tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
 router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
-router.get("/tenant/:id", commonController.getTenantById);
-router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndManager);
+// 🆕 Assignment Routes
+router.get('/tenant/assignments', assignmentController.getMyAssignments);  // Tenant: list all assignments (Switch Flat)
+router.get('/tenant/assignment/:assignmentId', assignmentController.getAssignmentById);  // Tenant: assignment detail
+
+// 🆕 Assignment Acceptance Flow (Tenant)
+router.post('/tenant/assignment/:assignmentId/accept', assignmentController.acceptAssignment);  // Tenant: accept assignment
+router.post('/tenant/assignment/:assignmentId/reject', assignmentController.rejectAssignment);  // Tenant: reject assignment
+
+// 🆕 Pending Update View & Response (Tenant)
+router.get('/tenant/assignment/:assignmentId/pending-update', assignmentController.getPendingUpdate);  // Tenant: view pending update details
+router.post('/tenant/assignment/:assignmentId/respond-update', assignmentController.tenantRespondToUpdate);  // Tenant: accept/reject update
+
+// 🆕 Assignment Requests Lists (For Dashboard/Approval Views)
+router.get('/tenant/assignment-requests', assignmentController.getTenantPendingRequests); // View all pending for tenant
+router.get('/owner/assignment-requests', assignmentController.getOwnerManagerAssignmentRequests); // View all pending for owner
+router.get('/manager/assignment-requests', assignmentController.getOwnerManagerAssignmentRequests); // View all pending for manager
+
 router.get("/tenant/flat/current", tenantAuthController.getTenantCurrentFlat);
+router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndManager);
+router.get("/tenant/:id", commonController.getTenantById);
+
+// 🆕 Reassignment (Lease Renewal) Proposal (Owner/Manager)
+router.post('/owner/assignment/:assignmentId/propose-reassignment', assignmentController.proposeReassignment);
+router.post('/manager/assignment/:assignmentId/propose-reassignment', assignmentController.proposeReassignment);
+
+// 🆕 Condition Update Proposal (Owner/Manager) — replaces old direct-update
+router.put('/owner/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
+router.put('/manager/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
 
 
-// rent routes
 // 🏠 Ensure Current Rent
-router.post("/ensure/:tenantId", rentController.ensureCurrentRentHttp);
+router.post("/ensure/:tenantId", rentController.ensureCurrentRentHttp);                           // Legacy
+router.post("/ensure/assignment/:assignmentId", rentController.ensureCurrentRentHttp);           // 🆕 Assignment-only
 
 // 💰 Add Payment
-router.post("/payment/:tenantId", rentController.addPayment);
+router.post("/payment/:tenantId", rentController.addPayment);                                     // Legacy
+router.post("/payment/assignment/:assignmentId", rentController.addPayment);                     // 🆕 Assignment-only
+router.post("/rent/apply-discount/:rentId", rentController.applyDiscount);
 
 // 🔁 Generate Next Month Rent
-router.post("/generate-next/:tenantId", rentController.generateNextMonthRent);
+router.post("/generate-next/:tenantId", rentController.generateNextMonthRent);                   // Legacy
+router.post("/generate-next/assignment/:assignmentId", rentController.generateNextMonthRent);    // 🆕 Assignment-only
 
 // 📅 Get Current Rent
-router.get("/current/:tenantId", rentController.getCurrentRent);
+router.get("/current/:tenantId", rentController.getCurrentRent);                                  // Legacy
+router.get("/current/assignment/:assignmentId", rentController.getCurrentRent);                   // 🆕 Assignment-only
 
 // 📅 Backdate: Generate rent for a specific month (body: { month, year } or { date: "YYYY-MM-DD" })
-router.post("/rent/generate-by-month/:tenantId", rentController.generateRentByMonth);
+router.post("/rent/generate-by-month/:tenantId", rentController.generateRentByMonth);            // Legacy
+router.post("/rent/generate-by-month/assignment/:assignmentId", rentController.generateRentByMonth); // 🆕 Assignment-only
 
 // 📋 List rents by tenant (optional query: fromYear, fromMonth, toYear, toMonth)
-router.get("/rent/list-by-tenant/:tenantId", rentController.listRentsByTenant);
+router.get("/rent/list-by-tenant/:tenantId", rentController.listRentsByTenant);                   // Legacy
+router.get("/rent/list-by-assignment/:assignmentId", rentController.listRentsByTenant);           // 🆕 Assignment-only
 
 // 🧪 Test: Trigger Pending Rent Reminder (for testing)
 router.get("/test/trigger-rent-reminder", rentController.triggerPendingRentReminder);
 
 // 📋 Get Shared Flat Rent History (for bachelor roommates)
-router.get("/rent/shared-flat-history/:tenantId", rentController.getSharedFlatRentHistory);
+router.get("/rent/shared-flat-history/:tenantId", rentController.getSharedFlatRentHistory);       // Legacy
+router.get("/rent/shared-flat-history/assignment/:assignmentId", rentController.getSharedFlatRentHistory); // 🆕 Assignment-only
 
 // ==============================
 // 📍 LOCATION & NEARBY SERVICE PROVIDER ROUTES
@@ -207,11 +241,18 @@ router.get("/report/manager/rent-dashboard", reportController.managerrentdashboa
 router.get("/report/manager/rent-details/:buildingId", reportController.managertenantsrentdetails);
 router.get("/report/manager/all-buildings-rent-details", reportController.managerAllBuildingsRentDetails);  // NEW: Manager all buildings rent
 router.get("/report/tenant/rent-details", reportController.tenantsrentdetails);
+router.get("/report/tenant/rent-details/assignment/:assignmentId", reportController.tenantReportByAssignment); // NEW: Tenant report by assignment
 router.get("/report/tenant/agreement", reportController.tenantagreement);
+router.get("/report/tenant/agreement/assignment/:assignmentId", reportController.tenantAgreementByAssignment); // NEW: Tenant agreement by assignment
+router.get("/report/settlement/assignment/:assignmentId", reportController.getSettlementReportByAssignment); // NEW: Settlement report by assignment
+router.get("/report/settlement/flat/:flatId", reportController.getFlatSettlementHistory); // NEW: Flat settlement history
+router.get("/report/settlement/building/:buildingId", reportController.getBuildingSettlementHistory); // NEW: Building settlement history
 router.get("/my-service-providers", commonController.getMyServiceProviders);  // Owner/Manager/Tenant: created service providers
 
 router.get("/owner/late-payments", ownerAuthController.getLatePayments);
 router.get("/manager/late-payments", ownerAuthController.getLatePayments);
+router.get("/owner/discount-flats", ownerAuthController.getDiscountFlats);
+router.get("/manager/discount-flats", ownerAuthController.getDiscountFlats);
 router.get("/owner/on-time-payments", ownerAuthController.getOnTimePayments);
 router.get("/manager/on-time-payments", ownerAuthController.getOnTimePayments);
 router.get("/owner/last-month-balance", ownerAuthController.getLastMonthBalance);

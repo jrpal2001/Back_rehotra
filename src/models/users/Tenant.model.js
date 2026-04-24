@@ -37,7 +37,8 @@ const familyRelations = [
 
 const TenantSchema = new mongoose.Schema(
   {
-    // 🏢 Interlinks (optional during creation, can be assigned later)
+    // 🏢 Interlinks — DEPRECATED: Use Assignment model instead
+    // Kept for backward compatibility / migration reads
     owner: { type: mongoose.Schema.Types.ObjectId, ref: "Owner", default: null },
     manager: { type: mongoose.Schema.Types.ObjectId, ref: "Manager", default: null },
     building: { type: mongoose.Schema.Types.ObjectId, ref: "Building", default: null },
@@ -47,7 +48,7 @@ const TenantSchema = new mongoose.Schema(
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     createdByRole: { type: String, enum: ["Owner", "Manager"], default: null },
 
-    // 🏷️ Tenant type (Primary = first tenant, Roommate = added via bachelor sharing)
+    // 🏷️ Tenant type — DEPRECATED: Now tracked per Assignment
     tenantType: {
       type: String,
       enum: ["Primary", "Roommate"],
@@ -81,13 +82,14 @@ const TenantSchema = new mongoose.Schema(
       phone: { type: String, trim: true },
     },
 
-    // 💰 Rent & Lease Info (set only when assigned to flat)
+    // ─── DEPRECATED FIELDS (now live on Assignment model) ───
+    // Kept for backward compatibility during migration phase.
+    // DO NOT rely on these for new logic — use Assignment instead.
     rentAmount: { type: Number },
     leaseStart: { type: Date },
     leaseEnd: { type: Date },
     rentDueDay: { type: Number },
 
-    // 💵 Security Deposit (auto from Flat when assigned)
     securityDeposit: {
       totalDeposit: { type: Number },
       paidDeposit: { type: Number, default: 0 },
@@ -100,17 +102,14 @@ const TenantSchema = new mongoose.Schema(
       payments: [{ type: mongoose.Schema.Types.ObjectId, ref: "SecurityDepositPayment" }],
     },
 
-    // 🧾 Rent Payment Tracking
     rentHistory: [{ type: mongoose.Schema.Types.ObjectId, ref: "Rent" }],
 
-    // 🚘 Parking Info (set when assigned to flat)
     parking: {
       car: { type: Boolean },
       bike: { type: Boolean },
       auto: { type: Boolean },
     },
 
-    // 🏠 Stay Info (set when assigned to flat)
     totalMembers: { type: Number },
     petsAllowed: { type: Boolean },
     foodPreference: {
@@ -118,8 +117,7 @@ const TenantSchema = new mongoose.Schema(
       enum: ["No Preference", "Vegetarian", "Non-Vegetarian", "Vegan"],
     },
 
-    // ⚙️ Status (set when assigned to flat)
-    isActiveTenant: { type: Boolean, default: false }, // false until assigned to flat
+    isActiveTenant: { type: Boolean, default: false },
     rentStatus: {
       type: String,
       enum: ["Pending", "Paid", "Partially Paid", "Overdue", "Late Paid"],
@@ -128,15 +126,15 @@ const TenantSchema = new mongoose.Schema(
     conditions: {
       rentIncreaseAfterMonths: { type: Number },
       rentIncreaseType: { type: String, enum: ["Flat", "Percent"] },
-      rentIncreaseValue: { type: Number }, // e.g., 500 or 5%
+      rentIncreaseValue: { type: Number },
       paymentMode: { type: String, enum: ["Prepaid", "Postpaid"] },
-      paidDateForEveryMonth: { type: Number, min: 1, max: 31, default: 5 }, // Day of month when rent is due
-      securityDepositAmount: { type: Number }, // Security deposit amount (from flat)
-      securityDepositDate: { type: Date }, // Date when security deposit was paid
+      paidDateForEveryMonth: { type: Number, min: 1, max: 31, default: 5 },
+      securityDepositAmount: { type: Number },
+      securityDepositDate: { type: Date },
       moveInDate: { type: Date },
       rentStartDate: { type: Date },
       leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
-      lastIncreaseDate: { type: Date }, // track last rent hike date
+      lastIncreaseDate: { type: Date },
       agreement: String,
     },
 
@@ -149,44 +147,26 @@ const TenantSchema = new mongoose.Schema(
         increasedOn: { type: Date, default: Date.now },
       },
     ],
-
+    // ─── END DEPRECATED FIELDS ───
   },
-
 
   { timestamps: true }
 );
 
-// 🧠 Pre-save hook: auto-fetch deposit from Flat and calculate remaining
+// 🧠 Pre-save: Recalculate security deposit remaining (backward compat)
 TenantSchema.pre("save", async function (next) {
   try {
-    if (this.isNew || this.isModified("flat")) {
-      const Flat = mongoose.model("Flat");
-      const flatRecord = await Flat.findById(this.flat);
-      if (flatRecord) {
-        this.securityDeposit.totalDeposit = flatRecord.securityDeposit || 0;
-      }
+    if (this.securityDeposit) {
+      this.securityDeposit.remainingDeposit = Math.max(
+        0,
+        (this.securityDeposit.totalDeposit || 0) -
+        (this.securityDeposit.paidDeposit || 0)
+      );
     }
-
-    // Always recalc remaining
-    this.securityDeposit.remainingDeposit = Math.max(
-      0,
-      (this.securityDeposit.totalDeposit || 0) -
-      (this.securityDeposit.paidDeposit || 0)
-    );
-
     next();
   } catch (error) {
     next(error);
   }
 });
-
-// 🧠 Auto update rent status based on latest rent record
-TenantSchema.methods.updateRentStatus = async function () {
-  const Rent = mongoose.model("Rent");
-  const latestRent = await Rent.findOne({ tenant: this._id }).sort({ createdAt: -1 });
-  if (!latestRent) return;
-  this.rentStatus = latestRent.paymentStatus || "Pending";
-  await this.save();
-};
 
 export const Tenant = User.discriminator("Tenant", TenantSchema);

@@ -50,9 +50,8 @@ const createManager = asyncHandler(async (req, res) => {
     gender,
     dateOfBirth,
     religion,
-    // rehotraID, - now generated from aadharCard + role
+    // rehotraID, - now generated from phone + role
     bankDetails,
-    aadharCard,
     role,
     profilePhoto, // Optional - can also come via file upload
   } = req.validatedBody || req.body;
@@ -64,9 +63,9 @@ const createManager = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Full name and phone number are required");
   }
 
-  // ✅ Validate aadharCard and role are provided
-  if (!aadharCard || !role) {
-    throw new ApiError(400, "Aadhar card and role are required");
+  // ✅ Validate role is provided
+  if (!role) {
+    throw new ApiError(400, "Role is required");
   }
 
   // ✅ Normalize role
@@ -76,10 +75,10 @@ const createManager = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid role. Must be Owner, Manager, or Tenant");
   }
 
-  // ✅ Check if Aadhaar + Role already exists
+  // ✅ Check if Phone + Role already exists
   let rehotraID;
   const existingRehotra = await Rehotraid.findOne({
-    aaddharCard: aadharCard,
+    phonenumber: phone,
     role: mappedRole,
   });
 
@@ -89,14 +88,15 @@ const createManager = asyncHandler(async (req, res) => {
   } else {
     // Generate new Rehotra ID
     const totalUsers = await Rehotraid.countDocuments();
-    const last4 = aadharCard.slice(-4);
-    rehotraID = `${last4}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
+    // Use indices 2, 4, 6, 8 (0-indexed) from phone: format "9876543210" -> "6420"
+    const phoneSegment = `${phone[2] || '0'}${phone[4] || '0'}${phone[6] || '0'}${phone[8] || '0'}`;
+    rehotraID = `${phoneSegment}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
 
     // Save new record
     await Rehotraid.create({
       rehotraidId: rehotraID,
       role: mappedRole,
-      aaddharCard: aadharCard,
+      phonenumber: phone,
       createdBy: user._id,
     });
   }
@@ -341,15 +341,14 @@ const createTenant = asyncHandler(async (req, res) => {
     owner,
     manager,
     bankDetails,
-    aadharCard,
     role
   } = mergedBody;
 
   const user = req.user;
 
-  // ✅ Validate aadharCard and role are provided
-  if (!aadharCard || !role) {
-    throw new ApiError(400, "Aadhar card and role are required");
+  // ✅ Validate role is provided
+  if (!role) {
+    throw new ApiError(400, "Role is required");
   }
 
   // ✅ Normalize role
@@ -359,10 +358,10 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid role. Must be Owner, Manager, or Tenant");
   }
 
-  // ✅ Check if Aadhaar + Role already exists
+  // ✅ Check if Phone + Role already exists
   let rehotraID;
   const existingRehotra = await Rehotraid.findOne({
-    aaddharCard: aadharCard,
+    phonenumber: phone,
     role: mappedRole,
   });
 
@@ -372,14 +371,15 @@ const createTenant = asyncHandler(async (req, res) => {
   } else {
     // Generate new Rehotra ID
     const totalUsers = await Rehotraid.countDocuments();
-    const last4 = aadharCard.slice(-4);
-    rehotraID = `${last4}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
+    // Use indices 2, 4, 6, 8 (0-indexed) from phone: format "9876543210" -> "6420"
+    const phoneSegment = `${phone[2] || '0'}${phone[4] || '0'}${phone[6] || '0'}${phone[8] || '0'}`;
+    rehotraID = `${phoneSegment}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
 
     // Save new record
     await Rehotraid.create({
       rehotraidId: rehotraID,
       role: mappedRole,
-      aaddharCard: aadharCard,
+      phonenumber: phone,
       createdBy: user._id,
     });
   }
@@ -437,12 +437,8 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Full name and phone number are required");
   }
 
-  // ✅ Validate familyDetails if maritalStatus is "Family"
-  if (maritalStatus === "Family") {
-    if (!familyDetails || !Array.isArray(familyDetails) || familyDetails.length === 0) {
-      throw new ApiError(400, "Family details are required when marital status is Family");
-    }
-
+  // ✅ Validate familyDetails if provided (for both Bachelor and Family)
+  if (familyDetails && Array.isArray(familyDetails) && familyDetails.length > 0) {
     // Validate totalMembers = 1 (tenant) + family members
     const expectedTotalMembers = 1 + familyDetails.length;
     if (totalMembers && totalMembers !== expectedTotalMembers) {
@@ -451,6 +447,12 @@ const createTenant = asyncHandler(async (req, res) => {
         `Total members mismatch. Expected ${expectedTotalMembers} (1 tenant + ${familyDetails.length} family members), but got ${totalMembers}`
       );
     }
+    // Auto-set totalMembers if not provided
+    if (!totalMembers) {
+      totalMembers = expectedTotalMembers;
+    }
+  } else if (maritalStatus === "Family") {
+    throw new ApiError(400, "Family details are required when marital status is Family");
   }
 
   const existingTenant = await Tenant.findOne({ phone });
@@ -514,12 +516,12 @@ const createTenant = asyncHandler(async (req, res) => {
     ...(leaseEnd && { leaseEnd }),
     ...(rehotraID && { rehotraID: rehotraID.trim() }),
     ...(maritalStatus && { maritalStatus }),
-    // Only save familyDetails if maritalStatus is "Family"
-    ...(maritalStatus === "Family" && familyDetails && { familyDetails }),
-    // For bachelors, totalMembers should be 1; for Family, use provided value
-    ...(maritalStatus === "Bachelor"
-      ? { totalMembers: 1 }
-      : (totalMembers && { totalMembers })),
+    // Save familyDetails for both Bachelor and Family tenants
+    ...(familyDetails && Array.isArray(familyDetails) && familyDetails.length > 0 && { familyDetails }),
+    // totalMembers = 1 (self) + family members (if any)
+    totalMembers: (familyDetails && Array.isArray(familyDetails) && familyDetails.length > 0)
+      ? 1 + familyDetails.length
+      : (totalMembers || 1),
     ...(bankDetails && { bankDetails }),
     // 📝 Track who created this tenant
     createdBy: req.user._id,

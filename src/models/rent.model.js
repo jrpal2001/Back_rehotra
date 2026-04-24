@@ -11,6 +11,9 @@ const rentSchema = new Schema(
     owner: { type: Schema.Types.ObjectId, ref: "Owner", required: true },
     manager: { type: Schema.Types.ObjectId, ref: "Manager", default: null },
 
+    // 🔗 Assignment (source of truth for tenant-flat relationship)
+    assignment: { type: Schema.Types.ObjectId, ref: "Assignment", default: null },
+
     // 📋 Denormalized fields (snapshot at creation time for historical accuracy)
     flatNumber: { type: String, default: null },
     buildingName: { type: String, default: null },
@@ -33,7 +36,9 @@ const rentSchema = new Schema(
     previousBalance: { type: Number, default: 0 },
     maintenanceCharges: { type: Number, default: 0 }, // From Flat.maintenanceCharges (separate)
     expenses: { type: Number, default: 0 }, // Only from FlatExpense with addEveryMonth: true
-    totalPayable: { type: Number, default: 0 }, // baseRent + previousBalance + maintenanceCharges + expenses
+    discountAmount: { type: Number, default: 0, min: 0 }, // Manual monthly discount
+    lateFeeAmount: { type: Number, default: 0 }, // Total late fees accumulated THIS month
+    totalPayable: { type: Number, default: 0 }, // baseRent + previousBalance + maintenanceCharges + expenses + lateFeeAmount - discount
 
     // 📅 Payment tracking
     totalPaid: { type: Number, default: 0 },
@@ -55,6 +60,7 @@ const rentSchema = new Schema(
     rentDueDate: { type: Date, required: true },
     lastPaymentDate: { type: Date, default: null },
     delayDays: { type: Number, default: 0 },
+    nextLateFeeDate: { type: Date, default: null }, // When the cron should apply the next fee
 
     // 🧾 Notes
     remarks: { type: String, trim: true },
@@ -76,8 +82,16 @@ rentSchema.index({ status: 1 }); // For filtering active rents
 //
 rentSchema.pre("save", function (next) {
   try {
-    // Calculate total payable (base + previous + maintenanceCharges + expenses)
-    this.totalPayable = this.baseRent + this.previousBalance + (this.maintenanceCharges || 0) + this.expenses;
+    // Calculate total payable (base + previous + maintenanceCharges + expenses + lateFeeAmount - discount)
+    this.totalPayable = Math.max(
+      0,
+      this.baseRent +
+      this.previousBalance +
+      (this.maintenanceCharges || 0) +
+      this.expenses +
+      (this.lateFeeAmount || 0) -
+      (this.discountAmount || 0)
+    );
 
     // Remaining balance logic
     this.remainingBalance = Math.max(0, this.totalPayable - this.totalPaid);

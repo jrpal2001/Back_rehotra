@@ -1,4 +1,4 @@
-name: Deploy Rehotra Backend
+name: Deploy to EC2
 
 on:
   push:
@@ -10,42 +10,37 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v3
 
       - name: Deploy to EC2 via SSH
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@v1.0.0
         with:
           host: ${{ secrets.EC2_HOST }}
-          username: ubuntu
-          key: ${{ secrets.EC2_KEY }}
-          port: 22
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
           script: |
-            set -e
+            # Go to home
+            cd /home/ubuntu
 
-            echo "🚀 Starting Deployment..."
+            # Clone repo if not exists
+            if [ ! -d "app" ]; then
+              git clone https://github.com/jrpal2001/phase-2-rehotra.git app
+            fi
 
-            cd /home/ubuntu/Rehotra-Backend
+            # Go into project
+            cd app
 
-            echo "📥 Fetching latest code from GitHub"
-            git fetch origin
+            # Pull latest code
+            git pull origin main
 
-            echo "🔄 Resetting to latest main branch"
-            git reset --hard origin/main
+            # Install dependencies
+            npm install
 
-            echo "🧹 Cleaning untracked files"
-            git clean -fd
+            # Restart or start app safely
+            pm2 describe rehotra-second-phase-backend > /dev/null \
+              && pm2 restart rehotra-second-phase-backend \
+              || pm2 start server.js --name rehotra-second-phase-backend
 
-            echo "🔐 Creating .env file"
-            printf "%s\n" "${{ secrets.ENV_FILE }}" > .env
-
-            echo "📦 Installing dependencies"
-            npm install --production
-
-            echo "♻️ Restarting backend with PM2"
-            pm2 restart rehotra-backend || pm2 start server.js --name rehotra-backend
-
-            echo "💾 Saving PM2 process list"
+            # Save PM2 process (auto restart on reboot)
             pm2 save
-
-            echo "✅ Deployment completed successfully!"

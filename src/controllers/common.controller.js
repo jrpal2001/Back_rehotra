@@ -16,8 +16,9 @@ import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
+import Assignment from "../models/Assignment.model.js";
 import moment from "moment-timezone";
-import { notifyNewTenantAdded } from "../services/notification.service.js";
+import { notifyNewTenantAdded, notifyAssignmentPending } from "../services/notification.service.js";
 import { authService } from "../services/auth.service.js";
 import { makePeriod } from "./rent.controller.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
@@ -91,11 +92,11 @@ const sendOtp = asyncHandler(async (req, res) => {
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
       });
     } catch (smsError) {
-    console.error("SMS sending failed:", smsError);
-    return res
-      .status(500)
-      .json(ApiResponse.error("Failed to send OTP SMS"));
-  }
+      console.error("SMS sending failed:", smsError);
+      return res
+        .status(500)
+        .json(ApiResponse.error("Failed to send OTP SMS"));
+    }
 
     return res.json(ApiResponse.success(
       { phone: normalizedPhone, role: normalizedRole },
@@ -142,7 +143,7 @@ const createTenant = asyncHandler(async (req, res) => {
  */
 const createRehotraid = asyncHandler(async (req, res) => {
   try {
-    const { aadharCard, role } = req.body;
+    const { phone, role } = req.body;
     const user = req.user;
 
     if (!user) {
@@ -151,17 +152,17 @@ const createRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Unauthorized. Please log in first."));
     }
 
-    const allowedCreators = ["Owner", "Manager"];
+    const allowedCreators = ["Owner", "Manager", "Tenant"];
     if (!allowedCreators.includes(user.role)) {
       return res
         .status(403)
         .json(ApiResponse.error("Access denied. Only owners or managers can create Rehotra IDs."));
     }
 
-    if (!aadharCard || !role) {
+    if (!phone || !role) {
       return res
         .status(400)
-        .json(ApiResponse.error("Aadhar card and role are required."));
+        .json(ApiResponse.error("Phone number and role are required."));
     }
 
     const normalizedRole = role.toLowerCase();
@@ -176,7 +177,7 @@ const createRehotraid = asyncHandler(async (req, res) => {
     }
 
     const existingRehotra = await Rehotraid.findOne({
-      aaddharCard: aadharCard,
+      phonenumber: phone,
       role: mappedRole,
     }).lean();
 
@@ -191,26 +192,27 @@ const createRehotraid = asyncHandler(async (req, res) => {
       return res
         .status(200)
         .json(ApiResponse.success(
-          { ...existingRehotra, isAadharUsed: true },
-          "Existing Rehotra ID already exists for this Aadhaar & role."
+          { ...existingRehotra, isPhoneUsed: true },
+          "Existing Rehotra ID already exists for this phone number & role."
         ));
     }
 
     const totalUsers = await Rehotraid.countDocuments();
-    const last4 = aadharCard.slice(-4);
-    const rehotraidId = `${last4}R${mappedRole[0]}${(totalUsers + 1)
+    // Use indices 2, 4, 6, 8 (0-indexed) from phone: format "9876543210" -> "6420"
+    const phoneSegment = `${phone[2] || '0'}${phone[4] || '0'}${phone[6] || '0'}${phone[8] || '0'}`;
+    const rehotraidId = `${phoneSegment}R${mappedRole[0]}${(totalUsers + 1)
       .toString()
       .padStart(3, "0")}`;
 
     const newRehotraid = await Rehotraid.create({
       rehotraidId,
       role: mappedRole,
-      aaddharCard: aadharCard,
+      phonenumber: phone,
     });
 
     const responseData = {
       ...(newRehotraid.toObject ? newRehotraid.toObject() : newRehotraid),
-      isAadharUsed: false,
+      isPhoneUsed: false,
     };
 
     return res
@@ -712,24 +714,20 @@ const getTenantById = asyncHandler(async (req, res) => {
     ============================================================ */
     let familyDetailsProvided = false;
 
-    if (tenant.maritalStatus === "Family") {
+    if (Array.isArray(tenant.familyDetails) && tenant.familyDetails.length > 0) {
+      // Both Bachelor and Family tenants can have family members
+      familyDetailsProvided = tenant.familyDetails.every((member) => member.name && member.relation);
+    } else if (tenant.maritalStatus === "Family") {
       // Family tenants MUST provide details
-      familyDetailsProvided =
-        Array.isArray(tenant.familyDetails) &&
-        tenant.familyDetails.length > 0 &&
-        tenant.familyDetails.every((member) => member.name && member.relation);
+      familyDetailsProvided = false;
     } else {
-      // Bachelor tenants should not be required
+      // Bachelor without family members - no requirement
       familyDetailsProvided = true;
     }
 
-    // 🛠️ FIX 1: Recalculate Total Members if Family
-    if (tenant.maritalStatus === "Family") {
-      const familyCount = Array.isArray(tenant.familyDetails) ? tenant.familyDetails.length : 0;
-      tenant.totalMembers = familyCount + 1; // +1 for the tenant themselves
-    } else {
-      tenant.totalMembers = 1; // Bachelor
-    }
+    // 🛠️ FIX 1: Recalculate Total Members for all tenants
+    const familyCount = Array.isArray(tenant.familyDetails) ? tenant.familyDetails.length : 0;
+    tenant.totalMembers = familyCount + 1; // +1 for the tenant themselves
 
     // 🛠️ FIX 2: Reset Rent/Security details if Unassigned
     if (!tenant.isActiveTenant) {
@@ -803,16 +801,14 @@ const assignTenant = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Tenant maritalStatus is required (Bachelor or Family) before assignment."));
     }
 
-    // Family validation
-    if (tenant.maritalStatus === "Family") {
-      if (!tenant.familyDetails || tenant.familyDetails.length === 0) {
-        return res.status(400).json(ApiResponse.error("Family details are required for Family tenants before assignment."));
-      }
-
+    // Family details validation (for both Bachelor and Family tenants)
+    if (tenant.familyDetails && tenant.familyDetails.length > 0) {
       const expectedTotalMembers = 1 + tenant.familyDetails.length;
       if (tenant.totalMembers && tenant.totalMembers !== expectedTotalMembers) {
         return res.status(400).json(ApiResponse.error(`Total members mismatch. Tenant has ${tenant.familyDetails.length} family members, expected total: ${expectedTotalMembers}, but got: ${tenant.totalMembers}`));
       }
+    } else if (tenant.maritalStatus === "Family") {
+      return res.status(400).json(ApiResponse.error("Family details are required for Family tenants before assignment."));
     }
 
     // ==============================
@@ -876,22 +872,23 @@ const assignTenant = asyncHandler(async (req, res) => {
     const prefs = flat.preferences || {};
     const allowsBachelorShare = prefs?.maritalStatus?.Bachelor === true;
     const allowsFamily = prefs?.maritalStatus?.Family === true;
-    const enforceMaritalRules = allowsBachelorShare || allowsFamily;
 
-    if (enforceMaritalRules) {
-      if (tenant.maritalStatus === "Bachelor" && !allowsBachelorShare) {
-        return res.status(400).json(ApiResponse.error("Bachelors are not allowed for this flat as per preferences."));
-      }
-      if (tenant.maritalStatus === "Family" && !allowsFamily) {
-        return res.status(400).json(ApiResponse.error("Family tenants are not allowed for this flat as per preferences."));
-      }
-    }
+    // const enforceMaritalRules = allowsBachelorShare || allowsFamily;
+
+    // if (enforceMaritalRules) {
+    //   if (tenant.maritalStatus === "Bachelor" && !allowsBachelorShare) {
+    //     return res.status(400).json(ApiResponse.error("Bachelors are not allowed for this flat as per preferences."));
+    //   }
+    //   if (tenant.maritalStatus === "Family" && !allowsFamily) {
+    //     return res.status(400).json(ApiResponse.error("Family tenants are not allowed for this flat as per preferences."));
+    //   }
+    // }
 
     const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select("maritalStatus totalMembers");
     const currentMembers = activeTenants.reduce((sum, t) => sum + (Number(t.totalMembers) || 1), 0);
     let incomingMembers = Number(conditions?.totalMembers) || 1;
-    // 🛠️ FIX: Use actual family size if Family tenant
-    if (tenant.maritalStatus === "Family" && Array.isArray(tenant.familyDetails)) {
+    // 🛠️ FIX: Use actual family size for BOTH Bachelor and Family tenants
+    if (Array.isArray(tenant.familyDetails) && tenant.familyDetails.length > 0) {
       incomingMembers = tenant.familyDetails.length + 1;
     }
     const newTotalMembers = currentMembers + incomingMembers;
@@ -911,10 +908,9 @@ const assignTenant = asyncHandler(async (req, res) => {
       }
     } else {
       // Empty flat - allow any valid assignment
-      if (tenant.maritalStatus === "Family") {
-        if (incomingMembers > flat.membersAllowed) {
-          return res.status(400).json(ApiResponse.error(`Members allowed exceeded. Capacity: ${flat.membersAllowed}, requested: ${incomingMembers}`));
-        }
+      // Check member capacity for any tenant with family members
+      if (incomingMembers > flat.membersAllowed) {
+        return res.status(400).json(ApiResponse.error(`Members allowed exceeded. Capacity: ${flat.membersAllowed}, requested: ${incomingMembers}`));
       }
       // ✅ FIX: Single bachelor can always be assigned to an empty flat
       // The allowsBachelorShare preference is ONLY for allowing MULTIPLE bachelors to share
@@ -940,6 +936,96 @@ const assignTenant = asyncHandler(async (req, res) => {
       $addToSet: { tenants: tenant._id }
     });
 
+    // ==============================
+    // 🆕 Create Assignment Record with "Pending Acceptance" (Source of Truth)
+    // Tenant must accept before assignment goes Active
+    // ==============================
+    const paymentMode = conditions?.paymentMode || "Postpaid";
+    const paidDateForEveryMonth = conditions?.paidDateForEveryMonth || 5;
+
+    const depositTotal = finalSecurityDeposit || 0;
+    const depositPaid = Number(conditions?.securityDepositPaid) || 0;
+    const depositRemaining = Math.max(0, depositTotal - depositPaid);
+    let depositStatus = "Pending";
+    if (depositPaid >= depositTotal) depositStatus = "Paid";
+    else if (depositPaid > 0) depositStatus = "Partially Paid";
+
+    const rentStartDateForDueDay = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
+
+    const assignment = await Assignment.create({
+      tenant: tenant._id,
+      flat: flatId,
+      building: buildingId,
+      owner: flat.owner,
+      manager: flat.manager || null,
+      createdBy: user._id,
+      createdByRole: user.role,
+      tenantType: "Primary",
+      status: "Pending Acceptance",  // 🆕 Not Active until tenant accepts
+      rentAmount: finalRentAmount,
+      leaseStart: conditions?.rentStartDate || new Date(),
+      leaseEnd: conditions?.leaseEnd || leaseEnd || null,
+      rentDueDay: conditions?.rentDueDay || rentStartDateForDueDay.getDate(),
+      securityDeposit: {
+        totalDeposit: depositTotal,
+        paidDeposit: depositPaid,
+        remainingDeposit: depositRemaining,
+        paymentStatus: depositStatus,
+        payments: [],
+      },
+      parking: {
+        car: parking?.car || false,
+        bike: parking?.bike || false,
+        auto: parking?.auto || false,
+      },
+      totalMembers: conditions?.totalMembers || 1,
+      petsAllowed: conditions?.petsAllowed || false,
+      foodPreference: conditions?.foodPreference || "No Preference",
+      rentStatus: "Pending",
+      conditions: {
+        rentIncreaseAfterMonths: conditions?.rentIncreaseAfterMonths || 12,
+        rentIncreaseType: conditions?.rentIncreaseType || "Percent",
+        rentIncreaseValue: conditions?.rentIncreaseValue || 0,
+        paymentMode,
+        paidDateForEveryMonth,
+        securityDepositAmount: finalSecurityDeposit,
+        securityDepositDate: conditions?.securityDepositDate || null,
+        moveInDate: conditions?.moveInDate || new Date(),
+        rentStartDate: conditions?.rentStartDate || new Date(),
+        leaseType: conditions?.leaseType || "Until Tenant Leaves",
+        lastIncreaseDate: null,
+        agreement: agreementUrl ?? null,
+        lateFee: {
+          enabled: conditions?.lateFee?.enabled || false,
+          frequency: conditions?.lateFee?.frequency || "Weekly",
+          type: conditions?.lateFee?.type || "Flat",
+          value: Number(conditions?.lateFee?.value) || 0,
+        },
+      },
+      rentIncreaseHistory: [],
+      rentHistory: [],
+    });
+
+    // ==============================
+    // 🔒 Lock Flat (prevent double-booking) but do NOT activate tenant yet
+    // ==============================
+    flat.isAvailable = false;
+    if (tenant.maritalStatus === "Bachelor" && flat.membersAllowed > 1) {
+      flat.hasVacancy = newTotalMembers < flat.membersAllowed;
+    } else {
+      flat.hasVacancy = false;
+    }
+    flat.tolet = false;
+    flat.flatImage = [];
+    flat.toletSince = null;
+    // Do NOT set flat.tenant yet — only after tenant accepts
+    await flat.save();
+
+    await building.updateFlatStats();
+
+    // ==============================
+    // 🔄 Backward Compat: Update Tenant deprecated fields (partial — not activated)
+    // ==============================
     tenant.building = buildingId;
     tenant.flat = flatId;
     tenant.owner = flat.owner;
@@ -947,10 +1033,6 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.rentAmount = finalRentAmount;
     tenant.leaseStart = conditions?.rentStartDate || new Date();
     tenant.leaseEnd = conditions?.leaseEnd || leaseEnd || null;
-
-    // Derive rentDueDay from rentStartDate (day of the month)
-    // e.g., if rentStartDate is Dec 25, rentDueDay = 25
-    const rentStartDateForDueDay = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
     tenant.rentDueDay = conditions?.rentDueDay || rentStartDateForDueDay.getDate();
 
     tenant.parking = {
@@ -963,8 +1045,6 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.petsAllowed = conditions?.petsAllowed || false;
     tenant.foodPreference = conditions?.foodPreference || "No Preference";
 
-    const paymentMode = conditions?.paymentMode || "Postpaid";
-    const paidDateForEveryMonth = conditions?.paidDateForEveryMonth || 5; // Default to 5th of month
     tenant.conditions = {
       rentIncreaseAfterMonths: conditions?.rentIncreaseAfterMonths || 12,
       rentIncreaseType: conditions?.rentIncreaseType || "Percent",
@@ -977,22 +1057,14 @@ const assignTenant = asyncHandler(async (req, res) => {
       rentStartDate: conditions?.rentStartDate || new Date(),
       leaseType: conditions?.leaseType || "Until Tenant Leaves",
       lastIncreaseDate: null,
-      // ✅ Only new upload; never carry over old agreement (e.g. after unassign → re-assign)
       agreement: agreementUrl ?? null,
+      lateFee: {
+        enabled: conditions?.lateFee?.enabled || false,
+        frequency: conditions?.lateFee?.frequency || "Weekly",
+        type: conditions?.lateFee?.type || "Flat",
+        value: Number(conditions?.lateFee?.value) || 0,
+      },
     };
-
-    // Initialize security deposit based on payment at assignment time
-    // conditions.securityDepositPaid = amount paid at assignment (can be 0, partial, or full)
-    const depositTotal = finalSecurityDeposit || 0;
-    const depositPaid = Number(conditions?.securityDepositPaid) || 0;
-    const depositRemaining = Math.max(0, depositTotal - depositPaid);
-
-    let depositStatus = "Pending";
-    if (depositPaid >= depositTotal) {
-      depositStatus = "Paid";
-    } else if (depositPaid > 0) {
-      depositStatus = "Partially Paid";
-    }
 
     tenant.securityDeposit = {
       totalDeposit: depositTotal,
@@ -1002,85 +1074,19 @@ const assignTenant = asyncHandler(async (req, res) => {
       payments: [],
     };
 
-    tenant.isActiveTenant = true;
+    // 🆕 Do NOT set tenant.isActiveTenant = true yet — only after acceptance
+    // tenant.isActiveTenant remains false
     tenant.rentStatus = "Pending";
-
     await tenant.save();
 
-    // Mark flat as occupied
-    // isAvailable = false when ANY tenant is assigned (for other APIs)
-    // hasVacancy = true if Bachelor tenant AND more members can be added
-    flat.isAvailable = false;
-
-    if (tenant.maritalStatus === "Bachelor" && flat.membersAllowed > 1) {
-      flat.hasVacancy = newTotalMembers < flat.membersAllowed;
-    } else {
-      flat.hasVacancy = false;
-    }
-
-    // 🔥 Clear flatImage and tolet when tenant is assigned
-    flat.tolet = false;
-    flat.flatImage = [];
-    flat.toletSince = null;
-
-    flat.tenant = tenant._id;
-    await flat.save();
-
-    await building.updateFlatStats();
-
-    // ==============================
-    // 📅 Auto-generate first rent record (using makePeriod for consistency)
-    // ==============================
-
-    // Create a temporary tenant object with conditions for makePeriod
-    const tempTenantForPeriod = {
-      conditions: {
-        rentStartDate: conditions?.rentStartDate || new Date(),
-        paymentMode: paymentMode,
-        paidDateForEveryMonth: paidDateForEveryMonth // ✅ Fix: Pass custom due date
-      },
-      leaseStart: conditions?.rentStartDate || new Date(),
-    };
-
-    // ✅ Use makePeriod to calculate first rent period
-    // Pass current date (or rentStartDate) as baseDate - makePeriod will handle it correctly
-    // For the first period, we want to calculate based on rentStartDate
-    const rentStartDateForPeriod = conditions?.rentStartDate ? new Date(conditions.rentStartDate) : new Date();
-    const firstPeriod = makePeriod(tempTenantForPeriod, rentStartDateForPeriod);
-
-    const firstRent = await Rent.create({
-      tenant: tenant._id,
-      flat: flatId,
-      building: buildingId,
-      owner: flat.owner,
-      manager: flat.manager || null,
-      month: firstPeriod.month,
-      year: firstPeriod.year,
-      rentStartDate: firstPeriod.rentStartDate,
-      rentEndDate: firstPeriod.rentEndDate,
-      rentDueDate: firstPeriod.rentDueDate,
-      baseRent: finalRentAmount,
-      maintenanceCharges: finalMaintenanceCharges,
-      previousBalance: 0,
-      expenses: 0,
-      totalPaid: 0,
-      totalPayable: finalRentAmount + finalMaintenanceCharges,
-      remainingBalance: finalRentAmount + finalMaintenanceCharges,
-      paymentStatus: "Pending"
-    });
-
-    // ==============================
-    // ✅ FIXED RESPONSE BLOCK
-    // ==============================
-
-    // 📱 Send push notification for new tenant added
+    // 📱 Send notification to tenant for acceptance
     try {
-      await notifyNewTenantAdded(
-        flat.owner,
-        flat.manager || null,
-        tenant.fullName,
-        flat.flatNumber
-      );
+      const ownerDoc = await Owner.findById(flat.owner).select("fullName").lean();
+      await notifyAssignmentPending(tenant._id, {
+        flatNumber: flat.flatNumber,
+        buildingName: building.buildingName,
+        ownerName: ownerDoc?.fullName || "Owner",
+      });
     } catch (notifyErr) {
       console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
     }
@@ -1091,20 +1097,15 @@ const assignTenant = asyncHandler(async (req, res) => {
           tenantId: tenant._id,
           flatId: flat._id,
           buildingId: building._id,
+          assignmentId: assignment._id,
+          assignmentStatus: "Pending Acceptance",  // 🆕 Let frontend know
           rentAmount: finalRentAmount,
           securityDeposit: finalSecurityDeposit,
           maintenanceCharges: finalMaintenanceCharges,
           rentNegotiated: flat.rentNegotiable,
-          firstRent: {
-            rentId: firstRent._id,
-            month: firstRent.month,
-            year: firstRent.year,
-            dueDate: firstPeriod.rentDueDate,
-            paymentMode: paymentMode
-          },
           conditions
         },
-        "Tenant assigned successfully",
+        "Tenant assignment created. Waiting for tenant acceptance.",
         null
       )
     );
@@ -1115,11 +1116,11 @@ const assignTenant = asyncHandler(async (req, res) => {
   }
 });
 
-// Update assigned tenant details
+// Update assigned tenant details (Mid-Lease)
 const updateAssignedTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
-    const { tenantId } = req.params;
+    const { assignmentId } = req.params;
     let { rentAmount, leaseEnd, conditions, parking } = req.body;
 
     // Form-data may send conditions as JSON string; parse if needed
@@ -1149,23 +1150,29 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
       conditions?.deleteAgreement === "true" ||
       conditions?.agreement === null;
 
-    if (!tenantId) {
-      return res.status(400).json(ApiResponse.error("Tenant ID is required."));
+    if (!assignmentId) {
+      return res.status(400).json(ApiResponse.error("Assignment ID is required."));
+    }
+
+    // Fetch assignment
+    const assignment = await Assignment.findById(assignmentId);
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    // Tenant must be assigned
+    if (assignment.status !== "Active" && assignment.status !== "Pending Acceptance") {
+      return res.status(400).json(ApiResponse.error("Assignment is not active."));
     }
 
     // Fetch tenant
-    const tenant = await Tenant.findById(tenantId);
+    const tenant = await Tenant.findById(assignment.tenant);
     if (!tenant) {
       return res.status(404).json(ApiResponse.error("Tenant not found"));
     }
 
-    // Tenant must be assigned to a flat
-    if (!tenant.flat || !tenant.isActiveTenant) {
-      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat."));
-    }
-
     // Fetch flat for permission check
-    const flat = await FlatModel.findById(tenant.flat);
+    const flat = await FlatModel.findById(assignment.flat);
     if (!flat) {
       return res.status(404).json(ApiResponse.error("Flat not found"));
     }
@@ -1188,82 +1195,85 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
       }
     }
 
-    // Update rent amount if provided
+    // Update assignment values
     if (rentAmount !== undefined) {
-      tenant.rentAmount = Number(rentAmount);
+      assignment.rentAmount = Number(rentAmount);
+      // Synchronize flat master rent if this is the primary tenant
+      if (assignment.tenantType === "Primary") {
+        flat.rent = assignment.rentAmount;
+        await flat.save();
+      }
     }
 
-    // Update lease end if provided
-    if (leaseEnd !== undefined) {
-      tenant.leaseEnd = leaseEnd;
-    }
-
-    // Update parking if provided
+    if (leaseEnd !== undefined) assignment.leaseEnd = leaseEnd;
     if (parking) {
-      tenant.parking = {
-        car: parking.car !== undefined ? parking.car : tenant.parking?.car || false,
-        bike: parking.bike !== undefined ? parking.bike : tenant.parking?.bike || false,
-        auto: parking.auto !== undefined ? parking.auto : tenant.parking?.auto || false,
+      assignment.parking = {
+        car: parking.car !== undefined ? parking.car : assignment.parking?.car || false,
+        bike: parking.bike !== undefined ? parking.bike : assignment.parking?.bike || false,
+        auto: parking.auto !== undefined ? parking.auto : assignment.parking?.auto || false,
       };
     }
 
-    // Agreement: delete (explicit) | update/add (new upload) | keep existing
+    // Agreement
     const resolveAgreement = () => {
       if (deleteAgreement) return null;
       if (agreementUrl) return agreementUrl;
-      return tenant.conditions?.agreement ?? null;
+      return assignment.conditions?.agreement ?? null;
     };
 
-    // Update conditions if provided
     if (conditions) {
-      tenant.conditions = {
-        rentIncreaseAfterMonths: conditions.rentIncreaseAfterMonths ?? tenant.conditions?.rentIncreaseAfterMonths,
-        rentIncreaseType: conditions.rentIncreaseType ?? tenant.conditions?.rentIncreaseType,
-        rentIncreaseValue: conditions.rentIncreaseValue ?? tenant.conditions?.rentIncreaseValue,
-        paymentMode: conditions.paymentMode ?? tenant.conditions?.paymentMode,
-        paidDateForEveryMonth: conditions.paidDateForEveryMonth ?? tenant.conditions?.paidDateForEveryMonth,
-        securityDepositAmount: conditions.securityDepositAmount ?? tenant.conditions?.securityDepositAmount,
-        securityDepositDate: conditions.securityDepositDate ?? tenant.conditions?.securityDepositDate,
-        moveInDate: conditions.moveInDate ?? tenant.conditions?.moveInDate,
-        rentStartDate: conditions.rentStartDate ?? tenant.conditions?.rentStartDate,
-        leaseType: conditions.leaseType ?? tenant.conditions?.leaseType,
-        lastIncreaseDate: conditions.lastIncreaseDate ?? tenant.conditions?.lastIncreaseDate,
+      assignment.conditions = {
+        rentIncreaseAfterMonths: conditions.rentIncreaseAfterMonths ?? assignment.conditions?.rentIncreaseAfterMonths,
+        rentIncreaseType: conditions.rentIncreaseType ?? assignment.conditions?.rentIncreaseType,
+        rentIncreaseValue: conditions.rentIncreaseValue ?? assignment.conditions?.rentIncreaseValue,
+        paymentMode: conditions.paymentMode ?? assignment.conditions?.paymentMode,
+        paidDateForEveryMonth: conditions.paidDateForEveryMonth ?? assignment.conditions?.paidDateForEveryMonth,
+        securityDepositAmount: conditions.securityDepositAmount ?? assignment.conditions?.securityDepositAmount,
+        securityDepositDate: conditions.securityDepositDate ?? assignment.conditions?.securityDepositDate,
+        moveInDate: conditions.moveInDate ?? assignment.conditions?.moveInDate,
+        rentStartDate: conditions.rentStartDate ?? assignment.conditions?.rentStartDate,
+        leaseType: conditions.leaseType ?? assignment.conditions?.leaseType,
+        lastIncreaseDate: conditions.lastIncreaseDate ?? assignment.conditions?.lastIncreaseDate,
         agreement: resolveAgreement(),
+        lateFee: conditions.lateFee ? {
+          enabled: conditions.lateFee.enabled ?? assignment.conditions?.lateFee?.enabled ?? false,
+          frequency: conditions.lateFee.frequency ?? assignment.conditions?.lateFee?.frequency ?? "Weekly",
+          type: conditions.lateFee.type ?? assignment.conditions?.lateFee?.type ?? "Flat",
+          value: conditions.lateFee.value !== undefined ? Number(conditions.lateFee.value) : (assignment.conditions?.lateFee?.value || 0),
+        } : assignment.conditions?.lateFee,
       };
     } else if (agreementUrl || deleteAgreement) {
-      // Only agreement change: new file upload or explicit delete
-      tenant.conditions = {
-        ...(tenant.conditions || {}),
+      assignment.conditions = {
+        ...(assignment.conditions || {}),
         agreement: resolveAgreement(),
       };
     }
 
-    // Update other fields if provided
-    if (conditions?.totalMembers !== undefined) {
-      tenant.totalMembers = conditions.totalMembers;
-    }
-    if (conditions?.petsAllowed !== undefined) {
-      tenant.petsAllowed = conditions.petsAllowed;
-    }
-    if (conditions?.foodPreference !== undefined) {
-      tenant.foodPreference = conditions.foodPreference;
-    }
-    if (conditions?.rentDueDay !== undefined) {
-      tenant.rentDueDay = conditions.rentDueDay;
-    }
+    // Total members handling stays primarily on the assignment but bleeds backwards
+    if (conditions?.totalMembers !== undefined) tenant.totalMembers = conditions.totalMembers;
+    if (conditions?.petsAllowed !== undefined) tenant.petsAllowed = conditions.petsAllowed;
+    if (conditions?.foodPreference !== undefined) tenant.foodPreference = conditions.foodPreference;
+    if (conditions?.rentDueDay !== undefined) tenant.rentDueDay = conditions.rentDueDay;
 
+    // Backward compat safety fallback: mirror onto tenant profile
+    tenant.rentAmount = assignment.rentAmount;
+    tenant.leaseEnd = assignment.leaseEnd;
+    tenant.parking = assignment.parking;
+    tenant.conditions = assignment.conditions;
     await tenant.save();
+    await assignment.save();
 
     return res.status(200).json(
       ApiResponse.success(
         {
-          tenantId: tenant._id,
-          flatId: tenant.flat,
-          buildingId: tenant.building,
-          rentAmount: tenant.rentAmount,
-          leaseEnd: tenant.leaseEnd,
-          parking: tenant.parking,
-          conditions: tenant.conditions,
+          assignmentId: assignment._id,
+          tenantId: assignment.tenant,
+          flatId: assignment.flat,
+          buildingId: assignment.building,
+          rentAmount: assignment.rentAmount,
+          leaseEnd: assignment.leaseEnd,
+          parking: assignment.parking,
+          conditions: assignment.conditions,
         },
         "Tenant assignment updated successfully"
       )
@@ -1278,26 +1288,36 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
 const unassignTenant = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
-    const { tenantId } = req.params;
+    const { assignmentId } = req.params;
     const { moveOutDate } = req.body; // Optional: custom move-out date
 
-    if (!tenantId) {
-      return res.status(400).json(ApiResponse.error("Tenant ID is required."));
+    if (!assignmentId) {
+      return res.status(400).json(ApiResponse.error("Assignment ID is required."));
+    }
+
+    // ✅ Find active Assignment
+    const activeAssignment = await Assignment.findById(assignmentId);
+    if (!activeAssignment) {
+      return res.status(404).json(ApiResponse.error("Active Assignment not found"));
+    }
+    if (activeAssignment.status !== "Active") {
+      return res
+        .status(400)
+        .json(
+          ApiResponse.error(
+            `Assignment is already ${activeAssignment.status}. It can be unassigned only once when status is Active.`
+          )
+        );
     }
 
     // Fetch tenant
-    const tenant = await Tenant.findById(tenantId);
+    const tenant = await Tenant.findById(activeAssignment.tenant);
     if (!tenant) {
       return res.status(404).json(ApiResponse.error("Tenant not found"));
     }
 
-    // Tenant must be assigned
-    if (!tenant.flat) {
-      return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat."));
-    }
-
     // Fetch flat
-    const flat = await FlatModel.findById(tenant.flat);
+    const flat = await FlatModel.findById(activeAssignment.flat);
     if (!flat) {
       return res.status(404).json(ApiResponse.error("Flat not found"));
     }
@@ -1306,7 +1326,7 @@ const unassignTenant = asyncHandler(async (req, res) => {
     const building = await BuildingModel.findById(tenant.building);
 
 
-    // ✔️ Owner can unassign ONLY their own flats
+    // Determine user roles logic stays same
     if (user.role === "Owner") {
       if (flat.owner.toString() !== user._id.toString()) {
         return res.status(403).json(ApiResponse.error("Access denied. You do not own this flat."));
@@ -1325,106 +1345,149 @@ const unassignTenant = asyncHandler(async (req, res) => {
       }
     }
 
+    const actualMoveOutDate = moveOutDate ? new Date(moveOutDate) : new Date();
+
+    if (activeAssignment) {
+      activeAssignment.status = "Completed";
+      activeAssignment.conditions.moveOutDate = actualMoveOutDate;
+      activeAssignment.leaseEnd = actualMoveOutDate;
+
+      // Archive rent records linked to this assignment
+      await Rent.updateMany(
+        { assignment: activeAssignment._id, status: "Active" },
+        { $set: { status: "Cancelled" } }
+      );
+
+      await activeAssignment.save();
+      console.log(`📋 Assignment ${activeAssignment._id} marked as Completed`);
+    }
+
     // ✅ Add tenant to previousTenants history before unassigning
-    // Fallback to rentDetails if direct field is empty
-    const tenantRentAmount = tenant.rentAmount || (tenant.rentDetails && tenant.rentDetails.rentAmount) || 0;
+    const tenantRentAmount = activeAssignment?.rentAmount || tenant.rentAmount || 0;
 
     const previousTenantRecord = {
+      assignment: activeAssignment._id,
       tenant: tenant._id,
-      moveInDate: tenant.conditions?.moveInDate || tenant.leaseStart || tenant.createdAt,
-      moveOutDate: moveOutDate ? new Date(moveOutDate) : new Date(), // Use custom date or current date
+      moveInDate: activeAssignment?.conditions?.moveInDate || tenant.conditions?.moveInDate || tenant.leaseStart || tenant.createdAt,
+      moveOutDate: actualMoveOutDate,
       rentAmount: tenantRentAmount,
       addedAt: new Date(),
     };
-    flat.previousTenants.push(previousTenantRecord);
+    const alreadyLoggedForAssignment = flat.previousTenants.some(
+      (record) =>
+        record.assignment &&
+        record.assignment.toString() === activeAssignment._id.toString()
+    );
+    if (!alreadyLoggedForAssignment) {
+      flat.previousTenants.push(previousTenantRecord);
+    }
 
-    console.log(`✅ Tenant ${tenant.name} added to previousTenants history for flat ${flat.flatNumber}`);
+    console.log(`✅ Tenant ${tenant.fullName || tenant._id} added to previousTenants history for flat ${flat.flatNumber}`);
 
+    // ✅ Backward compat: Clear tenant deprecated fields
     tenant.isActiveTenant = false;
     tenant.rentStatus = null;
-
     tenant.flat = null;
     tenant.building = null;
-    // NOTE: Do NOT set tenant.owner = null - keep owner reference so tenant
-    // still appears in gettenantsbyowner API as an inactive tenant
+    // NOTE: Do NOT set tenant.owner = null - keep owner reference
     tenant.manager = null;
-
     tenant.totalMembers = 0;
     tenant.parking = {};
-    // ✅ Clear conditions (including agreement) so re-assign does not show old agreement
     tenant.conditions = {};
     tenant.rentAmount = 0;
     tenant.leaseStart = null;
     tenant.leaseEnd = null;
-    tenant.tenantType = null;  // ✅ Reset so they can be re-assigned as Primary
+    tenant.tenantType = null;
 
     await tenant.save();
 
-    // ✅ Archive all active rent records for this tenant + flat
-    // This prevents old rent records from appearing when tenant is reassigned to a new flat
+    // ✅ Also archive any rent records not linked to assignment (legacy data)
     const archivedRentsResult = await Rent.updateMany(
       {
         tenant: tenant._id,
         flat: flat._id,
         status: "Active",
+        assignment: null, // Only legacy records without assignment link
       },
       {
         $set: { status: "Cancelled" },
       }
     );
-    console.log(`📦 Archived ${archivedRentsResult.modifiedCount} rent records for tenant ${tenant.fullName || tenant._id}`);
+    if (archivedRentsResult.modifiedCount > 0) {
+      console.log(`📦 Archived ${archivedRentsResult.modifiedCount} legacy rent records for tenant ${tenant.fullName || tenant._id}`);
+    }
 
-    // ✅ FIXED: Persist rent increase to Flat model
-    // If tenant's rent was increased (e.g. 100 -> 110), update flat.rent so next tenant sees 110
-    if (tenant.rentAmount > 0) {
-      if (flat.rent !== tenant.rentAmount) {
-        console.log(`📈 Persisting rent increase: Flat rent updated from ${flat.rent} to ${tenant.rentAmount}`);
-        flat.rent = tenant.rentAmount;
-        // Don't save yet, will save at end of function
-      }
+    // ✅ Persist rent increase to Flat model
+    if (tenantRentAmount > 0 && flat.rent !== tenantRentAmount) {
+      console.log(`📈 Persisting rent increase: Flat rent updated from ${flat.rent} to ${tenantRentAmount}`);
+      flat.rent = tenantRentAmount;
     }
 
     // ✅ Check if this is the PRIMARY tenant being unassigned
-    // STRICT CHECK: Only if explicitly marked as Primary or is the main tenant on Flat record
     const isPrimaryTenant =
+      (activeAssignment?.tenantType === "Primary") ||
       (tenant.tenantType === "Primary") ||
       (flat.tenant && flat.tenant.toString() === tenant._id.toString());
 
     // ✅ If primary tenant is being unassigned, also unassign all roommates
     if (isPrimaryTenant) {
-      // Find all roommates assigned to this flat
+      // Find all roommate assignments for this flat
+      const roommateAssignments = await Assignment.find({
+        flat: flat._id,
+        tenant: { $ne: tenant._id },
+        status: "Active",
+      });
+
       const roommatesToUnassign = await Tenant.find({
         flat: flat._id,
-        _id: { $ne: tenant._id }, // Exclude the primary tenant (already handled above)
+        _id: { $ne: tenant._id },
         isActiveTenant: true,
       });
 
       console.log(`🏠 Primary tenant unassigned. Cascading to ${roommatesToUnassign.length} roommates...`);
 
       for (const roommate of roommatesToUnassign) {
-        // Add roommate to previousTenants history
-        const roommateHistoryRecord = {
-          tenant: roommate._id,
-          moveInDate: roommate.conditions?.moveInDate || roommate.leaseStart,
-          moveOutDate: moveOutDate ? new Date(moveOutDate) : new Date(),
-          rentAmount: roommate.rentAmount,
-          addedAt: new Date(),
-        };
-        flat.previousTenants.push(roommateHistoryRecord);
+        // Complete roommate's assignment
+        const roommateAssignment = roommateAssignments.find(
+          a => a.tenant.toString() === roommate._id.toString()
+        );
+        if (roommateAssignment) {
+          roommateAssignment.status = "Completed";
+          roommateAssignment.conditions.moveOutDate = actualMoveOutDate;
+          roommateAssignment.leaseEnd = actualMoveOutDate;
+          await Rent.updateMany(
+            { assignment: roommateAssignment._id, status: "Active" },
+            { $set: { status: "Cancelled" } }
+          );
+          await roommateAssignment.save();
+        }
 
-        // Archive roommate's rent records
-        await Rent.updateMany(
-          {
+        // Add roommate to previousTenants history
+        const roommateAlreadyLogged = roommateAssignment
+          ? flat.previousTenants.some(
+            (record) =>
+              record.assignment &&
+              record.assignment.toString() === roommateAssignment._id.toString()
+          )
+          : false;
+        if (!roommateAlreadyLogged) {
+          flat.previousTenants.push({
+            assignment: roommateAssignment?._id || null,
             tenant: roommate._id,
-            flat: flat._id,
-            status: "Active",
-          },
-          {
-            $set: { status: "Cancelled" },
-          }
+            moveInDate: roommateAssignment?.conditions?.moveInDate || roommate.conditions?.moveInDate || roommate.leaseStart,
+            moveOutDate: actualMoveOutDate,
+            rentAmount: roommateAssignment?.rentAmount || roommate.rentAmount,
+            addedAt: new Date(),
+          });
+        }
+
+        // Archive roommate's legacy rent records
+        await Rent.updateMany(
+          { tenant: roommate._id, flat: flat._id, status: "Active", assignment: null },
+          { $set: { status: "Cancelled" } }
         );
 
-        // Reset roommate data
+        // Reset roommate deprecated fields
         roommate.isActiveTenant = false;
         roommate.rentStatus = null;
         roommate.flat = null;
@@ -1448,26 +1511,20 @@ const unassignTenant = asyncHandler(async (req, res) => {
       flat.hasVacancy = true;
     } else {
       // This is a roommate being unassigned (not primary)
-      // Check if any other tenants remain in same flat
       const activeTenants = await Tenant.find({
         flat: flat._id,
         isActiveTenant: true,
       });
 
       if (activeTenants.length === 0) {
-        // No tenants left → mark flat available
         flat.isAvailable = true;
         flat.tenant = null;
       } else {
-        // Still shared flat → update availability based on members
         const totalMembers = activeTenants.reduce(
           (sum, t) => sum + (Number(t.totalMembers) || 1),
           0
         );
-
         flat.isAvailable = totalMembers < flat.membersAllowed;
-
-        // Update latest tenant reference
         flat.tenant = activeTenants[activeTenants.length - 1]._id;
       }
     }
@@ -1481,10 +1538,11 @@ const unassignTenant = asyncHandler(async (req, res) => {
     return res.status(200).json(
       ApiResponse.success(
         {
-          tenantId: tenantId,
+          tenantId: tenant._id,
           flatId: flat._id,
           buildingId: building?._id || null,
-          moveOutDate: previousTenantRecord.moveOutDate,
+          assignmentId: activeAssignment?._id || null,
+          moveOutDate: actualMoveOutDate,
         },
         "Tenant removed successfully and added to history"
       )
@@ -1677,7 +1735,8 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
 const addFlatExpense = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // owner or manager
-    const {
+    let {
+      assignmentId,
       flatId,
       tenantId,
       serviceType,
@@ -1688,13 +1747,33 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     } = req.body;
 
     // Validate required fields
-    if (!flatId || !tenantId || !serviceType || !amount) {
+    if (!assignmentId && (!flatId || !tenantId)) {
       return res.status(400).json(
         ApiResponse.success(
           {},
-          "flatId, tenantId, serviceType, and amount are required."
+          "assignmentId OR (flatId and tenantId) are required."
         )
       );
+    }
+
+    if (!serviceType || amount === undefined) {
+      return res.status(400).json(
+        ApiResponse.success(
+          {},
+          "serviceType and amount are required."
+        )
+      );
+    }
+
+    // Resolve assignment if assignmentId is passed
+    let assignment = null;
+    if (assignmentId) {
+      assignment = await Assignment.findById(assignmentId);
+      if (!assignment) {
+        return res.status(404).json(ApiResponse.success({}, "Assignment not found."));
+      }
+      flatId = assignment.flat.toString();
+      tenantId = assignment.tenant.toString();
     }
 
     // Get flat and building details
@@ -1785,13 +1864,19 @@ const addFlatExpense = asyncHandler(async (req, res) => {
 
     while (attempts < MAX_ATTEMPTS) {
       // Find Active rent covering this date
-      const targetRent = await Rent.findOne({
-        flat: flatId,
-        tenant: tenantId,
+      const rentQuery = {
         rentStartDate: { $lte: finalExpenseDate },
         rentEndDate: { $gte: finalExpenseDate },
         status: "Active"
-      });
+      };
+      if (assignmentId) {
+        rentQuery.assignment = assignmentId;
+      } else {
+        rentQuery.flat = flatId;
+        rentQuery.tenant = tenantId;
+      }
+
+      const targetRent = await Rent.findOne(rentQuery);
 
       if (!targetRent) {
         // No active rent found for this date.
@@ -1825,24 +1910,30 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       );
     }
 
-    // 2️⃣ If not found (or after rollover logic), check if it's a future expense relative to the latest rent
     // We re-query Rent because we might have shifted the date
-    let targetRent = await Rent.findOne({
-      flat: flatId,
-      tenant: tenantId,
+    const finalRentQuery = {
       rentStartDate: { $lte: finalExpenseDate },
       rentEndDate: { $gte: finalExpenseDate },
       status: "Active"
-    });
+    };
+    if (assignmentId) {
+      finalRentQuery.assignment = assignmentId;
+    } else {
+      finalRentQuery.flat = flatId;
+      finalRentQuery.tenant = tenantId;
+    }
+
+    let targetRent = await Rent.findOne(finalRentQuery);
 
     let isFutureExpense = false;
     let allowedPeriodInfo = null;
 
     if (!targetRent) {
-      const latestRent = await Rent.findOne({
-        flat: flatId,
-        tenant: tenantId,
-      }).sort({ rentEndDate: -1 });
+      const latestRentQuery = assignmentId
+        ? { assignment: assignmentId }
+        : { flat: flatId, tenant: tenantId };
+
+      const latestRent = await Rent.findOne(latestRentQuery).sort({ rentEndDate: -1 });
 
       if (latestRent) {
         if (finalExpenseDate > latestRent.rentEndDate) {
@@ -1874,6 +1965,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
 
     // Create Expense
     const newExpense = await FlatExpense.create({
+      assignment: assignmentId || null,
       flat: flatId,
       tenant: tenantId,
       owner: tenant.owner, // ✅ Added required field
@@ -1986,64 +2078,74 @@ const getServiceTypes = asyncHandler(async (req, res) => {
 const getFlatExpenses = asyncHandler(async (req, res) => {
   try {
     const { flatId } = req.params;
+    const { assignmentId } = req.query; // ✅ Natively pull assignment
 
-    if (!flatId) {
-      return res.status(400).json(ApiResponse.error("flatId is required."));
+    if (!flatId && !assignmentId) {
+      return res.status(400).json(ApiResponse.error("flatId or assignmentId is required."));
     }
 
-    // ✅ Fetch flat to identify current active tenant
-    const flat = await FlatModel.findById(flatId);
-    if (!flat) {
-      return res.status(404).json(ApiResponse.error("Flat not found"));
+    let searchFlatId = flatId;
+    let activeTenantId = null;
+    let currentAssignmentStart = new Date(0);
+
+    // ✅ Use Assignment primarily if provided
+    if (assignmentId) {
+      const assignment = await Assignment.findById(assignmentId);
+      if (!assignment) {
+        return res.status(404).json(ApiResponse.error("Assignment not found"));
+      }
+      activeTenantId = assignment.tenant;
+      searchFlatId = assignment.flat;
+      currentAssignmentStart = assignment.createdAt;
+    } else {
+      // ✅ Fallback to Legacy Flow
+      const flat = await FlatModel.findById(flatId);
+      if (!flat) {
+        return res.status(404).json(ApiResponse.error("Flat not found"));
+      }
+      activeTenantId = flat.tenant;
+
+      if (!activeTenantId) {
+        return res.status(200).json(
+          ApiResponse.success([], "No active tenant in this flat.")
+        );
+      }
+
+      const activeTenant = await Tenant.findById(activeTenantId)
+        .select("conditions.moveInDate conditions.paymentMode leaseStart createdAt")
+        .lean();
+
+      const oldestActiveRent = await Rent.findOne({
+        flat: flatId,
+        tenant: activeTenantId,
+        status: "Active"
+      })
+        .sort({ createdAt: 1 }) // Oldest first
+        .select("createdAt")
+        .lean();
+
+      currentAssignmentStart = oldestActiveRent?.createdAt || activeTenant?.createdAt || new Date(0);
     }
-
-    const activeTenantId = flat.tenant;
-
-    // If no active tenant, return empty expenses (vacant flat)
-    if (!activeTenantId) {
-      return res.status(200).json(
-        ApiResponse.success([], "No active tenant in this flat.")
-      );
-    }
-
-    // ✅ Get tenant's current assignment info
-    const activeTenant = await Tenant.findById(activeTenantId)
-      .select("conditions.moveInDate conditions.paymentMode leaseStart createdAt")
-      .lean();
-
-    // Get the LATEST Active rent for THIS tenant - this is the true source of current assignment
-    const latestActiveRent = await Rent.findOne({
-      flat: flatId,
-      tenant: activeTenantId,
-      status: "Active"
-    })
-      .sort({ createdAt: -1 })
-      .select("rentStartDate rentEndDate paymentStatus month year createdAt")
-      .lean();
-
-    // ✅ Get the OLDEST Active rent for THIS tenant - this marks the start of the current session
-    // We use this to filter out expenses from previous sessions (even if dates overlap)
-    const oldestActiveRent = await Rent.findOne({
-      flat: flatId,
-      tenant: activeTenantId,
-      status: "Active"
-    })
-      .sort({ createdAt: 1 }) // Oldest first
-      .select("createdAt")
-      .lean();
-
-    // CRITICAL: Use the System Creation Time of the assignment (via first rent)
-    // This prevents picking up "trash" expenses from a previous session if the user
-    // re-assigns the same tenant with the same backdated move-in date.
-    const currentAssignmentStart = oldestActiveRent?.createdAt || activeTenant?.createdAt || new Date(0);
 
     // ✅ Filter expenses by CURRENT active tenant AND created during THIS assignment
-    const expenses = await FlatExpense.find({
-      flat: flatId,
+    const expenseQuery = {
+      flat: searchFlatId,
       tenant: activeTenantId, // STRICTLY current tenant
       // Only expenses created on or after current assignment start (latest rent createdAt)
       createdAt: { $gte: currentAssignmentStart }
-    })
+    };
+
+    if (assignmentId) {
+      // Also grab records explicitly tagged with this assignment
+      expenseQuery.$or = [
+        { assignment: assignmentId },
+        { createdAt: { $gte: currentAssignmentStart }, assignment: null }
+      ];
+      // Clean up overlaps
+      delete expenseQuery.createdAt;
+    }
+
+    const expenses = await FlatExpense.find(expenseQuery)
       .populate("tenant", "fullName email phone")
       .populate("flat", "flatNumber rent")
       .populate("building", "buildingName buildingAddress")

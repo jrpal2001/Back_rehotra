@@ -549,7 +549,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
       { status: { $exists: false } },
     ],
   }).select(
-    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate status expenses tenant month year baseRent maintenanceCharges"
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate status expenses discountAmount tenant month year baseRent maintenanceCharges"
   ).populate("tenant", "conditions");
 
 
@@ -574,7 +574,11 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
 
   // Current Month Total Rent (Generated Amount - excluding arrears)
   const currentMonthTotalRent = currentMonthRents.reduce((s, r) => {
-    const amount = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0);
+    const amount =
+      (r.baseRent || 0) +
+      (r.maintenanceCharges || 0) +
+      (r.expenses || 0) -
+      (r.discountAmount || 0);
     return s + amount;
   }, 0);
 
@@ -596,9 +600,22 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     0
   );
 
+  const totalDiscountGivenMonthly = currentMonthRents.reduce(
+    (s, r) => s + (r.discountAmount || 0),
+    0
+  );
+  const discountFlatIds = [...new Set(
+    currentMonthRents.filter(r => (r.discountAmount || 0) > 0).map(r => r.flat?.toString())
+  )];
+  const discountFlats = discountFlatIds.length;
+
   // Last Month Total (for percentage)
   const lastMonthTotalRent = lastMonthRents.reduce((s, r) => {
-    const amount = (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0);
+    const amount =
+      (r.baseRent || 0) +
+      (r.maintenanceCharges || 0) +
+      (r.expenses || 0) -
+      (r.discountAmount || 0);
     return s + amount;
   }, 0);
 
@@ -739,6 +756,10 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
         percent: latePercent,
         flats: lateCount,
       },
+    },
+    discount: {
+      totalDiscountGivenMonthly,
+      flats: discountFlats,
     },
   };
 

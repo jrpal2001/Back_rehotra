@@ -12,10 +12,70 @@ import Payment from "../../models/payment.model.js";
 import { notifyMaintenanceRequest } from "../../services/notification.service.js";
 import { makePeriod } from "../rent.controller.js";
 import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
+import { Rehotraid } from "../../models/users/Rehotraid.model.js";
+import { User } from "../../models/users/User.model.js";
+
+const calculateTotalPayable = ({
+  baseRent = 0,
+  previousBalance = 0,
+  maintenanceCharges = 0,
+  expenses = 0,
+  discountAmount = 0,
+}) =>
+  Math.max(
+    0,
+    (baseRent || 0) +
+    (previousBalance || 0) +
+    (maintenanceCharges || 0) +
+    (expenses || 0) -
+    (discountAmount || 0)
+  );
 
 
 // export const tenantLogin = asyncHandler(async (req, res) => {
 // });
+
+const tenantRegister = asyncHandler(async (req, res) => {
+  const { fullName, phone } = req.body;
+
+  const existingTenant = await Tenant.findOne({ phone });
+  if (existingTenant) {
+    throw new ApiError(409, "Tenant already registered with this phone number");
+  }
+
+  // Reuse same Rehotra ID if they had one before (e.g. after delete + re-register with same phone)
+  let rehotraID = null;
+  const phoneTrimmed = phone && String(phone).trim();
+  if (phoneTrimmed && phoneTrimmed.length === 10) {
+    const existingRehotra = await Rehotraid.findOne({
+      phonenumber: phoneTrimmed,
+      role: "Tenant",
+    });
+    if (existingRehotra) {
+      rehotraID = existingRehotra.rehotraidId;
+    } else {
+      const totalUsers = await Rehotraid.countDocuments();
+      const phoneSegment = `${phoneTrimmed[2] || '0'}${phoneTrimmed[4] || '0'}${phoneTrimmed[6] || '0'}${phoneTrimmed[8] || '0'}`;
+      rehotraID = `${phoneSegment}RT${String(totalUsers + 1).padStart(3, "0")}`;
+
+      // Save new record since it doesn't exist
+      await Rehotraid.create({
+        rehotraidId: rehotraID,
+        role: "Tenant",
+        phonenumber: phoneTrimmed,
+      });
+    }
+  }
+
+  const tenantPayload = { fullName, phone };
+  if (rehotraID) tenantPayload.rehotraID = rehotraID;
+
+  const tenant = await Tenant.create(tenantPayload);
+
+  return res
+    .status(201)
+    .json(ApiResponse.success(tenant, "Tenant registered successfully"));
+});
 
 const tenantProfile = asyncHandler(async (req, res) => {
   try {
@@ -26,6 +86,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
         .status(403)
         .json(ApiResponse.error("Access denied. Only tenants can view this profile."));
     }
+
+    const { assignmentId } = req.params;
 
     const tenant = await Tenant.findById(user._id)
       .populate("owner", "_id fullName phone email role profilePhoto")
@@ -38,6 +100,30 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     if (!tenant) {
       return res.status(404).json(ApiResponse.error("Tenant not found."));
+    }
+
+    // 🆕 If an assignmentId is provided, overlay the specific flat's details onto the tenant object
+    if (assignmentId) {
+      const Assignment = mongoose.model("Assignment");
+      const assignment = await Assignment.findOne({ _id: assignmentId, tenant: user._id })
+        .populate("owner", "_id fullName phone email role profilePhoto")
+        .populate("manager", "_id fullName phone email role profilePhoto")
+        .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
+        .populate("flat")
+        .populate("securityDeposit.payments")
+        .lean();
+
+      if (assignment) {
+        tenant.flat = assignment.flat || tenant.flat;
+        tenant.building = assignment.building || tenant.building;
+        tenant.owner = assignment.owner || tenant.owner;
+        tenant.manager = assignment.manager || tenant.manager;
+        tenant.conditions = assignment.conditions || tenant.conditions;
+        tenant.rentAmount = assignment.rentAmount || tenant.rentAmount;
+        tenant.securityDeposit = assignment.securityDeposit || tenant.securityDeposit;
+        tenant.leaseStart = assignment.leaseStart || tenant.leaseStart;
+        tenant.rentStatus = assignment.rentStatus || tenant.rentStatus;
+      }
     }
 
     // Helper function to calculate total lease months
@@ -283,6 +369,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
           rentEndDateFormatted: rentEndIST?.format("D MMM YYYY") || null,
           rentDueDateFormatted: rentDueDateIST?.format("D MMM YYYY") || null,
           baseRent: baseRentToCheck, // ✅ Conditional
+          discountAmount: rent.discountAmount || 0,
+          lateFeeAmount: rent.lateFeeAmount || 0, // ✅ New: Include late fees
           previousBalance: rent.previousBalance || 0,
           maintenanceCharges: maintenanceChargesToShow, // ✅ Zero if Paid
           expenses: expensesToShow, // ✅ Zero if Paid
@@ -338,6 +426,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     // Structure the response
     const profileData = {
+      assignmentId: req.params.assignmentId || "",
       _id: tenant._id || "",
       rehotraID: tenant.rehotraID || "",
       fullName: tenant.fullName || "",
@@ -415,12 +504,22 @@ const tenantProfile = asyncHandler(async (req, res) => {
         // Helper to sanitize object with default values
         const sanitize = (obj, defaults = {}) => {
           if (!obj || typeof obj !== "object") return defaults;
+          
+          // If it's a Mongoose document/subdoc, convert to plain object first
+          const rawObj = obj.toObject ? obj.toObject() : obj;
+          
           const result = {};
-          for (const key of Object.keys(obj)) {
-            const val = obj[key];
+          for (const key of Object.keys(rawObj)) {
+            let val = rawObj[key];
+            
             if (val === null || val === undefined) {
               result[key] = typeof defaults[key] !== "undefined" ? defaults[key] : "";
-            } else if (typeof val === "object" && !Array.isArray(val)) {
+            } 
+            // ✅ Fix: Convert ObjectId to String
+            else if (val && (val._bsontype === 'ObjectID' || key === '_id')) {
+              result[key] = val.toString();
+            }
+            else if (typeof val === "object" && !Array.isArray(val)) {
               result[key] = sanitize(val, {});
             } else {
               result[key] = val;
@@ -475,6 +574,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           month: "",
           year: 0,
           baseRent: 0,
+          discountAmount: 0,
           maintenanceCharges: 0,
           expenses: 0,
           expensesList: [],
@@ -572,6 +672,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           // 2️⃣ Postpaid Logic: Hide Rent if not due yet
           let baseRentToCheck = latestActiveRent.baseRent || 0;
           let maintenanceToCheck = latestActiveRent.maintenanceCharges || 0;
+          const discountAmountToShow = latestActiveRent.discountAmount || 0;
 
           // 3️⃣ Calculate dynamic expenses vs stored expenses
           const dynamicExpenses = currentMonthExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
@@ -659,7 +760,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
             finalPreviousBalance = trueArrears - trueCredits;
 
             // RECALCULATE Totals from Scratch (Components) — use live expense total so deleted expenses are excluded
-            finalTotalPayable = Math.max(0, baseRentToCheck + maintenanceToCheck + dynamicExpenses + finalPreviousBalance);
+            finalTotalPayable = calculateTotalPayable({
+              baseRent: baseRentToCheck,
+              previousBalance: finalPreviousBalance,
+              maintenanceCharges: maintenanceToCheck,
+              expenses: dynamicExpenses,
+              discountAmount: discountAmountToShow,
+            });
 
             // Remaining = Total - Paid
             const totalPaidSoFar = latestActiveRent.totalPaid || 0;
@@ -671,8 +778,14 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // If surplus exists, set previousBalance to NEGATIVE surplus (Credit)
             if (currentSurplus > 0) {
               finalPreviousBalance = -currentSurplus;
-              const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + dynamicExpenses;
-              finalTotalPayable = Math.max(0, rawTotalCharges + finalPreviousBalance);
+              finalTotalPayable = calculateTotalPayable({
+                baseRent: latestActiveRent.baseRent || 0,
+                previousBalance: finalPreviousBalance,
+                maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
+                expenses: dynamicExpenses,
+                discountAmount: discountAmountToShow,
+              });
+              finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
             }
           } else {
             // ✅ PREPAID: Start from the rent record's own previousBalance.
@@ -680,13 +793,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
             finalPreviousBalance = latestActiveRent.previousBalance || 0;
 
             // Total = Base + Maint + Expenses + PreviousBalance (use live expense total)
-            finalTotalPayable = Math.max(
-              0,
-              baseRentToCheck +
-              maintenanceToCheck +
-              dynamicExpenses +
-              finalPreviousBalance
-            );
+            finalTotalPayable = calculateTotalPayable({
+              baseRent: baseRentToCheck,
+              previousBalance: finalPreviousBalance,
+              maintenanceCharges: maintenanceToCheck,
+              expenses: dynamicExpenses,
+              discountAmount: discountAmountToShow,
+            });
 
             const totalPaidSoFar = latestActiveRent.totalPaid || 0;
             finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
@@ -698,8 +811,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
             // so UI shows values like -223, consistent with postpaid behavior.
             if (currentSurplus > 0) {
               finalPreviousBalance = -currentSurplus;
-              const rawTotalCharges = (latestActiveRent.baseRent || 0) + (latestActiveRent.maintenanceCharges || 0) + dynamicExpenses;
-              finalTotalPayable = Math.max(0, rawTotalCharges + finalPreviousBalance);
+              finalTotalPayable = calculateTotalPayable({
+                baseRent: latestActiveRent.baseRent || 0,
+                previousBalance: finalPreviousBalance,
+                maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
+                expenses: dynamicExpenses,
+                discountAmount: discountAmountToShow,
+              });
               finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
             }
           }
@@ -726,6 +844,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             rentStartDateFormatted: rentStartIST?.format("D MMM YYYY") || null,
             rentEndDateFormatted: rentEndIST?.format("D MMM YYYY") || null,
             baseRent: baseRentToCheck,
+            discountAmount: discountAmountToShow,
             maintenanceCharges: maintenanceToCheck,
             expenses: dynamicExpenses,
             displayExpenses: currentMonthExpenses.map(exp => ({
@@ -774,6 +893,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           month: "",
           year: 0,
           baseRent: 0,
+          discountAmount: 0,
           maintenanceCharges: 0,
           expenses: 0,
           expensesList: [],
@@ -862,16 +982,24 @@ const tenantProfile = asyncHandler(async (req, res) => {
             return total + rAdvance;
           }, 0);
 
-          // Original totals
-          const totalPayableVal = activeRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0);
-          const totalRemainingVal = activeRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+          // ✅ FIX: Calculate each rent's OWN charges (exclude previousBalance to avoid double-counting)
+          // Each rent's totalPayable includes previousBalance from older rents,
+          // so summing totalPayable across all rents counts the same arrears multiple times.
+          const totalOwnCharges = activeRents.reduce((sum, r) => {
+            const ownCharges = (r.baseRent || 0) 
+              + (r.maintenanceCharges || 0) 
+              + (r.expenses || 0) 
+              - (r.discountAmount || 0) 
+              + (r.lateFeeAmount || 0);
+            return sum + ownCharges;
+          }, 0);
 
           // ✅ Apply Advance Deduction to Summary Totals
-          const totalPayable = Math.max(0, totalPayableVal - totalAdvanceAvailable);
-          const totalRemaining = Math.max(0, totalRemainingVal - totalAdvanceAvailable);
+          const totalPayable = Math.max(0, totalOwnCharges - totalAdvanceAvailable);
+          const totalRemaining = Math.max(0, totalPayable - totalPaid);
 
           // Calculate carry forward balance (overpayment that carries forward)
-          const carryForwardBalance = totalAdvanceAvailable;
+          const carryForwardBalance = Math.max(0, totalPaid - totalOwnCharges + totalAdvanceAvailable);
           // Security deposit remaining
           const securityDepositRemaining = tenant.securityDeposit?.remainingDeposit || 0;
           return {
@@ -879,8 +1007,6 @@ const tenantProfile = asyncHandler(async (req, res) => {
             totalPaid,
             totalPayable,
             totalRemaining,
-
-
 
             carryForwardBalance, // Overpaid amount that carries forward to next month
             // Including security deposit remaining
@@ -1159,10 +1285,32 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
       }
     }
 
-    // ✅ Auto-calculate totalMembers based on familyDetails
+    // ✅ Auto-calculate totalMembers based on familyDetails (Now for both Bachelor & Family)
     const finalFamilyDetails = req.body.familyDetails;
+    let newTotalMembers = tenant.totalMembers || 1;
+
     if (finalFamilyDetails && Array.isArray(finalFamilyDetails)) {
-      req.body.totalMembers = 1 + finalFamilyDetails.length; // 1 (tenant) + family members
+      newTotalMembers = 1 + finalFamilyDetails.length; // 1 (tenant) + family members
+      req.body.totalMembers = newTotalMembers;
+    } else if (typeof req.body.totalMembers === "number") {
+      newTotalMembers = req.body.totalMembers;
+    }
+
+    // 🧩 CAPACITY CHECK: If tenant is assigned to a flat, check capacity
+    const AssignmentModel = mongoose.model("Assignment");
+    const activeAssignment = await AssignmentModel.findOne({ 
+      tenant: id, 
+      status: { $in: ["Active", "Pending Acceptance"] } 
+    }).populate("flat");
+
+    if (activeAssignment && activeAssignment.flat) {
+      if (newTotalMembers > activeAssignment.flat.membersAllowed) {
+        return res.status(400).json(ApiResponse.error(`Flat capacity exceeded. This flat allows max ${activeAssignment.flat.membersAllowed} members, but you now have ${newTotalMembers}.`));
+      }
+      
+      // Sync totalMembers to the active assignment as well
+      activeAssignment.totalMembers = newTotalMembers;
+      await activeAssignment.save();
     }
 
     // ✅ Update profile
@@ -1393,6 +1541,7 @@ const getTenantCurrentFlat = asyncHandler(async (req, res) => {
 
 export const tenantAuthController = {
   // tenantLogin,
+  tenantRegister,
   tenantProfile,
   tenantEditProfile,
   tenantDeleteProfile,

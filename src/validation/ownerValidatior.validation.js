@@ -9,9 +9,18 @@ const ownerRegisterSchema = Joi.object({
     .pattern(/^[0-9]{10}$/)
     .required()
     .label("Phone Number"),
-  aadharCard: Joi.string().trim().length(12).optional().allow("", null).label("Aadhaar (optional – for same Rehotra ID on re-register)"),
 });
 export const validateOwnerRegister = validate(ownerRegisterSchema);
+/* ------------------------ TENANT REGISTRATION ------------------------ */
+const tenantRegisterSchema = Joi.object({
+  fullName: Joi.string().trim().min(3).max(50).required().label("Full Name"),
+  phone: Joi.string()
+    .trim()
+    .pattern(/^[0-9]{10}$/)
+    .required()
+    .label("Phone Number"),
+});
+export const validateTenantRegister = validate(tenantRegisterSchema);
 
 /* ----------------------------- SEND OTP ----------------------------- */
 const sendOtpSchema = Joi.object({
@@ -56,8 +65,6 @@ const createManagerSchema = Joi.object({
     .label("Religion"),
   rehotraID: Joi.string().trim().optional().allow("", null).label("Rehotra ID"),
 
-  // 🆔 Aadhaar and Role for Rehotra ID generation
-  aadharCard: Joi.string().trim().length(12).required().label("Aadhar Card"),
   role: Joi.string().valid("Owner", "Manager", "Tenant", "owner", "manager", "tenant").required().label("Role"),
 
   // 📸 Profile Photo (optional - can be file upload or URL)
@@ -116,8 +123,7 @@ const createTenantSchema = Joi.object({
   building: Joi.string().trim().optional().allow("", null).label("Building ID"),
   flat: Joi.string().trim().optional().allow("", null).label("Flat ID"),
 
-  // 🆔 Aadhaar and Role for Rehotra ID generation
-  aadharCard: Joi.string().trim().length(12).required().label("Aadhar Card"),
+  // 🆔 Role for Rehotra ID generation
   role: Joi.string().valid("Owner", "Manager", "Tenant", "owner", "manager", "tenant").required().label("Role"),
 
   // 👨‍👩‍👧‍👦 Family Details - JSON string or array

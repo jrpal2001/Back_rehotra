@@ -1,7 +1,13 @@
-import Settlement from "../models/Settlement.model.js";
+import Settlement, {
+  CLOSED_SETTLEMENT_STATUSES,
+  OPEN_SETTLEMENT_STATUSES,
+} from "../models/Settlement.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 import FlatModel from "../models/Flat.model.js";
 import { Manager } from "../models/users/Manager.model.js";
+import Assignment from "../models/Assignment.model.js";
+import BuildingModel from "../models/Building.model.js";
+import Admin from "../models/admin/Admin.js";
 
 // Find tenant by ID
 const findTenantById = async (tenantId) => {
@@ -10,7 +16,15 @@ const findTenantById = async (tenantId) => {
 
 // Find flat by ID
 const findFlatById = async (flatId) => {
-  return FlatModel.findById(flatId);
+  return FlatModel.findById(flatId)
+    .populate("building", "buildingName")
+    .populate("owner", "fullName phone")
+    .populate("manager", "fullName phone");
+};
+
+// Find building by ID
+const findBuildingById = async (buildingId) => {
+  return BuildingModel.findById(buildingId).select("buildingName");
 };
 
 // Find manager by ID
@@ -18,9 +32,27 @@ const findManagerById = async (managerId) => {
   return Manager.findById(managerId);
 };
 
-// Find existing pending settlement for tenant + flat
-const findPendingSettlement = async (tenantId, flatId) => {
-  return Settlement.findOne({ tenantId, flatId, status: "pending" });
+// Find all admin IDs
+const findAllAdmins = async () => {
+  return Admin.find().select("_id").lean();
+};
+
+// Find assignment by ID or by tenant + flat fallback
+const findAssignment = async (assignmentId, tenantId, flatId) => {
+  if (assignmentId) {
+    return Assignment.findById(assignmentId);
+  }
+
+  // Legacy fallback: latest assignment for this tenant + flat
+  return Assignment.findOne({ tenant: tenantId, flat: flatId }).sort({ createdAt: -1 });
+};
+
+// Find existing open settlement for assignment
+const findOpenSettlementByAssignment = async (assignmentId) => {
+  return Settlement.findOne({
+    assignmentId,
+    status: { $in: OPEN_SETTLEMENT_STATUSES },
+  }).sort({ createdAt: -1 });
 };
 
 // Create a new settlement document
@@ -37,8 +69,15 @@ const findSettlementById = async (id) => {
 // Find settlement by ID with populated refs
 const findSettlementByIdPopulated = async (id) => {
   return Settlement.findById(id)
-    .populate("tenantId")
-    .populate("flatId");
+    .populate("tenantId", "_id fullName phone")
+    .populate({
+      path: "flatId",
+      populate: { path: "building", select: "_id buildingName" },
+    })
+    .populate("assignmentId")
+    .populate("createdBy", "_id fullName phone role")
+    .populate("escalatedBy", "_id fullName phone role")
+    .populate("reviewedByAdmin", "_id name email phone");
 };
 
 // Save an existing settlement document
@@ -53,9 +92,13 @@ const paginateQuery = async (model, query, options, page = 1, limit = 10) => {
   const totalPages = Math.ceil(totalDocs / limit);
 
   let mQuery = model.find(query);
+
   if (options.populate) {
-    options.populate.forEach(pop => mQuery = mQuery.populate(pop));
+    options.populate.forEach((pop) => {
+      mQuery = mQuery.populate(pop);
+    });
   }
+
   if (options.sort) {
     mQuery = mQuery.sort(options.sort);
   }
@@ -69,35 +112,133 @@ const paginateQuery = async (model, query, options, page = 1, limit = 10) => {
       totalPages,
       currentPage: page,
       pageSize: limit,
-    }
+    },
   };
 };
 
-// Find active (pending) settlement by flat ID
+// Shared populate config for settlement list APIs (lean flat + tenant)
+const SETTLEMENT_LIST_POPULATE = [
+  { path: "tenantId", select: "fullName phone" },
+  { path: "flatId", select: "flatNumber floorLabel building", populate: { path: "building", select: "buildingName" } },
+  { path: "assignmentId", select: "rentAmount leaseStart leaseEnd" },
+];
+
+// Find active settlement by flat ID
 const findActiveSettlementByFlatId = async (flatId, page = 1, limit = 10) => {
-  return paginateQuery(Settlement, { flatId, status: "pending" }, { populate: ["tenantId", "flatId"], sort: { createdAt: -1 } }, page, limit);
+  return paginateQuery(
+    Settlement,
+    { flatId, status: { $in: OPEN_SETTLEMENT_STATUSES } },
+    {
+      populate: SETTLEMENT_LIST_POPULATE,
+      sort: { createdAt: -1 },
+    },
+    page,
+    limit
+  );
 };
 
 // Find all settlements by flat ID (history)
 const findAllSettlementsByFlatId = async (flatId, page = 1, limit = 10) => {
-  return paginateQuery(Settlement, { flatId }, { populate: ["tenantId", "flatId"], sort: { createdAt: -1 } }, page, limit);
+  return paginateQuery(
+    Settlement,
+    { flatId },
+    {
+      populate: SETTLEMENT_LIST_POPULATE,
+      sort: { createdAt: -1 },
+    },
+    page,
+    limit
+  );
 };
 
-// Find active (pending) settlements for a tenant by flat ID
+// Find active settlements for a tenant by flat ID
 const findActiveSettlementsByTenantAndFlat = async (tenantId, flatId, page = 1, limit = 10) => {
-  return paginateQuery(Settlement, { tenantId, flatId, status: "pending" }, { populate: ["flatId"], sort: { createdAt: -1 } }, page, limit);
+  return paginateQuery(
+    Settlement,
+    { tenantId, flatId, status: { $in: OPEN_SETTLEMENT_STATUSES } },
+    { populate: SETTLEMENT_LIST_POPULATE, sort: { createdAt: -1 } },
+    page,
+    limit
+  );
 };
 
 // Find completed settlements for a tenant by flat ID
 const findCompletedSettlementsByTenantAndFlat = async (tenantId, flatId, page = 1, limit = 10) => {
-  return paginateQuery(Settlement, { tenantId, flatId, status: "completed" }, { populate: ["flatId"], sort: { createdAt: -1 } }, page, limit);
+  return paginateQuery(
+    Settlement,
+    { tenantId, flatId, status: { $in: CLOSED_SETTLEMENT_STATUSES } },
+    { populate: SETTLEMENT_LIST_POPULATE, sort: { createdAt: -1 } },
+    page,
+    limit
+  );
+};
+
+// Find escalated settlements for admin dashboard
+// filter: "active" | "completed" | "all" (default: "active")
+//  - active: escalated_to_admin, admin_sent_to_tenant, tenant_rejected after admin
+//  - completed: admin_auto_accepted (both auto and manual resolve end up here)
+//  - all: every settlement the admin was ever involved in
+const findEscalatedSettlementsForAdmin = async (filter = "active", page = 1, limit = 10) => {
+  let query = {};
+
+  if (filter === "active") {
+    query = {
+      $or: [
+        { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant"] } },
+        { status: "tenant_rejected", resolutionSource: "tenant_after_admin" },
+      ],
+    };
+  } else if (filter === "completed") {
+    query = {
+      $or: [
+        { status: "admin_auto_accepted" },
+        { status: "admin_resolved" },
+      ],
+    };
+  } else {
+    // "all" — everything admin was involved in
+    query = {
+      $or: [
+        { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant", "admin_auto_accepted", "admin_resolved"] } },
+        { resolutionSource: { $in: ["admin_auto", "admin_manual", "tenant_after_admin"] } },
+      ],
+    };
+  }
+
+  return paginateQuery(
+    Settlement,
+    query,
+    {
+      populate: [
+        { path: "tenantId", select: "fullName phone" },
+        { path: "flatId", select: "flatNumber floorLabel building", populate: { path: "building", select: "buildingName" } },
+        { path: "assignmentId", select: "rentAmount leaseStart leaseEnd" },
+        { path: "escalatedBy", select: "fullName phone role" },
+        { path: "createdBy", select: "fullName phone role" },
+      ],
+      sort: { escalatedAt: -1, createdAt: -1 },
+    },
+    page,
+    limit
+  );
+};
+
+// Auto-accept candidates: admin sent to tenant but deadline has passed
+const findSettlementsForAutoAccept = async (now) => {
+  return Settlement.find({
+    status: "admin_sent_to_tenant",
+    tenantResponseDueAt: { $lte: now },
+  });
 };
 
 export const settlementRepository = {
   findTenantById,
   findFlatById,
+  findBuildingById,
   findManagerById,
-  findPendingSettlement,
+  findAllAdmins,
+  findAssignment,
+  findOpenSettlementByAssignment,
   createSettlement,
   findSettlementById,
   findSettlementByIdPopulated,
@@ -106,6 +247,8 @@ export const settlementRepository = {
   findAllSettlementsByFlatId,
   findActiveSettlementsByTenantAndFlat,
   findCompletedSettlementsByTenantAndFlat,
+  findEscalatedSettlementsForAdmin,
+  findSettlementsForAutoAccept,
 };
 
 export default settlementRepository;

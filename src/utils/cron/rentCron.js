@@ -135,7 +135,9 @@ export function startRentCron() {
   // ============================================
   // 📝 Agreement Renewal Reminder - 30 days before leaseEnd
   // Runs daily at 10:00 AM IST
+  // ℹ️ Commented out as this is now handled by leaseExpirationReminders in assignmentCron.js
   // ============================================
+  /*
   cron.schedule("0 10 * * *", async () => {
     try {
       const now = moment().tz("Asia/Kolkata");
@@ -204,6 +206,7 @@ export function startRentCron() {
   }, { timezone: "Asia/Kolkata" });
 
   console.log("🕒 Agreement renewal reminder cron scheduled (runs at 10:00 AM IST every day)");
+  */
 
   // ============================================
   // 📅 Upcoming Rent Reminder - 5 days before rent due

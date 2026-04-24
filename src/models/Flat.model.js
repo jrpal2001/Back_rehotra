@@ -51,6 +51,11 @@ const flatSchema = new Schema(
     // 📜 Previous Tenants History
     previousTenants: [
       {
+        assignment: {
+          type: Schema.Types.ObjectId,
+          ref: "Assignment",
+          default: null,
+        },
         tenant: {
           type: Schema.Types.ObjectId,
           ref: "Tenant",

@@ -12,19 +12,18 @@ import mongoose from "mongoose";
 const getSecurityDepositDetails = asyncHandler(async (req, res) => {
     try {
         const user = req.user;
-        const { tenantId } = req.params;
+        const { assignmentId } = req.params;
 
-        if (!user || !["Owner", "Manager"].includes(user.role)) {
-            return res.status(403).json(ApiResponse.error("Access denied. Only owners/managers can view security deposit."));
+        if (!mongoose.Types.ObjectId.isValid(assignmentId)) {
+            return res.status(400).json(ApiResponse.error("Invalid assignment ID"));
         }
 
-        if (!mongoose.Types.ObjectId.isValid(tenantId)) {
-            return res.status(400).json(ApiResponse.error("Invalid tenant ID"));
-        }
-
-        const tenant = await Tenant.findById(tenantId)
-            .select("fullName phone securityDeposit flat building owner")
-            .populate("flat", "flatNumber floorLabel")
+        const assignment = await mongoose.model("Assignment").findById(assignmentId)
+            .populate({
+                path: "tenant",
+                select: "fullName phone owner",
+            })
+            .populate("flat", "flatNumber floorLabel owner")
             .populate("building", "buildingName")
             .populate({
                 path: "securityDeposit.payments",
@@ -33,34 +32,40 @@ const getSecurityDepositDetails = asyncHandler(async (req, res) => {
             })
             .lean();
 
-        if (!tenant) {
-            return res.status(404).json(ApiResponse.error("Tenant not found"));
+        if (!assignment || !assignment.tenant) {
+            return res.status(404).json(ApiResponse.error("Assignment or Tenant not found"));
         }
 
+        const tenant = assignment.tenant;
+
         // Check permission
-        if (user.role === "Owner" && tenant.owner?.toString() !== user._id.toString()) {
-            return res.status(403).json(ApiResponse.error("Access denied. Tenant does not belong to you."));
+        if (user.role === "Owner" && assignment.flat?.owner?.toString() !== user._id.toString()) {
+            return res.status(403).json(ApiResponse.error("Access denied. Flat does not belong to you."));
         }
 
         const response = {
+            assignmentId: assignment._id,
             tenantId: tenant._id,
             tenantName: tenant.fullName,
             tenantPhone: tenant.phone,
             flat: {
-                flatId: tenant.flat?._id,
-                flatNumber: tenant.flat?.flatNumber,
-                floorLabel: tenant.flat?.floorLabel,
+                flatId: assignment.flat?._id,
+                flatNumber: assignment.flat?.flatNumber,
+                floorLabel: assignment.flat?.floorLabel,
             },
             building: {
-                buildingId: tenant.building?._id,
-                buildingName: tenant.building?.buildingName,
+                buildingId: assignment.building?._id,
+                buildingName: assignment.building?.buildingName,
             },
             securityDeposit: {
-                totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
-                paidDeposit: tenant.securityDeposit?.paidDeposit || 0,
-                remainingDeposit: tenant.securityDeposit?.remainingDeposit || 0,
-                paymentStatus: tenant.securityDeposit?.paymentStatus || "Pending",
-                paymentHistory: tenant.securityDeposit?.payments || [],
+                totalDeposit: assignment.securityDeposit?.totalDeposit || 0,
+                paidDeposit: assignment.securityDeposit?.paidDeposit || 0,
+                remainingDeposit: assignment.securityDeposit?.remainingDeposit || 0,
+                paymentStatus: assignment.securityDeposit?.paymentStatus || "Pending",
+                // Deduplicate payment history by _id (safety net for any existing duplicate data)
+                paymentHistory: (assignment.securityDeposit?.payments || []).filter(
+                    (p, index, self) => self.findIndex(t => t._id?.toString() === p._id?.toString()) === index
+                ),
             },
         };
 
@@ -80,15 +85,15 @@ const getSecurityDepositDetails = asyncHandler(async (req, res) => {
 const addSecurityDepositPayment = asyncHandler(async (req, res) => {
     try {
         const user = req.user;
-        const { tenantId } = req.params;
+        const { assignmentId } = req.params;
         const { amount, paymentDate, paymentMethod, transactionId, remarks } = req.body;
 
         if (!user || !["Owner", "Manager"].includes(user.role)) {
             return res.status(403).json(ApiResponse.error("Access denied. Only owners/managers can add payment."));
         }
 
-        if (!mongoose.Types.ObjectId.isValid(tenantId)) {
-            return res.status(400).json(ApiResponse.error("Invalid tenant ID"));
+        if (!mongoose.Types.ObjectId.isValid(assignmentId)) {
+            return res.status(400).json(ApiResponse.error("Invalid assignment ID"));
         }
 
         if (!amount || amount <= 0) {
@@ -99,14 +104,16 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
             return res.status(400).json(ApiResponse.error("Payment method is required"));
         }
 
-        const tenant = await Tenant.findById(tenantId);
-        if (!tenant) {
-            return res.status(404).json(ApiResponse.error("Tenant not found"));
+        const assignment = await mongoose.model("Assignment").findById(assignmentId).populate("tenant", "owner");
+        if (!assignment) {
+            return res.status(404).json(ApiResponse.error("Assignment not found"));
         }
 
-        if (!tenant.isActiveTenant) {
-            return res.status(400).json(ApiResponse.error("Tenant is not currently assigned to a flat"));
+        if (assignment.status !== "Active" && assignment.status !== "Pending Acceptance") {
+            return res.status(400).json(ApiResponse.error("Assignment is not active."));
         }
+
+        const tenant = assignment.tenant;
 
         // Check permission
         if (user.role === "Owner" && tenant.owner?.toString() !== user._id.toString()) {
@@ -114,7 +121,7 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
         }
 
         // Check if already fully paid
-        const remaining = tenant.securityDeposit?.remainingDeposit || 0;
+        const remaining = assignment.securityDeposit?.remainingDeposit || 0;
         if (remaining <= 0) {
             return res.status(400).json(ApiResponse.error("Security deposit is already fully paid"));
         }
@@ -128,16 +135,20 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
 
 
 
+        // Fetch accurate legacy tenant for fallback info
+        const legacyTenant = await Tenant.findById(assignment.tenant._id);
+
         // 🧾 Generate Receipt Number
         const receiptNumber = await generateReceiptNumber(tenant.owner, "SDP", paymentDate || new Date());
 
         // Create payment record
         const payment = await SecurityDepositPayment.create({
-            tenant: tenant._id,
-            flat: tenant.flat,
-            building: tenant.building,
+            tenant: assignment.tenant._id,
+            flat: assignment.flat,
+            assignment: assignment._id, // Add explicit ref linkage
+            building: assignment.building,
             owner: tenant.owner,
-            manager: tenant.manager,
+            manager: assignment.manager,
             paymentDate: paymentDate || new Date(),
             amount,
             paymentMethod,
@@ -147,10 +158,42 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
             receiptNumber, // ✅ Save receipt number
         });
 
-        // Fetch updated tenant
-        const updatedTenant = await Tenant.findById(tenantId)
-            .select("securityDeposit")
-            .lean();
+        // 🟢 Update assignment security deposit tracking natively
+        if (!assignment.securityDeposit) {
+            assignment.securityDeposit = { totalDeposit: 0, paidDeposit: 0, remainingDeposit: 0, paymentStatus: "Pending", payments: [] };
+        }
+
+        // ✅ Recalculate paidDeposit from actual payment records (self-healing, prevents string concat bugs)
+        const allDepositPayments = await SecurityDepositPayment.find({ assignment: assignmentId }).lean();
+        const calculatedPaid = allDepositPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+        const totalDeposit = Number(assignment.securityDeposit.totalDeposit || 0);
+        assignment.securityDeposit.paidDeposit = calculatedPaid;
+        assignment.securityDeposit.remainingDeposit = Math.max(0, totalDeposit - calculatedPaid);
+        assignment.securityDeposit.paymentStatus = assignment.securityDeposit.remainingDeposit <= 0 ? "Paid" : "Partially Paid";
+
+        // ✅ Use $addToSet to prevent duplicate payment IDs (guards against double-tap / race condition)
+        await mongoose.model("Assignment").findByIdAndUpdate(assignmentId, {
+            $set: {
+                "securityDeposit.paidDeposit": assignment.securityDeposit.paidDeposit,
+                "securityDeposit.remainingDeposit": assignment.securityDeposit.remainingDeposit,
+                "securityDeposit.paymentStatus": assignment.securityDeposit.paymentStatus,
+            },
+            $addToSet: { "securityDeposit.payments": payment._id },
+        });
+
+        // 🔙 Legacy Fallback: mirror onto Tenant model (also using $addToSet)
+        if (legacyTenant) {
+            await Tenant.findByIdAndUpdate(legacyTenant._id, {
+                $set: {
+                    "securityDeposit.totalDeposit": assignment.securityDeposit.totalDeposit,
+                    "securityDeposit.paidDeposit": assignment.securityDeposit.paidDeposit,
+                    "securityDeposit.remainingDeposit": assignment.securityDeposit.remainingDeposit,
+                    "securityDeposit.paymentStatus": assignment.securityDeposit.paymentStatus,
+                },
+                $addToSet: { "securityDeposit.payments": payment._id },
+            });
+        }
 
         return res.status(201).json(
             ApiResponse.success(
@@ -163,10 +206,10 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
                         transactionId: payment.transactionId,
                     },
                     securityDeposit: {
-                        totalDeposit: updatedTenant.securityDeposit?.totalDeposit || 0,
-                        paidDeposit: updatedTenant.securityDeposit?.paidDeposit || 0,
-                        remainingDeposit: updatedTenant.securityDeposit?.remainingDeposit || 0,
-                        paymentStatus: updatedTenant.securityDeposit?.paymentStatus || "Pending",
+                        totalDeposit: assignment.securityDeposit.totalDeposit,
+                        paidDeposit: assignment.securityDeposit.paidDeposit,
+                        remainingDeposit: assignment.securityDeposit.remainingDeposit,
+                        paymentStatus: assignment.securityDeposit.paymentStatus,
                     },
                 },
                 "Security deposit payment added successfully"

@@ -1,0 +1,24 @@
+# Redesign TODO
+
+- [ ] Create `Assignment.model.js`
+- [ ] Add `assignment` ref to `Rent.model.js`
+- [ ] Add `assignment` ref to `Payment.model.js`
+- [ ] Add `assignment` ref to `Settlement.model.js`
+- [ ] Write DB Migration Script in `src/scripts/migrateAssignments.js`
+- [ ] Run migration and verify database state locally
+- [ ] Refactor `Tenant.model.js` (remove flat/lease fields)
+- [ ] Refactor `tenantAuth.controller.js` (`createTenant` & `assignFlatToTenant` logic)
+- [ ] Refactor `rent.controller.js` to rely on `Assignment`
+- [ ] Refactor `payment.controller.js` to rely on `Assignment`
+- [ ] Refactor `settlement.controller.js` to rely on `Assignment`
+- [ ] Create `GET /api/v1/tenant/assignments` route
+- [ ] Refactor `GET /api/v1/tenant/profile` to resolve `tenantsrentdetails` and `tenantagreement` exclusively based on the new active `Assignment` the `flatId` maps to
+- [ ] Refactor `listRentsByTenant` to query using `assignmentId` and account for historical context
+- [ ] Refactor `generateRentByMonth` logic to iterate over active `Assignment` records instead of iterating over active `Tenant` profiles
+- [ ] Create `PUT /api/v1/manager/assignment/:assignmentId/conditions` (Document Change Approval)
+- [ ] Ensure `Edit Conditions` mandates `rentIncreaseHistory` insertion when rent changes
+- [ ] Refactor Report APIs' data retrieval layer to rely on `Assignment` (Do NOT alter API request parameters)
+- [ ] Refactor FlatExpense APIs to parse and depend on `assignmentId`
+- [ ] Test the full Flow: Add Tenant -> Assign Flat -> Pay Rent -> Unassign -> Reassign (same flat/different flat)
+- [ ] Verify Document Edit Flow captures rent increase history accurately
+- [ ] Verify Settlement logic with Backdated assignments

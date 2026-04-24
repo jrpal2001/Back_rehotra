@@ -9,6 +9,7 @@ import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+import Assignment from "../../models/Assignment.model.js";
 import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
 
 // 🧹 Helper: Remove empty string fields recursively
@@ -690,75 +691,90 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       },
     };
 
-    // ------------------------------------
-    // ROOMMATES & CAPACITY INFO (moved up for currentTenant fallback)
-    // ------------------------------------
-    // Get all active tenants assigned to this flat (for shared flats)
-    const allFlatTenants = await Tenant.find({
+    // ---------------------------------------------------------
+    // 🛡️ DETECT CURRENT OCCUPANTS (Assignment-First approach)
+    // ---------------------------------------------------------
+    // 1. Find all active assignments for this flat
+    const activeAssignments = await Assignment.find({
       flat: flatId,
-      isActiveTenant: true,
-    })
-      .select("_id fullName phone rehotraID profilePhoto maritalStatus tenantType conditions leaseStart totalMembers idProof addressProof panCard rentDueDay securityDeposit rentAmount leaseEnd familyDetails")
-      .lean();
+      status: "Active",
+    }).populate("tenant").lean();
 
-    // Separate primary tenant and roommates
-    const primaryTenantFromAll = allFlatTenants.find(t => t.tenantType === "Primary" || !t.tenantType);
-    const roommates = allFlatTenants.filter(t => t.tenantType === "Roommate");
+    // 2. Identify Primary vs Roommates from Assignments
+    let primaryAssignment = activeAssignments.find(a => a.tenantType === "Primary") || activeAssignments[0];
+    let otherAssignments = activeAssignments.filter(a => String(a._id) !== String(primaryAssignment?._id));
 
-    // Determine the "current tenant" - use flat.tenant if available, otherwise use primary from allFlatTenants, or first active tenant/roommate
-    // Priority: 1. flat.tenant (populated) 2. Primary tenant from query 3. First roommate 4. Any active tenant
-    const effectiveTenant = flat.tenant || primaryTenantFromAll || roommates[0] || allFlatTenants[0] || null;
+    // 3. Fallback to legacy "isActiveTenant" if no assignments found
+    let legacyTenants = [];
+    if (activeAssignments.length === 0) {
+      legacyTenants = await Tenant.find({
+        flat: flatId,
+        isActiveTenant: true,
+      }).lean();
+    }
+
+    // 4. Determine "Effective" data for main display
+    const effectiveAssignment = primaryAssignment || null;
+    const effectiveTenant = effectiveAssignment?.tenant || legacyTenants[0] || flat.tenant || null;
 
     if (effectiveTenant) {
       const Rent = mongoose.model("Rent");
+      // Find latest rent for the effective assignment (or tenant as fallback)
       const latestRent = await Rent.findOne({
         flat: flatId,
         tenant: effectiveTenant._id,
+        ...(effectiveAssignment && { assignment: effectiveAssignment._id })
       })
         .sort({ createdAt: -1 })
         .lean();
 
       const isBachelor = effectiveTenant.maritalStatus === "Bachelor";
-
-      // Extract tenant conditions
       const tenantConditions = effectiveTenant.conditions || {};
+
+      // 🗓️ Stable IST Date Parsing & Formatting
+      const dueDateIST = formatDateCorrectlyIST(latestRent?.rentDueDate);
+      const rentStartIST = formatDateCorrectlyIST(latestRent?.rentStartDate || effectiveAssignment?.conditions?.rentStartDate || tenantConditions.rentStartDate);
+      const rentEndIST = formatDateCorrectlyIST(latestRent?.rentEndDate || effectiveAssignment?.conditions?.moveOutDate);
+      const leaseStartIST = formatDateCorrectlyIST(effectiveTenant.leaseStart || effectiveAssignment?.leaseStart);
+      const leaseEndIST = formatDateCorrectlyIST(effectiveTenant.leaseEnd || effectiveAssignment?.leaseEnd);
+      const lastPaymentIST = formatDateCorrectlyIST(latestRent?.lastPaymentDate);
+      const moveInIST = formatDateCorrectlyIST(effectiveAssignment?.conditions?.moveInDate || tenantConditions.moveInDate || effectiveTenant.leaseStart);
 
       // Build comprehensive rent details
       const rentDetails = {
-        // Rent amount from tenant
-        rentAmount: effectiveTenant.rentAmount || flat.rent || "",
-        // Due date and day
-        rentDueDate: formatDateCorrectlyIST(latestRent?.rentDueDate)?.format("YYYY-MM-DD") || "",
-        rentDueDay: effectiveTenant.rentDueDay || "",
-        // Due/remaining amount
+        rentAmount: effectiveAssignment?.rentAmount || effectiveTenant.rentAmount || flat.rent || "",
+        rentDueDate: dueDateIST?.format("YYYY-MM-DD") || "",
+        rentDueDateFormatted: dueDateIST?.format("D MMM YYYY") || "",
+        rentDueDay: effectiveAssignment?.rentDueDay || effectiveTenant.rentDueDay || "",
         dueAmount: latestRent?.remainingBalance || "",
-        // Security/Advance deposit
-        advanceAmount: tenantConditions.securityDepositAmount || flat.securityDeposit || "",
-        securityDepositTotal: effectiveTenant.securityDeposit?.totalDeposit || "",
-        securityDepositPaid: effectiveTenant.securityDeposit?.paidDeposit || "",
-        securityDepositRemaining: effectiveTenant.securityDeposit?.remainingDeposit || "",
-        // Payment totals
+        // Security Deposit (Prioritize Assignment tracking)
+        advanceAmount: effectiveAssignment?.securityDeposit?.totalDeposit || tenantConditions.securityDepositAmount || flat.securityDeposit || "",
+        securityDepositTotal: effectiveAssignment?.securityDeposit?.totalDeposit || effectiveTenant.securityDeposit?.totalDeposit || 0,
+        securityDepositPaid: effectiveAssignment?.securityDeposit?.paidDeposit || effectiveTenant.securityDeposit?.paidDeposit || 0,
+        securityDepositRemaining: effectiveAssignment?.securityDeposit?.remainingDeposit || effectiveTenant.securityDeposit?.remainingDeposit || 0,
+        // Balances
         totalPayable: latestRent?.totalPayable || "",
         totalPaid: latestRent?.totalPaid || "",
         remainingBalance: latestRent?.remainingBalance || "",
-        // Rent breakdown
         baseRent: latestRent?.baseRent || "",
         expenses: latestRent?.expenses || "",
         previousBalance: latestRent?.previousBalance || "",
-        // Payment mode (Prepaid/Postpaid)
-        paymentMode: tenantConditions.paymentMode || "",
-        // Rent period dates
-        rentStartDate: latestRent?.rentStartDate || tenantConditions.rentStartDate || "",
-        rentEndDate: latestRent?.rentEndDate || "",
+        paymentMode: effectiveAssignment?.conditions?.paymentMode || tenantConditions.paymentMode || "",
+        // Dates
+        rentStartDate: rentStartIST?.format("YYYY-MM-DD") || "",
+        rentStartDateFormatted: rentStartIST?.format("D MMM YYYY") || "",
+        rentEndDate: rentEndIST?.format("YYYY-MM-DD") || "",
+        rentEndDateFormatted: rentEndIST?.format("D MMM YYYY") || "",
         rentPeriodMonth: latestRent?.month || "",
         rentPeriodYear: latestRent?.year || "",
-        // Lease info
-        leaseStart: effectiveTenant.leaseStart || "",
-        leaseEnd: effectiveTenant.leaseEnd || "",
-        leaseType: tenantConditions.leaseType || "",
-        // Delay info
+        leaseStart: leaseStartIST?.format("YYYY-MM-DD") || "",
+        leaseStartFormatted: leaseStartIST?.format("D MMM YYYY") || "",
+        leaseEnd: leaseEndIST?.format("YYYY-MM-DD") || "",
+        leaseEndFormatted: leaseEndIST?.format("D MMM YYYY") || "",
+        leaseType: effectiveAssignment?.conditions?.leaseType || tenantConditions.leaseType || "",
         delayDays: latestRent?.delayDays || 0,
-        lastPaymentDate: latestRent?.lastPaymentDate || "",
+        lastPaymentDate: lastPaymentIST?.format("YYYY-MM-DD") || "",
+        lastPaymentDateFormatted: lastPaymentIST?.format("D MMM YYYY") || "",
       };
 
       currentTenantDetails = {
@@ -774,19 +790,14 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         idProofs: effectiveTenant.idProof || "",
         addressProof: effectiveTenant.addressProof || "",
         panCard: effectiveTenant.panCard || "",
-        otherBachelorMembers: isBachelor
-          ? (effectiveTenant.totalMembers > 1
-            ? effectiveTenant.totalMembers - 1
-            : 0)
-          : "",
-        moveInDate:
-          effectiveTenant.conditions?.moveInDate ||
-          effectiveTenant.leaseStart ||
-          "",
+        otherBachelorMembers: isBachelor ? Math.max(0, (effectiveTenant.totalMembers || 1) - 1) : "",
+        moveInDate: moveInIST?.format("YYYY-MM-DD") || "",
+        moveInDateFormatted: moveInIST?.format("D MMM YYYY") || "",
         moveOutDate: "N/A",
         paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
-        // Include all rent details
         rentDetails: rentDetails,
+        assignmentId: effectiveAssignment?._id || null,
+        assignmentStatus: effectiveAssignment?.status || "Active",
       };
     }
 
@@ -794,9 +805,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     // PREVIOUS TENANTS (ALWAYS ARRAY WITH OBJECT)
     // ------------------------------------
     let previousTenants = [];
-
     if (flat.previousTenants?.length > 0) {
-      // Map and filter out broken entries (where tenant reference is null/deleted)
       previousTenants = flat.previousTenants
         .map((t) => ({
           id: t.tenant?._id || "",
@@ -806,42 +815,37 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
           profilePhoto: t.tenant?.profilePhoto || "",
           familyMembers: t.tenant?.totalMembers || "",
           idProofs: t.tenant?.idProof || "",
-          moveInDate: t.moveInDate || "",
-          moveOutDate: t.moveOutDate || "",
+          moveInDate: formatDateCorrectlyIST(t.moveInDate)?.format("YYYY-MM-DD") || "",
+          moveOutDate: formatDateCorrectlyIST(t.moveOutDate)?.format("YYYY-MM-DD") || "",
           rentAmount: t.rentAmount || "",
         }))
         .filter((t) => t.id || t.name || t.rehotraID || t.phone)
-        .sort((a, b) => new Date(b.moveOutDate) - new Date(a.moveOutDate)); // Sort by moveOutDate descending
-    }
-
-    // If no previous tenants remain after filtering, return empty array (not placeholder object)
-    if (previousTenants.length === 0) {
-      previousTenants = [];
+        .sort((a, b) => new Date(b.moveOutDate) - new Date(a.moveOutDate));
     }
 
     // ------------------------------------
-    // ROOMMATES LIST & CAPACITY INFO
+    // ROOMMATES LIST (From Active Assignments)
     // ------------------------------------
-    // Format roommates list (allFlatTenants and roommates already defined above)
-    const roommatesList = roommates.map(r => ({
-      id: r._id || "",
-      name: r.fullName || "",
-      phone: r.phone || "",
-      rehotraID: r.rehotraID || "",
-      profilePhoto: r.profilePhoto || "",
-      maritalStatus: r.maritalStatus || "",
-      tenantType: r.tenantType || "Roommate",
-      moveInDate: r.conditions?.moveInDate || "",
+    const roommatesList = otherAssignments.map(a => ({
+      id: a.tenant?._id || "",
+      name: a.tenant?.fullName || "",
+      phone: a.tenant?.phone || "",
+      rehotraID: a.tenant?.rehotraID || "",
+      profilePhoto: a.tenant?.profilePhoto || "",
+      maritalStatus: a.tenant?.maritalStatus || "",
+      tenantType: a.tenantType || "Roommate",
+      assignmentId: a._id,
+      moveInDate: formatDateCorrectlyIST(a.conditions?.moveInDate || a.leaseStart)?.format("YYYY-MM-DD") || "",
     }));
 
     // Calculate capacity info
     const maxMembers = flat.membersAllowed || 1;
-    const currentMembers = allFlatTenants.length;
-    const availableSlots = Math.max(0, maxMembers - currentMembers);
+    const currentMembersCount = activeAssignments.length || (effectiveTenant ? 1 : 0);
+    const availableSlots = Math.max(0, maxMembers - currentMembersCount);
 
     const capacityInfo = {
       maxMembers: maxMembers,
-      currentMembers: currentMembers,
+      currentMembers: currentMembersCount,
       availableSlots: availableSlots,
       isFull: availableSlots === 0,
       hasVacancy: availableSlots > 0,
@@ -849,42 +853,34 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     };
 
     // ------------------------------------
-    // FINAL RESPONSE - Clean structure
+    // FINAL RESPONSE
     // ------------------------------------
     const responseData = {
       ...flat,
       owner: flat.owner || null,
       manager: flat.manager || null,
-      tenant: flat.tenant ? {
-        id: flat.tenant._id || "",
-        name: flat.tenant.fullName || "",
-        rehotraID: flat.tenant.rehotraID || "",
-        phone: flat.tenant.phone || "",
-        profilePhoto: flat.tenant.profilePhoto || "",
-        tenantType: flat.tenant.tenantType || "Primary",
-        agreement: flat.tenant.conditions?.agreement || null,
-      } : (effectiveTenant ? {
+      tenant: effectiveTenant ? {
         id: effectiveTenant._id || "",
         name: effectiveTenant.fullName || "",
         rehotraID: effectiveTenant.rehotraID || "",
         phone: effectiveTenant.phone || "",
         profilePhoto: effectiveTenant.profilePhoto || "",
-        tenantType: effectiveTenant.tenantType || "Primary",
-        agreement: effectiveTenant.conditions?.agreement || null,
-      } : null),
+        tenantType: effectiveAssignment?.tenantType || "Primary",
+        agreement: effectiveAssignment?.conditions?.agreement || effectiveTenant.conditions?.agreement || null,
+      } : null,
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,
-      // NEW: Roommates and capacity info
       roommates: roommatesList,
       totalRoommates: roommatesList.length,
       capacityInfo: capacityInfo,
-      allCurrentTenants: allFlatTenants.map(t => ({
-        id: t._id || "",
-        name: t.fullName || "",
-        phone: t.phone || "",
-        rehotraID: t.rehotraID || "",
-        profilePhoto: t.profilePhoto || "",
-        tenantType: t.tenantType || "Primary",
+      allCurrentTenants: activeAssignments.map(a => ({
+        id: a.tenant?._id || "",
+        name: a.tenant?.fullName || "",
+        phone: a.tenant?.phone || "",
+        rehotraID: a.tenant?.rehotraID || "",
+        profilePhoto: a.tenant?.profilePhoto || "",
+        tenantType: a.tenantType || "Primary",
+        assignmentId: a._id,
       })),
     };
 
@@ -1123,10 +1119,18 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         const dueDateISTMoment = dueDateSource?.rentDueDate
           ? formatDateCorrectlyIST(dueDateSource.rentDueDate)
           : null;
+        // 🆕 Look up active assignment for this tenant+flat
+        const activeAssignment = await Assignment.findOne({
+          tenant: flat.tenant._id,
+          flat: flat._id,
+          status: "Active",
+        }).select("_id").lean();
+
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
           tenantId: flat.tenant._id || "",
+          assignmentId: activeAssignment?._id || null, // 🆕 Assignment ID
           name: flat.tenant.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
@@ -1482,10 +1486,18 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           }
         }
 
+        // 🆕 Look up active assignment for this tenant+flat
+        const activeAssignment = await Assignment.findOne({
+          tenant: flat.tenant._id,
+          flat: flat._id,
+          status: "Active",
+        }).select("_id").lean();
+
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
           tenantId: flat.tenant._id || "",
+          assignmentId: activeAssignment?._id || null, // 🆕 Assignment ID
           name: flat.tenant.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",

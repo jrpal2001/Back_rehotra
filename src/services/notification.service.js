@@ -18,10 +18,20 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "UPCOMING_MONTH_RENT": "upcomingMonthRent",
     "YEARLY_RENT_INCREASE": "yearlyRentIncrease",
     "AGREEMENT_RENEWAL": "agreementRenewal",
+    "RENT_DISCOUNT_APPLIED": null,
     // These types don't have settings, always send
     "MAINTENANCE_REQUEST": null,
     "NEW_TENANT_ADDED": null,
     "ADMIN_BROADCAST": null,
+    "SETTLEMENT_OWNER_REQUESTED": null,
+    "SETTLEMENT_ESCALATED_TO_ADMIN": null,
+    "SETTLEMENT_ADMIN_PROCEEDING": null,
+    "SETTLEMENT_SENT_TO_TENANT": null,
+    "SETTLEMENT_TENANT_ACCEPTED": null,
+    "SETTLEMENT_TENANT_REJECTED": null,
+    "SETTLEMENT_SUPPORT_CONTACT": null,
+    "SETTLEMENT_AUTO_ACCEPTED": null,
+    "SETTLEMENT_UNASSIGN_REMINDER": null,
 };
 
 /**
@@ -205,6 +215,45 @@ export async function notifyRentPaymentReceived(ownerId, managerId, details) {
 }
 
 /**
+ * 🎯 Notify tenant when rent discount is applied
+ * No setting key - always sends
+ */
+export async function notifyRentDiscountApplied(tenantId, details) {
+    const {
+        tenantName,
+        buildingName,
+        floorLabel,
+        flatNumber,
+        month,
+        year,
+        discountAmount,
+        finalPayable
+    } = details;
+
+    const title = `🎯 Rent Discount Applied`;
+    let body = `🏢 ${buildingName || 'Building'}`;
+    if (floorLabel) body += ` | ${floorLabel}`;
+    body += ` | Flat ${flatNumber}`;
+    if (month && year) body += `\n📅 ${month} ${year}`;
+    body += `\n💸 Discount: ₹${discountAmount || 0}`;
+    body += `\n✅ Final Payable: ₹${finalPayable || 0}`;
+
+    const data = {
+        type: "RENT_DISCOUNT_APPLIED",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        floorLabel: floorLabel || "",
+        flatNumber: flatNumber || "",
+        month: month || "",
+        year: year ? String(year) : "",
+        discountAmount: String(discountAmount || 0),
+        finalPayable: String(finalPayable || 0),
+    };
+
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
  * ⏰ Notify about pending rent reminder
  * Setting key: rentPendingReminder
  */
@@ -287,29 +336,50 @@ export async function notifyYearlyRentIncrease(ownerId, managerId, tenantId, det
 }
 
 /**
- * 📝 Notify about agreement renewal
+ * 📝 Notify about agreement renewal / lease end
+ * Triggered 60, 30, and 15 days before leaseEnd
  * Setting key: agreementRenewal
  */
 export async function notifyAgreementRenewal(ownerId, managerId, tenantId, details) {
-    const { tenantName, buildingName, floorLabel, flatNumber, renewalDate } = details;
+    const { tenantName, buildingName, flatNumber, renewalDate, daysRemaining } = details;
 
-    const title = `📝 Agreement Renewal Due`;
-    let body = `🏢 ${buildingName || 'Building'}`;
-    if (floorLabel) body += ` | ${floorLabel}`;
-    body += ` | Flat ${flatNumber}`;
+    const title = `⏰ Lease End Date Approaching`;
+    let body = `🏢 ${buildingName || 'Building'} | Flat ${flatNumber}`;
     body += `\n👤 ${tenantName || 'Tenant'}`;
-    body += `\n📅 Renewal Date: ${renewalDate}`;
+    body += `\n📅 Lease End Date: ${renewalDate}`;
+    body += `\n\n📢 Notice: The lease end date is approaching. [Tenant: Your lease end date is coming. Contact owner to extend the lease or if you want to leave tell the owner].`;
 
     const data = {
         type: "AGREEMENT_RENEWAL",
         tenantName: tenantName || "",
         buildingName: buildingName || "",
-        floorLabel: floorLabel || "",
         flatNumber: flatNumber || "",
-        renewalDate: renewalDate || ""
+        renewalDate: renewalDate || "",
+        daysRemaining: String(daysRemaining || "")
     };
 
     const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 🧾 Notify owner/manager to create settlement and unassign
+ * Triggered 7, 3, and 1 days before leaseEnd
+ */
+export async function notifySettlementUnassignReminder(ownerId, managerId, details) {
+    const { tenantName, buildingName, flatNumber, daysRemaining } = details;
+
+    const title = `🧾 Settlement & Unassign Reminder`;
+    const body = `Lease for ${tenantName || "Tenant"} at Flat ${flatNumber} (${buildingName || "building"}) is ending in ${daysRemaining} day(s). Please create a settlement and unassign the tenant.`;
+
+    const data = {
+        type: "SETTLEMENT_UNASSIGN_REMINDER",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+        daysRemaining: String(daysRemaining || "")
+    };
+
+    const userIds = [ownerId, managerId].filter(Boolean);
     return sendNotificationToUsers(userIds, title, body, data);
 }
 
@@ -358,6 +428,276 @@ export async function notifyNewTenantAdded(ownerId, managerId, tenantName, flatN
     return sendNotificationToUsers(userIds, title, body, data);
 }
 
+// ============================================
+//    🆕 ASSIGNMENT APPROVAL NOTIFICATIONS
+// ============================================
+
+/**
+ * 📩 Notify tenant about pending assignment (needs acceptance)
+ */
+export async function notifyAssignmentPending(tenantId, details) {
+    const { flatNumber, buildingName, ownerName } = details;
+    const title = `🏠 New Flat Assignment Request`;
+    const body = `${ownerName || "Owner"} wants to assign you to Flat ${flatNumber} in ${buildingName || "building"}. Please accept or reject.`;
+    const data = { type: "ASSIGNMENT_PENDING", flatNumber: flatNumber || "", buildingName: buildingName || "" };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ✅ Notify owner/manager when tenant accepts assignment
+ */
+export async function notifyAssignmentAccepted(ownerId, managerId, details) {
+    const { tenantName, flatNumber } = details;
+    const title = `✅ Tenant Accepted Assignment`;
+    const body = `${tenantName || "Tenant"} has accepted the assignment for Flat ${flatNumber}`;
+    const data = { type: "ASSIGNMENT_ACCEPTED", flatNumber: flatNumber || "", tenantName: tenantName || "" };
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * ❌ Notify owner/manager when tenant rejects assignment
+ */
+export async function notifyAssignmentRejected(ownerId, managerId, details) {
+    const { tenantName, flatNumber } = details;
+    const title = `❌ Tenant Rejected Assignment`;
+    const body = `${tenantName || "Tenant"} has rejected the assignment for Flat ${flatNumber}. The flat is now available again.`;
+    const data = { type: "ASSIGNMENT_REJECTED", flatNumber: flatNumber || "", tenantName: tenantName || "" };
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 🔄 Notify tenant about reassignment (lease renewal) proposal
+ */
+export async function notifyReassignmentProposed(tenantId, details) {
+    const { flatNumber, buildingName, newLeaseEnd } = details;
+    const title = `🔄 Lease Renewal Proposal`;
+    const body = `Your lease for Flat ${flatNumber} in ${buildingName || "building"} is being renewed until ${newLeaseEnd || "new date"}. Please accept or reject.`;
+    const data = { type: "REASSIGNMENT_PROPOSED", flatNumber: flatNumber || "", buildingName: buildingName || "" };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * 📝 Notify tenant about condition update proposal
+ */
+export async function notifyConditionUpdateProposed(tenantId, details) {
+    const { flatNumber, buildingName, changeDescription } = details;
+    const title = `📝 Condition Update Request`;
+    const body = `New conditions proposed for Flat ${flatNumber}: ${changeDescription || "Details updated"}. Please accept or reject.`;
+    const data = { type: "CONDITION_UPDATE_PROPOSED", flatNumber: flatNumber || "", buildingName: buildingName || "" };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * 📢 Notify owner/manager about tenant's response to reassignment/condition update
+ */
+export async function notifyUpdateResponse(ownerId, managerId, details) {
+    const { tenantName, flatNumber, updateType, accepted } = details;
+    const status = accepted ? "Accepted ✅" : "Rejected ❌";
+    const typeLabel = updateType === "Reassignment" ? "Lease Renewal" : "Condition Update";
+    const title = `${typeLabel} ${status}`;
+    const body = `${tenantName || "Tenant"} has ${accepted ? "accepted" : "rejected"} the ${typeLabel.toLowerCase()} for Flat ${flatNumber}`;
+    const data = { type: "UPDATE_RESPONSE", flatNumber: flatNumber || "", tenantName: tenantName || "", updateType: updateType || "", accepted: String(accepted) };
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * ⏰ Notify both parties about auto-unassignment at lease end
+ */
+export async function notifyAutoUnassign(ownerId, managerId, tenantId, details) {
+    const { tenantName, flatNumber, buildingName } = details;
+    const title = `⏰ Lease Ended - Tenant Unassigned`;
+    const body = `The lease for ${tenantName || "Tenant"} at Flat ${flatNumber} in ${buildingName || "building"} has ended. Settlement has been created and the tenant has been unassigned.`;
+    const data = { type: "AUTO_UNASSIGN", flatNumber: flatNumber || "", tenantName: tenantName || "" };
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 🧾 Notify tenant when owner/manager initiates settlement
+ */
+export async function notifySettlementOwnerRequested(tenantId, details) {
+    const { flatNumber, initiatedByName } = details;
+    const title = `🧾 Settlement Request`;
+    // const body = `${initiatedByName || "Owner/Manager"} initiated settlement for Flat ${flatNumber || ""}. Please accept or reject.`;
+    const body = `Your settlement request has been initiated for Flat ${flatNumber || ""}.Please review and accept or reject the request.`;
+    const data = {
+        type: "SETTLEMENT_OWNER_REQUESTED",
+        flatNumber: flatNumber || "",
+        initiatedByName: initiatedByName || "",
+    };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * 🚨 Notify all admins when owner/manager escalates settlement
+ */
+export async function notifySettlementEscalatedToAdmin(adminIds, details) {
+    const { tenantName, flatNumber, escalatedByName } = details;
+    const title = `🚨 Settlement Escalated`;
+    const body = `${escalatedByName || "Owner/Manager"} escalated settlement for ${tenantName || "Tenant"} (Flat ${flatNumber || ""}).`;
+    const data = {
+        type: "SETTLEMENT_ESCALATED_TO_ADMIN",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+        escalatedByName: escalatedByName || "",
+    };
+    return sendNotificationToUsers((adminIds || []).filter(Boolean), title, body, data);
+}
+
+/**
+ * 🔄 Notify owner/manager that admin is proceeding settlement
+ */
+export async function notifySettlementAdminProceeding(ownerId, managerId, details) {
+    const { tenantName, flatNumber, dueAtText } = details;
+    const title = `🔄 Admin Proceeding Settlement`;
+    const body = `Admin sent settlement for ${tenantName || "Tenant"} (Flat ${flatNumber || ""}) to tenant for response${dueAtText ? ` by ${dueAtText}` : ""}.`;
+    const data = {
+        type: "SETTLEMENT_ADMIN_PROCEEDING",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+        dueAtText: dueAtText || "",
+    };
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 📩 Notify tenant that admin has sent settlement with deadline
+ */
+export async function notifySettlementSentToTenant(tenantId, details) {
+    const { flatNumber, dueAtText } = details;
+    const title = `📩 Admin Settlement Request`;
+    const body = `Admin reviewed settlement for Flat ${flatNumber || ""}. Please accept or reject${dueAtText ? ` before ${dueAtText}` : ""}.Otherwise, the settlement will be auto-accepted.`;
+    const data = {
+        type: "SETTLEMENT_SENT_TO_TENANT",
+        flatNumber: flatNumber || "",
+        dueAtText: dueAtText || "",
+    };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ✅ Notify owner/manager and admins when tenant accepts settlement
+ */
+export async function notifySettlementTenantAccepted(ownerId, managerId, adminIds, details) {
+    const { tenantName, flatNumber } = details;
+    const title = `✅ Settlement Accepted`;
+    const body = `${tenantName || "Tenant"} accepted settlement for Flat ${flatNumber || ""}. No further admin action is required.`;
+    const data = {
+        type: "SETTLEMENT_TENANT_ACCEPTED",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+    };
+    const userIds = [ownerId, managerId, ...(adminIds || [])].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * ❌ Notify owner, manager, and admins when tenant rejects settlement with reason
+ */
+export async function notifySettlementTenantRejected(ownerId, managerId, adminIds, details) {
+    const { tenantName, flatNumber, reason } = details;
+    const title = `❌ Settlement Rejected`;
+    const body = `${tenantName || "Tenant"} rejected settlement for Flat ${flatNumber || ""}. Reason: ${reason || "Not provided"}.`;
+    const data = {
+        type: "SETTLEMENT_TENANT_REJECTED",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+        reason: reason || "",
+    };
+    const userIds = [ownerId, managerId, ...(adminIds || [])].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 📞 Notify tenant to contact support after rejection
+ */
+export async function notifySettlementSupportContact(tenantId, details) {
+    const { supportPhone } = details;
+    const title = `📞 Settlement Support`;
+    const body = `You rejected the settlement. Please contact support at ${supportPhone || "support number"}.`;
+    const data = {
+        type: "SETTLEMENT_SUPPORT_CONTACT",
+        supportPhone: supportPhone || "",
+    };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ⏰ Notify parties when admin deadline expires and settlement auto-accepts
+ */
+export async function notifySettlementAutoAccepted(ownerId, managerId, tenantId, details) {
+    const { tenantName, flatNumber } = details;
+    const title = `⏰ Settlement Auto-Accepted`;
+    const body = `Tenant ${tenantName || ""} did not respond in time for Flat ${flatNumber || ""}. Admin timeout auto-accepted the settlement.`;
+    const data = {
+        type: "SETTLEMENT_AUTO_ACCEPTED",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+    };
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * ✅ Notify parties when admin manually resolves a settlement after offline negotiation
+ */
+export async function notifySettlementAdminResolved(ownerId, managerId, tenantId, details) {
+    const { tenantName, flatNumber } = details;
+    const title = `✅ Settlement Resolved by Admin`;
+    const body = `Admin has manually resolved the settlement for Flat ${flatNumber || ""} after reviewing the dispute with ${tenantName || "Tenant"}.`;
+    const data = {
+        type: "SETTLEMENT_ADMIN_RESOLVED",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+    };
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * 🏠 Notify tenant when owner/manager requests a visit
+ */
+export async function notifyVisitRequestPending(tenantId, details) {
+    const { requestedByRole, requestId } = details;
+    const title = `🏠 New Visit Request`;
+    const body = `${requestedByRole} wants to visit your flat. Please check and respond.`;
+    const data = { type: "VISIT_REQUEST_PENDING", requestId: String(requestId) };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ✅ Notify owner/manager when tenant accepts a visit
+ */
+export async function notifyVisitRequestAccepted(userId, details) {
+    const { tenantName, flatNumber, buildingName, visitDate, visitTime, requestId } = details;
+    const title = `✅ Visit Request Accepted`;
+    const body = `Tenant ${tenantName} accepted your visit for Flat ${flatNumber} in ${buildingName} on ${visitDate} at ${visitTime}.`;
+    const data = { 
+        type: "VISIT_REQUEST_ACCEPTED", 
+        requestId: String(requestId),
+        tenantName,
+        flatNumber,
+        buildingName,
+        visitTime
+    };
+    return sendNotificationToUsers([userId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ❌ Notify owner/manager when tenant rejects a visit
+ */
+export async function notifyVisitRequestRejected(userId, details) {
+    const { tenantName, flatNumber, reason, requestId } = details;
+    const title = `❌ Visit Request Rejected`;
+    const body = `Tenant ${tenantName} rejected the visit request for Flat ${flatNumber}. Reason: ${reason}`;
+    const data = { type: "VISIT_REQUEST_REJECTED", requestId: String(requestId) };
+    return sendNotificationToUsers([userId].filter(Boolean), title, body, data);
+}
+
 /**
  * 📋 Export all notification functions
  */
@@ -365,13 +705,33 @@ export const notificationService = {
     sendNotificationToUser,
     sendNotificationToUsers,
     notifyRentPaymentReceived,
+    notifyRentDiscountApplied,
     notifyPendingRentReminder,
     notifyUpcomingMonthRent,
     notifyYearlyRentIncrease,
     notifyAgreementRenewal,
     notifyMaintenanceRequest,
     notifyNewTenantAdded,
+    notifyAssignmentPending,
+    notifyAssignmentAccepted,
+    notifyAssignmentRejected,
+    notifyReassignmentProposed,
+    notifyConditionUpdateProposed,
+    notifyUpdateResponse,
+    notifyAutoUnassign,
+    notifySettlementOwnerRequested,
+    notifySettlementEscalatedToAdmin,
+    notifySettlementAdminProceeding,
+    notifySettlementSentToTenant,
+    notifySettlementTenantAccepted,
+    notifySettlementTenantRejected,
+    notifySettlementSupportContact,
+    notifySettlementAutoAccepted,
+    notifySettlementAdminResolved,
+    notifySettlementUnassignReminder,
+    notifyVisitRequestPending,
+    notifyVisitRequestAccepted,
+    notifyVisitRequestRejected,
 };
 
 export default notificationService;
-

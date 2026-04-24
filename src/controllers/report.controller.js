@@ -21,6 +21,24 @@ import SecurityDepositPayment from "../models/securityDepositPayment.model.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
 import { LandSell } from "../models/landsell.model.js";
 
+const calculateTotalPayable = ({
+  baseRent = 0,
+  previousBalance = 0,
+  maintenanceCharges = 0,
+  expenses = 0,
+  discountAmount = 0,
+  lateFeeAmount = 0,
+}) =>
+  Math.max(
+    0,
+    (baseRent || 0) +
+    (previousBalance || 0) +
+    (maintenanceCharges || 0) +
+    (expenses || 0) +
+    (lateFeeAmount || 0) -
+    (discountAmount || 0)
+  );
+
 
 // owner's buildings report
 const getbuildings = asyncHandler(async (req, res) => {
@@ -3403,7 +3421,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       tenant: user._id,
       rent: { $in: activeRentIds }  // ✅ Only payments for Active rents
     })
-      .populate("rent", "month year baseRent maintenanceCharges expenses totalPayable totalPaid remainingBalance paymentStatus status")
+      .populate("rent", "month year baseRent maintenanceCharges expenses discountAmount totalPayable totalPaid remainingBalance paymentStatus status")
       .populate("flat", "flatNumber floorLabel")
       .populate("owner", "bankDetails.signature") // ✅ Populate Owner Signature
       .populate("manager", "bankDetails.signature") // ✅ Populate Manager Signature
@@ -3440,7 +3458,14 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     // Now format payments (keeping original sort order: newest first)
     const formattedPayments = payments.map((payment) => {
       const rent = payment.rent || {};
-      const purePayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + (rent.expenses || 0);
+      const purePayable = calculateTotalPayable({
+        baseRent: rent.baseRent || 0,
+        previousBalance: 0,
+        maintenanceCharges: rent.maintenanceCharges || 0,
+        expenses: rent.expenses || 0,
+        discountAmount: rent.discountAmount || 0,
+        lateFeeAmount: rent.lateFeeAmount || 0,
+      });
       const rentId = rent._id?.toString() || "no-rent";
 
       // Find this payment's cumulative value
@@ -3462,8 +3487,10 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         // ✅ Show progressive values at the time of THIS payment
         rentPayableBreakdown: {
           baseRent: rent.baseRent || 0,
+          discountAmount: rent.discountAmount || 0,
           maintenanceCharges: rent.maintenanceCharges || 0,
           expenses: rent.expenses || 0,
+          lateFeeAmount: rent.lateFeeAmount || 0,
           totalPayable: purePayable,
           totalPaidBeforeThis: Math.max(0, cumulativePaidAtThisPoint - (payment.amount || 0)),
           thisPaymentAmount: payment.amount || 0,
@@ -3531,8 +3558,15 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
 
       // Update rent record with dynamic values
       rent.expenses = dynamicExpenses;
-      rent.totalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
-      rent.remainingBalance = rent.totalPayable - (rent.totalPaid || 0);
+      rent.totalPayable = calculateTotalPayable({
+        baseRent: rent.baseRent || 0,
+        previousBalance: rent.previousBalance || 0,
+        maintenanceCharges: rent.maintenanceCharges || 0,
+        expenses: dynamicExpenses,
+        discountAmount: rent.discountAmount || 0,
+        lateFeeAmount: rent.lateFeeAmount || 0,
+      });
+      rent.remainingBalance = Math.max(0, rent.totalPayable - (rent.totalPaid || 0));
 
       // ✅ Add boolean indicators for easy UI checks
       rent.hasPayments = Array.isArray(rent.payments) && rent.payments.length > 0;
@@ -3629,6 +3663,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
 
     // 🔟 Calculate overall summary
     const totalBaseRent = rentRecords.reduce((sum, rent) => sum + (rent.baseRent || 0), 0);
+    const totalDiscount = rentRecords.reduce((sum, rent) => sum + (rent.discountAmount || 0), 0);
     // ✅ Calculate expenses from fetched FlatExpense records (not stored rent.expenses which may be 0)
     const totalExpensesAmount = formattedExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
     // ✅ Calculate totalPayable dynamically: baseRent + maintenance + expenses
@@ -3705,6 +3740,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
           expenses: monthExpenses,
           summary: {
             baseRent: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
+            totalDiscount: monthRents.reduce((sum, r) => sum + (r.discountAmount || 0), 0),
             expenses: monthRents.reduce((sum, r) => sum + (r.expenses || 0), 0),  // ✅ Uses dynamic expenses
             serviceCharges: monthExpenses.reduce((sum, e) => sum + (e.amount || 0), 0),
             totalPayable: monthRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0),  // ✅ Uses dynamic totalPayable
@@ -3871,6 +3907,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       } : undefined,
       summary: {
         totalBaseRent,
+        totalDiscount,
         maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service charge
         totalAmount: totalBaseRent + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
         totalExpenses: totalExpensesAmount,
@@ -3939,11 +3976,20 @@ const tenantagreement = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Tenant is not assigned to any flat"));
     }
 
+    // 🆕 Try to get agreement from Active Assignment first
+    const Assignment = mongoose.model("Assignment");
+    const activeAssignment = await Assignment.findOne({
+      tenant: user._id,
+      flat: tenant.flat._id || tenant.flat,
+      status: "Active",
+    }).select("conditions").lean();
+
     // Check if agreement exists
-    const agreementUrl = tenant.conditions?.agreement || null;
+    // Priority: Assignment.conditions.agreement > Tenant.conditions.agreement
+    const agreementUrl = activeAssignment?.conditions?.agreement || tenant.conditions?.agreement || null;
 
     if (!agreementUrl) {
-      return res.status(404).json(ApiResponse.error("No agreement file found for this tenant"));
+      return res.status(404).json(ApiResponse.error("No agreement file found for this assignment/tenant"));
     }
 
     const response = {
@@ -4319,6 +4365,926 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
   }
 });
 
+const tenantReportByAssignment = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType;
+    const { assignmentId } = req.params;
+
+    // 1️⃣ Only tenants can access this report
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only tenants can view this report"));
+    }
+
+    if (!assignmentId) {
+      return res.status(400).json(ApiResponse.error("Assignment ID is required"));
+    }
+
+    // 2️⃣ Get month and year from query params
+    const currentDate = new Date();
+    const requestedMonth = req.query.month || null; // null means show all months
+    const requestedYear = req.query.year ? parseInt(req.query.year) : currentDate.getFullYear();
+
+    const validMonths = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"
+    ];
+
+    // Validate month if provided
+    if (requestedMonth && !validMonths.includes(requestedMonth)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Invalid month. Please provide a valid month name"));
+    }
+
+    if (Number.isNaN(requestedYear)) {
+      return res.status(400).json(ApiResponse.error("Invalid year value"));
+    }
+
+    // 3️⃣ Get Assignment with detailed population
+    const Assignment = mongoose.model("Assignment");
+    const assignment = await Assignment.findById(assignmentId)
+      .populate("tenant", "fullName phone rehotraID profilePhoto")
+      .populate("flat", "flatNumber floorLabel rent securityDeposit maintenanceCharges flatType")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
+      .populate("owner", "fullName phone rehotraID bankDetails.signature")
+      .populate("manager", "fullName phone rehotraID bankDetails.signature")
+      .populate({
+        path: "securityDeposit.payments",
+        populate: [
+          { path: "owner", select: "fullName role bankDetails.signature" },
+          { path: "manager", select: "fullName role bankDetails.signature" },
+          { path: "flat", select: "flatNumber floorLabel securityDeposit" },
+          { path: "building", select: "buildingName" }
+        ]
+      })
+      .lean();
+
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    if (assignment.tenant?._id?.toString() !== user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied. You do not own this assignment."));
+    }
+
+    // 4️⃣ Fetch Rent for this assignment
+    const rentQuery = {
+      assignment: assignmentId,
+      year: { $in: [requestedYear, requestedYear - 1] },
+    };
+
+    const allRentRecords = await Rent.find(rentQuery)
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .populate("owner", "fullName rehotraID bankDetails.signature")
+      .populate("manager", "fullName rehotraID bankDetails.signature")
+      .sort({ year: 1, createdAt: 1 })
+      .lean();
+
+    // 5️⃣ Filter Rents based on Report Logic
+    const rentRecords = allRentRecords.filter(rent => {
+      let reportMonthIndex = validMonths.indexOf(rent.month);
+      let reportYear = rent.year;
+
+      const reportMonthName = validMonths[reportMonthIndex];
+
+      // Filter Logic
+      if (reportYear !== requestedYear) return false;
+      if (requestedMonth && reportMonthName !== requestedMonth) return false;
+
+      rent.reportMonth = reportMonthName;
+      rent.reportYear = reportYear;
+
+      return true;
+    });
+
+    // 6️⃣ Build date range for expenses
+    let startDate, endDate;
+    if (requestedMonth) {
+      const monthIndex = validMonths.indexOf(requestedMonth);
+      startDate = new Date(requestedYear, monthIndex, 1);
+      endDate = new Date(requestedYear, monthIndex + 1, 0, 23, 59, 59, 999);
+    } else {
+      startDate = new Date(requestedYear, 0, 1);
+      endDate = new Date(requestedYear, 11, 31, 23, 59, 59, 999);
+    }
+
+    // 7️⃣ Fetch payment records for Active rents of this assignment
+    const activeRentIds = rentRecords.map(r => r._id);
+
+    const payments = await Payment.find({
+      assignment: assignmentId,
+      rent: { $in: activeRentIds }
+    })
+      .populate("rent", "month year baseRent maintenanceCharges expenses discountAmount totalPayable totalPaid remainingBalance paymentStatus status")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("owner", "bankDetails.signature")
+      .populate("manager", "bankDetails.signature")
+      .sort({ paymentDate: -1 })
+      .lean();
+
+    // Format payments with progressive totals
+    const paymentsByRent = {};
+    const sortedPayments = [...payments].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+    sortedPayments.forEach((payment) => {
+      const rentId = payment.rent?._id?.toString() || "no-rent";
+      if (!paymentsByRent[rentId]) {
+        paymentsByRent[rentId] = { cumulativePaid: 0, payments: [] };
+      }
+      paymentsByRent[rentId].cumulativePaid += payment.amount || 0;
+      paymentsByRent[rentId].payments.push({
+        paymentId: payment._id,
+        cumulativePaidAtThisPoint: paymentsByRent[rentId].cumulativePaid,
+      });
+    });
+
+    const formattedPayments = payments.map((payment) => {
+      const rent = payment.rent || {};
+      const purePayable = calculateTotalPayable({
+        baseRent: rent.baseRent || 0,
+        previousBalance: 0,
+        maintenanceCharges: rent.maintenanceCharges || 0,
+        expenses: rent.expenses || 0,
+        discountAmount: rent.discountAmount || 0,
+        lateFeeAmount: rent.lateFeeAmount || 0,
+      });
+      const rentId = rent._id?.toString() || "no-rent";
+
+      const rentPayments = paymentsByRent[rentId]?.payments || [];
+      const paymentInfo = rentPayments.find(p => p.paymentId.toString() === payment._id.toString());
+      const cumulativePaidAtThisPoint = paymentInfo?.cumulativePaidAtThisPoint || payment.amount || 0;
+
+      let receivedBySignature = null;
+      if (payment.receivedBy === "Owner" && payment.owner?.bankDetails?.signature) {
+        receivedBySignature = payment.owner.bankDetails.signature;
+      } else if (payment.receivedBy === "Manager" && payment.manager?.bankDetails?.signature) {
+        receivedBySignature = payment.manager.bankDetails.signature;
+      }
+
+      return {
+        ...payment,
+        receivedBySignature,
+        rentPayableBreakdown: {
+          baseRent: rent.baseRent || 0,
+          discountAmount: rent.discountAmount || 0,
+          maintenanceCharges: rent.maintenanceCharges || 0,
+          expenses: rent.expenses || 0,
+          lateFeeAmount: rent.lateFeeAmount || 0,
+          totalPayable: purePayable,
+          totalPaidBeforeThis: Math.max(0, cumulativePaidAtThisPoint - (payment.amount || 0)),
+          thisPaymentAmount: payment.amount || 0,
+          totalPaidAfterThis: cumulativePaidAtThisPoint,
+          totalRemaining: Math.max(0, purePayable - cumulativePaidAtThisPoint),
+        },
+      };
+    });
+
+    // 8️⃣ Fetch expenses
+    const earliestRent = rentRecords.length > 0
+      ? rentRecords.reduce((earliest, r) => new Date(r.createdAt) < new Date(earliest.createdAt) ? r : earliest, rentRecords[0])
+      : null;
+    const latestRent = rentRecords.length > 0
+      ? rentRecords.reduce((latest, r) => new Date(r.rentEndDate) > new Date(latest.rentEndDate) ? r : latest, rentRecords[0])
+      : null;
+
+    const expenseStartDate = earliestRent ? new Date(earliestRent.createdAt) : startDate;
+    const expenseEndDate = latestRent ? new Date(latestRent.rentEndDate) : endDate;
+
+    const expenses = await mongoose.model("FlatExpense").find({
+      assignment: assignmentId,
+      createdAt: { $gte: expenseStartDate, $lte: expenseEndDate },
+    })
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const formattedExpenses = expenses.map((expense) => ({
+      _id: expense._id,
+      serviceType: expense.serviceType,
+      amount: expense.amount,
+      date: expense.createdAt,
+      includeInRent: expense.includeInRent,
+      remark: expense.remark || "",
+      flat: expense.flat,
+      building: expense.building,
+      status: expense.includeInRent ? "Included in Rent" : "Paid",
+    }));
+
+    // Calculate dynamic expenses for each rent
+    const sortedRents = [...rentRecords].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+    sortedRents.forEach((rent) => {
+      const rentStart = new Date(rent.rentStartDate);
+      const rentEnd = new Date(rent.rentEndDate);
+
+      const rentExpenses = expenses.filter(exp => {
+        const expDate = new Date(exp.expenseDate || exp.createdAt);
+        return expDate >= rentStart && expDate <= rentEnd;
+      });
+
+      const dynamicExpenses = rentExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+
+      rent.expenses = dynamicExpenses;
+      rent.totalPayable = calculateTotalPayable({
+        baseRent: rent.baseRent || 0,
+        previousBalance: rent.previousBalance || 0,
+        maintenanceCharges: rent.maintenanceCharges || 0,
+        expenses: dynamicExpenses,
+        discountAmount: rent.discountAmount || 0,
+        lateFeeAmount: rent.lateFeeAmount || 0,
+      });
+      rent.remainingBalance = Math.max(0, rent.totalPayable - (rent.totalPaid || 0));
+      rent.hasPayments = Array.isArray(rent.payments) && rent.payments.length > 0;
+      rent.hasExpenses = rentExpenses.length > 0;
+      rent.expenseDetails = rentExpenses.map(exp => ({
+        expenseId: exp._id,
+        serviceType: exp.serviceType,
+        amount: exp.amount,
+        expenseDate: exp.expenseDate,
+        createdAt: exp.createdAt,
+        remark: exp.remark || ""
+      }));
+    });
+
+    const rentDynamicValues = {};
+    sortedRents.forEach(rent => {
+      rentDynamicValues[rent._id.toString()] = {
+        expenses: rent.expenses,
+        totalPayable: rent.totalPayable,
+        remainingBalance: rent.remainingBalance
+      };
+    });
+
+    formattedPayments.forEach(payment => {
+      const rentId = payment.rent?._id?.toString();
+      if (rentId && rentDynamicValues[rentId]) {
+        const dynamicVals = rentDynamicValues[rentId];
+        if (payment.rent) {
+          payment.rent.expenses = dynamicVals.expenses;
+          payment.rent.totalPayable = dynamicVals.totalPayable;
+          payment.rent.remainingBalance = dynamicVals.remainingBalance;
+        }
+        if (payment.rentPayableBreakdown) {
+          payment.rentPayableBreakdown.expenses = dynamicVals.expenses;
+          payment.rentPayableBreakdown.totalPayable = dynamicVals.totalPayable;
+          payment.rentPayableBreakdown.totalRemaining = Math.max(0, dynamicVals.totalPayable - payment.rentPayableBreakdown.totalPaidAfterThis);
+          payment.rentPayableBreakdown.paidDateIST = payment.createdAt ? moment(payment.createdAt).utcOffset("+05:30").format() : null;
+        }
+      }
+    });
+
+    const paymentsByRentId = {};
+    formattedPayments.forEach(payment => {
+      const rentId = payment.rent?._id?.toString();
+      if (rentId) {
+        if (!paymentsByRentId[rentId]) paymentsByRentId[rentId] = [];
+        paymentsByRentId[rentId].push(payment);
+      }
+    });
+
+    sortedRents.forEach(rent => {
+      rent.payments = paymentsByRentId[rent._id.toString()] || [];
+    });
+
+    let onTimePayments = 0;
+    let latePayments = 0;
+
+    rentRecords.forEach((rent) => {
+      if (rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid") {
+        if (rent.lastPaymentDate && rent.rentDueDate) {
+          if (new Date(rent.lastPaymentDate) <= new Date(rent.rentDueDate)) {
+            onTimePayments++;
+          } else {
+            latePayments++;
+          }
+        } else if (rent.delayDays && rent.delayDays > 0) {
+          latePayments++;
+        } else {
+          onTimePayments++;
+        }
+      }
+    });
+
+    const totalBaseRent = rentRecords.reduce((sum, rent) => sum + (rent.baseRent || 0), 0);
+    const totalDiscount = rentRecords.reduce((sum, rent) => sum + (rent.discountAmount || 0), 0);
+    const totalExpensesAmount = formattedExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+    const storedTotalPayable = rentRecords.reduce((sum, rent) => sum + (rent.totalPayable || 0), 0);
+    const storedExpenses = rentRecords.reduce((sum, rent) => sum + (rent.expenses || 0), 0);
+    const expenseDiff = totalExpensesAmount - storedExpenses;
+    const totalPayable = storedTotalPayable + Math.max(0, expenseDiff);
+    const totalPaid = rentRecords.reduce((sum, rent) => sum + (rent.totalPaid || 0), 0);
+    const remainingBalance = totalPayable - totalPaid;
+    const totalPaymentsAmount = payments.reduce((sum, payment) => sum + (payment.amount || 0), 0);
+    const totalServiceCharges = formattedExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+
+    let monthlyBreakdown = null;
+    if (!requestedMonth) {
+      monthlyBreakdown = validMonths.map((month) => {
+        const monthRents = sortedRents.filter((r) => r.reportMonth === month);
+        const monthPayments = formattedPayments.filter((p) => {
+          const rentForPayment = rentRecords.find(r => r._id.toString() === p.rent?._id?.toString());
+          return rentForPayment?.reportMonth === month;
+        });
+        const monthExpenses = formattedExpenses.filter((e) => {
+          const expMonth = new Date(e.date).toLocaleString('en-US', { month: 'long' });
+          return expMonth === month;
+        });
+
+        let monthPaymentStatus = "No Records";
+        let isLatePayment = false;
+
+        if (monthRents.length > 0) {
+          const paidRents = monthRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Partially Paid");
+          if (paidRents.length > 0) {
+            isLatePayment = paidRents.some(r => {
+              if (r.lastPaymentDate && r.rentDueDate) {
+                return new Date(r.lastPaymentDate) > new Date(r.rentDueDate);
+              }
+              return r.delayDays && r.delayDays > 0;
+            });
+            monthPaymentStatus = isLatePayment ? "Late Payment" : "On Time";
+          } else {
+            monthPaymentStatus = monthRents[0].paymentStatus;
+          }
+        }
+
+        return {
+          month,
+          year: requestedYear,
+          rentPayment: monthRents.length > 0 ? {
+            rentAmount: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
+            dueDate: monthRents[0]?.rentDueDate || null,
+            paidDate: monthRents[0]?.lastPaymentDate || null,
+            paymentMode: monthPayments.length > 0 ? monthPayments[0].paymentMethod : null,
+            paymentStatus: monthPaymentStatus,
+            isLatePayment,
+          } : null,
+          services: monthExpenses.map((e) => ({
+            serviceType: e.serviceType,
+            amount: e.amount,
+            date: e.date,
+            status: e.status,
+            remark: e.remark,
+          })),
+          rentRecords: monthRents,
+          payments: monthPayments,
+          expenses: monthExpenses,
+          summary: {
+            baseRent: monthRents.reduce((sum, r) => sum + (r.baseRent || 0), 0),
+            totalDiscount: monthRents.reduce((sum, r) => sum + (r.discountAmount || 0), 0),
+            expenses: monthRents.reduce((sum, r) => sum + (r.expenses || 0), 0),
+            serviceCharges: monthExpenses.reduce((sum, e) => sum + (e.amount || 0), 0),
+            totalPayable: monthRents.reduce((sum, r) => sum + (r.totalPayable || 0), 0),
+            totalPaid: monthRents.reduce((sum, r) => sum + (r.totalPaid || 0), 0),
+            remainingBalance: monthRents.reduce((sum, r) => sum + (r.remainingBalance || 0), 0),
+            paymentStatus: monthPaymentStatus,
+          },
+        };
+      }).filter((m) => m.rentRecords.length > 0 || m.payments.length > 0 || m.expenses.length > 0);
+    }
+
+    const response = {
+      assignment: {
+        id: assignment._id,
+        tenant: assignment.tenant,
+        flat: assignment.flat,
+        building: assignment.building,
+        status: assignment.status,
+        conditions: assignment.conditions,
+        owner: assignment.owner,
+        manager: assignment.manager,
+      },
+      filter: {
+        month: requestedMonth || "All Months",
+        year: requestedYear,
+      },
+      securityDeposit: (() => {
+        const totalDeposit = assignment.securityDeposit?.totalDeposit || 0;
+        const depositPaymentsList = assignment.securityDeposit?.payments || [];
+        
+        const sortedDepositPayments = [...depositPaymentsList].sort(
+          (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+        );
+
+        let cumulativePaid = 0;
+        const formattedDepositPayments = sortedDepositPayments.map(payment => {
+          const paidBeforeThis = cumulativePaid;
+          cumulativePaid += payment.amount || 0;
+
+          let receivedBySignature = null;
+          if (payment.receivedBy === "Owner" && payment.owner?.bankDetails?.signature) {
+            receivedBySignature = payment.owner.bankDetails.signature;
+          } else if (payment.receivedBy === "Manager" && payment.manager?.bankDetails?.signature) {
+            receivedBySignature = payment.manager.bankDetails.signature;
+          }
+
+          return {
+            paymentId: payment._id || "",
+            paymentDate: payment.paymentDate || "",
+            amount: payment.amount || 0,
+            flat: payment.flat,
+            building: payment.building,
+            paymentMethod: payment.paymentMethod || "",
+            transactionId: payment.transactionId || "",
+            receivedBy: payment.receivedBy || "",
+            receivedBySignature,
+            remarks: payment.remarks || "",
+            createdAt: payment.createdAt || "",
+            depositBreakdown: {
+              totalDeposit: totalDeposit,
+              totalPaidBeforeThis: paidBeforeThis,
+              thisPaymentAmount: payment.amount || 0,
+              totalPaidAfterThis: cumulativePaid,
+              totalRemaining: Math.max(0, totalDeposit - cumulativePaid),
+            },
+          };
+        });
+
+        formattedDepositPayments.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+        return {
+          totalDeposit: totalDeposit,
+          paidDeposit: assignment.securityDeposit?.paidDeposit || 0,
+          remainingDeposit: assignment.securityDeposit?.remainingDeposit || 0,
+          paymentStatus: assignment.securityDeposit?.paymentStatus || "Pending",
+          payments: formattedDepositPayments,
+        };
+      })(),
+      yearlyStats: !requestedMonth ? {
+        year: requestedYear,
+        onTimePayments,
+        latePayments,
+        totalPaymentsCount: onTimePayments + latePayments,
+      } : undefined,
+      summary: {
+        totalBaseRent,
+        totalDiscount,
+        maintenanceCharges: assignment.flat?.maintenanceCharges || 0,
+        totalAmount: totalBaseRent + (assignment.flat?.maintenanceCharges || 0),
+        totalExpenses: totalExpensesAmount,
+        totalServiceCharges,
+        previousBalance: rentRecords.reduce((sum, rent) => sum + (rent.previousBalance || 0), 0),
+        totalPayable,
+        totalPaid,
+        remainingBalance,
+        carryForwardBalance: Math.max(0, totalPaid - totalPayable),
+        totalPayments: totalPaymentsAmount,
+        totalRentRecords: rentRecords.length,
+        totalPaymentRecords: payments.length,
+        totalExpenseRecords: expenses.length,
+        onTimePayments: !requestedMonth ? onTimePayments : undefined,
+        latePayments: !requestedMonth ? latePayments : undefined,
+      },
+      ...(requestedMonth
+        ? {
+          rentDetails: sortedRents,
+          expenseDetails: formattedExpenses,
+        }
+        : {
+          monthlyBreakdown,
+        }),
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Tenant report by assignment fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching tenant report by assignment:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch tenant report by assignment", error.message));
+  }
+});
+
+// Get tenant agreement file by specific assignment
+const tenantAgreementByAssignment = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType;
+    const { assignmentId } = req.params;
+
+    // Only tenants can access their own agreement
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only tenants can view their agreement"));
+    }
+
+    if (!assignmentId) {
+      return res.status(400).json(ApiResponse.error("Assignment ID is required"));
+    }
+
+    // 🆕 Get Assignment based on assignmentId
+    const Assignment = mongoose.model("Assignment");
+    const activeAssignment = await Assignment.findById(assignmentId)
+      .populate("tenant", "fullName phone rehotraID")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    if (!activeAssignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    if (activeAssignment.tenant?._id?.toString() !== user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied. You do not own this assignment."));
+    }
+
+    // Get agreement from Assignment.conditions
+    const agreementUrl = activeAssignment.conditions?.agreement || null;
+
+    if (!agreementUrl) {
+      return res.status(404).json(ApiResponse.error("No agreement file found for this assignment"));
+    }
+
+    const response = {
+      tenant: {
+        id: activeAssignment.tenant._id,
+        name: activeAssignment.tenant.fullName,
+        phone: activeAssignment.tenant.phone,
+        rehotraID: activeAssignment.tenant.rehotraID,
+      },
+      flat: activeAssignment.flat,
+      building: activeAssignment.building,
+      agreement: agreementUrl,
+      conditions: {
+        moveInDate: activeAssignment.conditions?.moveInDate,
+        rentStartDate: activeAssignment.conditions?.rentStartDate,
+        leaseType: activeAssignment.conditions?.leaseType,
+        paymentMode: activeAssignment.conditions?.paymentMode,
+      },
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Agreement fetched successfully by assignment"));
+
+  } catch (error) {
+    console.error("❌ Error fetching tenant agreement by assignment:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch agreement by assignment", error.message));
+  }
+});
+
+// Get settlement report by assignment id
+const getSettlementReportByAssignment = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { assignmentId } = req.params;
+
+    if (!user) {
+      return res.status(401).json(ApiResponse.error("Unauthorized"));
+    }
+
+    if (!assignmentId) {
+      return res.status(400).json(ApiResponse.error("Assignment ID is required"));
+    }
+
+    // Get the assignment
+    const Assignment = mongoose.model("Assignment");
+    const activeAssignment = await Assignment.findById(assignmentId)
+      .populate("tenant", "fullName phone rehotraID profilePhoto")
+      .populate("owner", "fullName phone rehotraID")
+      .populate("manager", "fullName phone rehotraID")
+      .populate("flat", "flatNumber floorLabel rent securityDeposit")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
+      .lean();
+
+    if (!activeAssignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    // Verify access
+    const isOwner = activeAssignment.owner?._id?.toString() === user._id.toString();
+    const isManager = activeAssignment.manager?._id?.toString() === user._id.toString();
+    const isTenant = activeAssignment.tenant?._id?.toString() === user._id.toString();
+    
+    // Allow admin bypass if role exists
+    const isAdmin = user.role === "Admin" || req.userType === "admin";
+
+    if (!isOwner && !isManager && !isTenant && !isAdmin) {
+      return res.status(403).json(ApiResponse.error("Access denied. You do not have permission to view this report."));
+    }
+
+    // Fetch the specific settlement
+    const Settlement = mongoose.model("Settlement");
+    const settlement = await Settlement.findOne({ assignmentId })
+      .populate("createdBy", "fullName phone rehotraID role")
+      .populate("escalatedBy", "fullName phone rehotraID role")
+      .populate("reviewedByAdmin", "fullName phone role")
+      .lean();
+
+    if (!settlement) {
+      return res.status(404).json(ApiResponse.error("Settlement report not found for this assignment"));
+    }
+
+    // Response formatting
+    const response = {
+      assignment: {
+        id: activeAssignment._id,
+        status: activeAssignment.status,
+        conditions: activeAssignment.conditions,
+        tenant: activeAssignment.tenant,
+        flat: activeAssignment.flat,
+        building: activeAssignment.building,
+        owner: activeAssignment.owner,
+        manager: activeAssignment.manager,
+      },
+      settlement: {
+         id: settlement._id,
+         status: settlement.status,
+         paidAdvanceAmount: settlement.advanceAmount,
+         totalDeductions: settlement.totalDeductions,
+         finalAmount: settlement.finalAmount,
+         deductions: settlement.deductions,
+         timeline: {
+             createdAt: settlement.createdAt,
+             escalatedAt: settlement.escalatedAt,
+             adminSentToTenantAt: settlement.adminSentToTenantAt,
+             tenantResponseDueAt: settlement.tenantResponseDueAt,
+             tenantRespondedAt: settlement.tenantRespondedAt,
+             resolvedAt: settlement.resolvedAt
+         },
+         settlementContext: {
+             createdByRole: settlement.createdByRole,
+             tenantResponseAction: settlement.tenantResponseAction,
+             tenantRejectionReason: settlement.tenantRejectionReason,
+             resolutionSource: settlement.resolutionSource
+         },
+         users: {
+             createdBy: settlement.createdBy,
+             escalatedBy: settlement.escalatedBy,
+             reviewedByAdmin: settlement.reviewedByAdmin,
+         }
+      }
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Settlement report fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching settlement report by assignment:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch settlement report", error.message));
+  }
+});
+
+// Get all settlements for a specific flat (past and present) with pagination
+const getFlatSettlementHistory = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { flatId } = req.params;
+    
+    // Pagination parameters
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 10;
+    const skip = (page - 1) * limit;
+
+    if (!user) {
+      return res.status(401).json(ApiResponse.error("Unauthorized"));
+    }
+
+    if (!flatId) {
+      return res.status(400).json(ApiResponse.error("Flat ID is required"));
+    }
+
+    // Fetch the flat to verify access
+    const flat = await mongoose.model("Flat").findById(flatId).populate("building").lean();
+
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    // Verify access
+    const isAdmin = user.role === "Admin" || req.userType === "admin";
+    const isOwner = flat.owner?.toString() === user._id.toString();
+    const isManager = flat.manager?.toString() === user._id.toString();
+    
+    // Also check building manager access
+    const isBuildingManager = flat.building?.manager?.toString() === user._id.toString();
+
+    // Determine query based on role
+    let query = { flatId };
+
+    // If tenant, they can only see their own settlements
+    if (user.role === "Tenant") {
+      query.tenantId = user._id;
+    } else if (!isOwner && !isManager && !isBuildingManager && !isAdmin) {
+       // If not a privileged user, check if they were a past tenant of this flat
+       query.tenantId = user._id;
+    }
+
+    // Fetch settlements with pagination
+    const Settlement = mongoose.model("Settlement");
+    
+    const totalCount = await Settlement.countDocuments(query);
+    
+    const settlements = await Settlement.find(query)
+      .populate("tenantId", "fullName phone rehotraID profilePhoto")
+      .populate("assignmentId", "status conditions")
+      .populate("createdBy", "fullName phone role")
+      .populate("reviewedByAdmin", "fullName role")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    if (!settlements || settlements.length === 0) {
+      return res.status(404).json(ApiResponse.error("No settlements found for this flat"));
+    }
+
+    // Response formatting
+    const response = {
+      flat: {
+        id: flat._id,
+        flatNumber: flat.flatNumber,
+        floorLabel: flat.floorLabel,
+        building: flat.building?.buildingName,
+      },
+      settlements: settlements.map(s => ({
+        id: s._id,
+        assignmentId: s.assignmentId?._id,
+        tenant: s.tenantId,
+        status: s.status,
+        securityDepositAmount: s.assignmentId?.conditions?.securityDepositAmount || 0,
+        paidSecurityDepositAmount: s.advanceAmount,
+        totalDeductions: s.totalDeductions,
+        finalAmount: s.finalAmount,
+        deductions: s.deductions,
+        timeline: {
+          createdAt: s.createdAt,
+          resolvedAt: s.resolvedAt
+        },
+        settlementContext: {
+          createdByRole: s.createdByRole,
+          resolutionSource: s.resolutionSource,
+          tenantResponseAction: s.tenantResponseAction
+        }
+      }))
+    };
+
+    const pagination = {
+      totalRecords: totalCount,
+      currentPage: page,
+      totalPages: Math.ceil(totalCount / limit),
+      limit: limit
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Flat settlement history fetched successfully", pagination));
+
+  } catch (error) {
+    console.error("❌ Error fetching flat settlement history:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch flat settlement history", error.message));
+  }
+});
+
+// Get all settlements for all flats in a building with nested pagination
+const getBuildingSettlementHistory = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { buildingId } = req.params;
+    
+    // Pagination parameters
+    const flatPage = parseInt(req.query.flatPage) || 1;
+    const flatLimit = parseInt(req.query.flatLimit) || 10;
+    const flatSkip = (flatPage - 1) * flatLimit;
+    
+    const settlementPage = parseInt(req.query.settlementPage) || 1;
+    const settlementLimit = parseInt(req.query.settlementLimit) || 10;
+    const settlementSkip = (settlementPage - 1) * settlementLimit;
+
+    if (!user) {
+      return res.status(401).json(ApiResponse.error("Unauthorized"));
+    }
+
+    if (!buildingId) {
+      return res.status(400).json(ApiResponse.error("Building ID is required"));
+    }
+
+    // Fetch the building to verify access
+    const building = await mongoose.model("Building").findById(buildingId).lean();
+
+    if (!building) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
+    // Verify access
+    const isAdmin = user.role === "Admin" || req.userType === "admin";
+    const isOwner = building.owner?.toString() === user._id.toString();
+    const isManager = building.managers?.some(m => m.toString() === user._id.toString());
+
+    if (!isOwner && !isManager && !isAdmin) {
+      return res.status(403).json(ApiResponse.error("Access denied. Only owners or managers can view this building's settlements."));
+    }
+
+    const Flat = mongoose.model("Flat");
+    const Settlement = mongoose.model("Settlement");
+
+    // Count total flats
+    const totalFlats = await Flat.countDocuments({ building: buildingId });
+
+    // Fetch paginated flats
+    const flats = await Flat.find({ building: buildingId })
+      .select("flatNumber floorLabel")
+      .skip(flatSkip)
+      .limit(flatLimit)
+      .lean();
+
+    // Fetch settlements for each flat
+    const flatsData = await Promise.all(flats.map(async (f) => {
+      // Count total settlements for this flat
+      const totalSettlements = await Settlement.countDocuments({ flatId: f._id });
+
+      // Fetch paginated settlements for this flat
+      const settlements = await Settlement.find({ flatId: f._id })
+        .populate("tenantId", "fullName phone rehotraID profilePhoto")
+        .populate("assignmentId", "status conditions")
+        .populate("createdBy", "fullName phone role")
+        .sort({ createdAt: -1 })
+        .skip(settlementSkip)
+        .limit(settlementLimit)
+        .lean();
+
+      return {
+        ...f,
+        // settlementsMeta: {
+        //   totalRecords: totalSettlements,
+        //   currentPage: settlementPage,
+        //   totalPages: Math.ceil(totalSettlements / settlementLimit),
+        //   limit: settlementLimit
+        // },
+        settlements: settlements.map(s => ({
+          id: s._id,
+          assignmentId: s.assignmentId?._id,
+          tenant: s.tenantId,
+          status: s.status,
+          securityDepositAmount: s.assignmentId?.conditions?.securityDepositAmount || 0,
+          paidSecurityDepositAmount: s.advanceAmount,
+          totalDeductions: s.totalDeductions,
+          finalAmount: s.finalAmount,
+          deductions: s.deductions,
+          timeline: {
+            createdAt: s.createdAt,
+            resolvedAt: s.resolvedAt
+          },
+          settlementContext: {
+            createdByRole: s.createdByRole,
+            resolutionSource: s.resolutionSource,
+            tenantResponseAction: s.tenantResponseAction
+          }
+        })),
+        settlementsMeta: {
+          totalRecords: totalSettlements,
+          currentPage: settlementPage,
+          totalPages: Math.ceil(totalSettlements / settlementLimit),
+          limit: settlementLimit
+        },
+      };
+    }));
+
+    const response = {
+      building: {
+        id: building._id,
+        buildingName: building.buildingName,
+        buildingCity: building.buildingCity
+      },
+      flats: flatsData
+    };
+
+    const meta = {
+      flatsPagination: {
+        totalRecords: totalFlats,
+        currentPage: flatPage,
+        totalPages: Math.ceil(totalFlats / flatLimit),
+        limit: flatLimit
+      }
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Building settlement history fetched successfully", meta));
+
+  } catch (error) {
+    console.error("❌ Error fetching building settlement history:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch building settlement history", error.message));
+  }
+});
+
 export const reportController = {
   getbuildings,
   getalltenants,
@@ -4336,5 +5302,10 @@ export const reportController = {
   managertenantsrentdetails,
   tenantsrentdetails,
   tenantagreement,
-  managerAllBuildingsRentDetails
+  managerAllBuildingsRentDetails,
+  tenantReportByAssignment,
+  tenantAgreementByAssignment,
+  getSettlementReportByAssignment,
+  getFlatSettlementHistory,
+  getBuildingSettlementHistory
 };

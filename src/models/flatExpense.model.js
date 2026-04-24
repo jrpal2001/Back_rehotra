@@ -10,6 +10,9 @@ const flatExpenseSchema = new Schema(
     flat: { type: Schema.Types.ObjectId, ref: "Flat", required: true },
     tenant: { type: Schema.Types.ObjectId, ref: "Tenant", required: true },
 
+    // 🔗 Assignment (source of truth for tenant-flat relationship)
+    assignment: { type: Schema.Types.ObjectId, ref: "Assignment", default: null },
+
     // 🧩 Expense Details
     serviceType: {
       type: String,

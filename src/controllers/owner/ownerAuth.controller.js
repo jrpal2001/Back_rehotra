@@ -155,6 +155,9 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
         return !isPaymentOnTime(r, paymentMode);
       });
       break;
+    case "discount":
+      filteredRents = filteredRents.filter(r => (r.discountAmount || 0) > 0);
+      break;
     case "total":
     default:
       break;
@@ -202,10 +205,15 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       baseRent: r.baseRent || 0,
       maintenance: r.maintenanceCharges || 0,
       expenses: r.expenses || 0,
+      discountAmount: r.discountAmount || 0,
       previousBalance: r.previousBalance || 0,
 
       // The Dashboard "Total" Amount
-      currentMonthGeneratedAmount: (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0),
+      currentMonthGeneratedAmount:
+        (r.baseRent || 0) +
+        (r.maintenanceCharges || 0) +
+        (r.expenses || 0) -
+        (r.discountAmount || 0),
 
       totalPayable: r.totalPayable,
       totalPaid: r.totalPaid || 0,
@@ -322,7 +330,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
       { status: { $exists: false } }, // Legacy support
     ],
   }).select(
-    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status expenses tenant month year baseRent maintenanceCharges"
+    "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status expenses discountAmount tenant month year baseRent maintenanceCharges"
   ).populate("tenant", "conditions");
 
 
@@ -372,6 +380,15 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     (sum, r) => sum + (r.remainingBalance || 0),
     0
   );
+
+  const totalDiscountGivenMonthly = currentMonthRents.reduce(
+    (sum, r) => sum + (r.discountAmount || 0),
+    0
+  );
+  const discountFlatIds = [...new Set(
+    currentMonthRents.filter(r => (r.discountAmount || 0) > 0).map(r => r.flat?.toString())
+  )];
+  const discountFlats = discountFlatIds.length;
 
   // Last Month Total (for percentage calc)
   const lastMonthTotalRent = lastMonthRents.reduce((sum, r) => {
@@ -535,6 +552,10 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
         flats: lateCount, // Same as count since each rent entry is for one flat
       },
     },
+    discount: {
+      totalDiscountGivenMonthly,
+      flats: discountFlats,
+    },
   };
 
   return res.json(
@@ -695,10 +716,15 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
     baseRent: r.baseRent || 0,
     maintenance: r.maintenanceCharges || 0,
     expenses: r.expenses || 0,
+    discountAmount: r.discountAmount || 0,
     previousBalance: r.previousBalance || 0, // Sending for Ref, but Total below excludes it
 
     // Calculated Total (Rent+Maint+Exp) - MATCHES DASHBOARD
-    currentMonthGeneratedAmount: (r.baseRent || 0) + (r.maintenanceCharges || 0) + (r.expenses || 0),
+    currentMonthGeneratedAmount:
+      (r.baseRent || 0) +
+      (r.maintenanceCharges || 0) +
+      (r.expenses || 0) -
+      (r.discountAmount || 0),
 
     // Actual Record Values
     totalPayable: r.totalPayable, // Includes Previous Balance
@@ -724,23 +750,34 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
 });
 
 const ownerRegister = asyncHandler(async (req, res) => {
-  const { fullName, phone, aadharCard } = req.body;
+  const { fullName, phone } = req.body;
 
   const existingOwner = await Owner.findOne({ phone });
   if (existingOwner) {
     throw new ApiError(409, "Owner already registered with this phone number");
   }
 
-  // Reuse same Rehotra ID if they had one before (e.g. after delete + re-register with same Aadhaar)
+  // Reuse same Rehotra ID if they had one before (e.g. after delete + re-register with same phone)
   let rehotraID = null;
-  const aadharTrimmed = aadharCard && String(aadharCard).trim();
-  if (aadharTrimmed && aadharTrimmed.length === 12) {
+  const phoneTrimmed = phone && String(phone).trim();
+  if (phoneTrimmed && phoneTrimmed.length === 10) {
     const existingRehotra = await Rehotraid.findOne({
-      aaddharCard: aadharTrimmed,
+      phonenumber: phoneTrimmed,
       role: "Owner",
     });
     if (existingRehotra) {
       rehotraID = existingRehotra.rehotraidId;
+    } else {
+      const totalUsers = await Rehotraid.countDocuments();
+      const phoneSegment = `${phoneTrimmed[2] || '0'}${phoneTrimmed[4] || '0'}${phoneTrimmed[6] || '0'}${phoneTrimmed[8] || '0'}`;
+      rehotraID = `${phoneSegment}RO${String(totalUsers + 1).padStart(3, "0")}`;
+
+      // Save new record since it doesn't exist
+      await Rehotraid.create({
+        rehotraidId: rehotraID,
+        role: "Owner",
+        phonenumber: phoneTrimmed,
+      });
     }
   }
 
@@ -2519,6 +2556,10 @@ const getLatePayments = asyncHandler(async (req, res) => {
   return fetchOwnerDashboardRents(req, res, 'late');
 });
 
+const getDiscountFlats = asyncHandler(async (req, res) => {
+  return fetchOwnerDashboardRents(req, res, "discount");
+});
+
 const getOnTimePayments = asyncHandler(async (req, res) => {
   return fetchOwnerDashboardRents(req, res, 'onTime');
 });
@@ -2822,6 +2863,7 @@ export const ownerAuthController = {
   getOwnerBuildingsWithManagers,
   getFlatsForManagerAssignment,
   getLatePayments,
+  getDiscountFlats,
   getOnTimePayments,
   getLastMonthBalance,
   getMyCreatedTenants,

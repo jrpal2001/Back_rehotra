@@ -9,34 +9,56 @@ import {
   getSettlementsByFlat,
   getMyActiveSettlements,
   getMyCompletedSettlements,
+  respondSettlement,
+  sendSettlementToAdmin,
+  sendSettlementToTenantByAdmin,
+  resendSettlementToTenant,
+  resolveSettlementByAdmin,
+  getEscalatedSettlementsForAdmin,
 } from "../../controllers/settlement/settlement.controller.js";
 
 const router = express.Router();
 
 router.use(verifyJWT);
 
-// Initiate settlement (creates a new pending settlement)
+// Owner/Manager initiate settlement
 router.post("/initiate", initiateSettlement);
 
-// Update deductions for a pending settlement
+// Admin: Get all escalated settlements (must be BEFORE /:id routes)
+router.get("/admin/escalated", getEscalatedSettlementsForAdmin);
+
+// Owner/Manager update deductions before closure
 router.patch("/:id/deductions", updateDeductions);
 
-// Get active (pending) settlement by flat ID — for owner/manager
+// Tenant respond accept/reject
+router.post("/:id/respond", respondSettlement);
+
+// Owner/Manager escalate to admin
+router.post("/:id/send-to-admin", sendSettlementToAdmin);
+
+// Admin sends settlement to tenant with deadline
+router.post("/:id/send-to-tenant", sendSettlementToTenantByAdmin);
+
+// Admin manually resolves a rejected settlement after offline negotiation
+router.post("/:id/admin-resolve", resolveSettlementByAdmin);
+
+// Owner/Manager resend updated settlement after tenant rejection
+router.post("/:id/resend-to-tenant", resendSettlementToTenant);
+
+// Get active/open settlements by flat ID (owner/manager/admin)
 router.get("/flat/:flatId/active", getActiveSettlementByFlat);
 
-// Get all settlements list by flat ID — for owner/manager
+// Get all settlements by flat ID (owner/manager/admin)
 router.get("/flat/:flatId", getSettlementsByFlat);
 
-// Get settlement details by settlement ID
-router.get("/:id", getSettlement);
-
-// Tenant sees their active settlements for a flat
+// Tenant view settlements by flat
 router.get("/my/:flatId/active", getMyActiveSettlements);
-
-// Tenant sees their completed settlements for a flat
 router.get("/my/:flatId/complete", getMyCompletedSettlements);
 
-// Confirm settlement (tenant confirms)
+// Legacy compatibility endpoint (tenant accept)
 router.post("/:id/confirm", confirmSettlement);
+
+// Settlement detail
+router.get("/:id", getSettlement);
 
 export default router;

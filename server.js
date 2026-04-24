@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import connectDB from './src/config/db.js';
 import app from './src/app.js';
 import { startRentCron } from './src/utils/cron/rentCron.js';
+import { startAssignmentCrons } from './src/utils/cron/assignmentCron.js';
 
 dotenv.config();
 
@@ -12,6 +13,10 @@ const startServer = async () => {
     // ✅ 2. Start your cron job AFTER DB connection
     startRentCron(); 
     console.log("🕒 Rent cron initialized successfully.");
+
+    // ✅ 3. Start assignment cron jobs (auto-unassign, condition updates)
+    startAssignmentCrons();
+    console.log("🕒 Assignment crons initialized successfully.");
 
     const port = process.env.PORT || 5000;
 
