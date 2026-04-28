@@ -122,7 +122,13 @@ const tenantProfile = asyncHandler(async (req, res) => {
         tenant.rentAmount = assignment.rentAmount || tenant.rentAmount;
         tenant.securityDeposit = assignment.securityDeposit || tenant.securityDeposit;
         tenant.leaseStart = assignment.leaseStart || tenant.leaseStart;
+        tenant.leaseEnd = assignment.leaseEnd || tenant.leaseEnd;
         tenant.rentStatus = assignment.rentStatus || tenant.rentStatus;
+        tenant.rentDueDay = assignment.rentDueDay || tenant.rentDueDay;
+        tenant.parking = assignment.parking || tenant.parking;
+        tenant.totalMembers = assignment.totalMembers || tenant.totalMembers;
+        tenant.petsAllowed = assignment.petsAllowed !== undefined ? assignment.petsAllowed : tenant.petsAllowed;
+        tenant.foodPreference = assignment.foodPreference || tenant.foodPreference;
       }
     }
 

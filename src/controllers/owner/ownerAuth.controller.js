@@ -552,8 +552,21 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
         flats: lateCount, // Same as count since each rent entry is for one flat
       },
     },
+    // discount: {
+    //   amount: totalDiscountGivenMonthly,
+    //   count: discountFlats,
+    //   percent: currentMonthTotalRent > 0 
+    //     ? parseFloat(((totalDiscountGivenMonthly / currentMonthTotalRent) * 100).toFixed(3))
+    //     : 0,
+    //   flats: discountFlats, // Legacy field
+    // },
+
     discount: {
-      totalDiscountGivenMonthly,
+      amount: totalDiscountGivenMonthly,
+      count: discountFlats,
+      percent: currentMonthTotalRent > 0
+        ? Math.round(((totalDiscountGivenMonthly / currentMonthTotalRent) * 100) * 1000) / 1000
+        : 0,
       flats: discountFlats,
     },
   };

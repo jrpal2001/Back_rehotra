@@ -293,7 +293,7 @@ export function startAssignmentCrons() {
 
       const assignmentsToApply = await Assignment.find({
         status: "Active",
-        "pendingUpdates.type": "ConditionUpdate",
+        "pendingUpdates.type": { $in: ["ConditionUpdate", "Reassignment"] },
         "pendingUpdates.status": "Approved",
         "pendingUpdates.effectiveDate": { $lte: now.clone().endOf("day").toDate() },
       });

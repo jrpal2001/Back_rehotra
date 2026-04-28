@@ -16,6 +16,8 @@ import {
   notifyReassignmentProposed,
   notifyConditionUpdateProposed,
   notifyUpdateResponse,
+  notifyUpdatePermissionRequested,
+  notifyUpdatePermissionResponse,
 } from "../../services/notification.service.js";
 
 // ============================================================
@@ -462,13 +464,62 @@ const proposeReassignment = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("There is already a pending update for this assignment. Wait for tenant response."));
     }
 
+    // ==============================
+    // 🧹 Sanitize Form-Data Inputs
+    // ==============================
+    const trimStr = (val) => typeof val === "string" ? val.trim() : val;
+    const parseBool = (val) => {
+      if (typeof val === "boolean") return val;
+      if (typeof val === "string") return val.trim().toLowerCase() === "true";
+      return Boolean(val);
+    };
+    const parseDate = (val) => {
+      if (!val || trimStr(val) === "null" || trimStr(val) === "undefined") return null;
+      const d = new Date(trimStr(val));
+      return isNaN(d.getTime()) ? null : d;
+    };
+
+    const parsedConditions = proposedConditions ? {
+      rentIncreaseAfterMonths: proposedConditions.rentIncreaseAfterMonths !== undefined ? Number(proposedConditions.rentIncreaseAfterMonths) : undefined,
+      rentIncreaseType: proposedConditions.rentIncreaseType ? trimStr(proposedConditions.rentIncreaseType) : undefined,
+      rentIncreaseValue: proposedConditions.rentIncreaseValue !== undefined ? Number(proposedConditions.rentIncreaseValue) : undefined,
+      paymentMode: proposedConditions.paymentMode ? trimStr(proposedConditions.paymentMode) : undefined,
+      paidDateForEveryMonth: proposedConditions.paidDateForEveryMonth !== undefined ? Number(proposedConditions.paidDateForEveryMonth) : undefined,
+      securityDepositAmount: proposedConditions.securityDepositAmount !== undefined ? Number(proposedConditions.securityDepositAmount) : undefined,
+      securityDepositDate: proposedConditions.securityDepositDate !== undefined ? parseDate(proposedConditions.securityDepositDate) : undefined,
+      moveInDate: proposedConditions.moveInDate !== undefined ? parseDate(proposedConditions.moveInDate) : undefined,
+      rentStartDate: proposedConditions.rentStartDate !== undefined ? parseDate(proposedConditions.rentStartDate) : undefined,
+      leaseType: proposedConditions.leaseType ? trimStr(proposedConditions.leaseType) : undefined,
+      lastIncreaseDate: proposedConditions.lastIncreaseDate !== undefined ? parseDate(proposedConditions.lastIncreaseDate) : undefined,
+      lateFee: proposedConditions.lateFee ? {
+        enabled: proposedConditions.lateFee.enabled !== undefined ? parseBool(proposedConditions.lateFee.enabled) : undefined,
+        frequency: proposedConditions.lateFee.frequency ? trimStr(proposedConditions.lateFee.frequency) : undefined,
+        type: proposedConditions.lateFee.type ? trimStr(proposedConditions.lateFee.type) : undefined,
+        value: proposedConditions.lateFee.value !== undefined ? Number(proposedConditions.lateFee.value) : undefined,
+      } : undefined
+    } : {};
+
+    // Get agreement file URL from S3 upload middleware (if uploaded)
+    const agreementUrl = req.s3Uploads?.agreement?.url || null;
+    const deleteAgreement =
+      req.body.deleteAgreement === true ||
+      req.body.deleteAgreement === "true" ||
+      req.body.agreement === "delete" ||
+      req.body.agreement === "null";
+
+    if (agreementUrl) {
+      parsedConditions.agreement = agreementUrl;
+    } else if (deleteAgreement) {
+      parsedConditions.agreement = null;
+    }
+
     // Store proposal
     assignment.pendingUpdates = {
       type: "Reassignment",
       status: "Pending",
-      proposedLeaseEnd: new Date(proposedLeaseEnd),
+      proposedLeaseEnd: new Date(trimStr(proposedLeaseEnd)),
       proposedRentAmount: proposedRentAmount !== undefined ? Number(proposedRentAmount) : assignment.rentAmount,
-      proposedConditions: proposedConditions || {},
+      proposedConditions: parsedConditions,
       proposedBy: user._id,
       proposedByRole: user.role,
       proposedAt: new Date(),
@@ -561,30 +612,82 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       }
     }
 
-    // Check no pending update already exists
-    if (assignment.pendingUpdates?.status === "Pending") {
-      return res.status(400).json(ApiResponse.error("There is already a pending update for this assignment. Wait for tenant response."));
+    // ==============================
+    // 🛡️ 2-Step Handshake Check
+    // ==============================
+    const pending = assignment.pendingUpdates;
+
+    // 1. If no pending request at all
+    if (!pending || pending.status === "Rejected") {
+      return res.status(400).json(ApiResponse.error("You must first send a 'Permission Request' and get tenant approval before proposing new conditions."));
     }
+
+    // 2. If a request exists but is still 'Pending' (waiting for tenant response)
+    if (pending.status === "Pending") {
+      return res.status(400).json(ApiResponse.error(`Wait for tenant to ${pending.type === "Permission" ? "grant permission" : "approve current proposal"} before proceeding.`));
+    }
+
+    // 3. If permission was granted, we can now propose the actual conditions
+    if (pending.type === "Permission" && pending.status !== "Approved") {
+      return res.status(400).json(ApiResponse.error("Permission request must be approved by the tenant first."));
+    }
+
+    // ==============================
+    // 🧹 Sanitize Form-Data Inputs
+    // ==============================
+    const trimStr = (val) => typeof val === "string" ? val.trim() : val;
+    const parseBool = (val) => {
+      if (typeof val === "boolean") return val;
+      if (typeof val === "string") return val.trim().toLowerCase() === "true";
+      return Boolean(val);
+    };
+    const parseDate = (val) => {
+      if (!val || trimStr(val) === "null" || trimStr(val) === "undefined") return null;
+      const d = new Date(trimStr(val));
+      return isNaN(d.getTime()) ? null : d;
+    };
+
+    const parsedConditions = newConditions ? {
+      rentIncreaseAfterMonths: newConditions.rentIncreaseAfterMonths !== undefined ? Number(newConditions.rentIncreaseAfterMonths) : undefined,
+      rentIncreaseType: newConditions.rentIncreaseType ? trimStr(newConditions.rentIncreaseType) : undefined,
+      rentIncreaseValue: newConditions.rentIncreaseValue !== undefined ? Number(newConditions.rentIncreaseValue) : undefined,
+      paymentMode: newConditions.paymentMode ? trimStr(newConditions.paymentMode) : undefined,
+      paidDateForEveryMonth: newConditions.paidDateForEveryMonth !== undefined ? Number(newConditions.paidDateForEveryMonth) : undefined,
+      securityDepositAmount: newConditions.securityDepositAmount !== undefined ? Number(newConditions.securityDepositAmount) : undefined,
+      securityDepositDate: newConditions.securityDepositDate !== undefined ? parseDate(newConditions.securityDepositDate) : undefined,
+      moveInDate: newConditions.moveInDate !== undefined ? parseDate(newConditions.moveInDate) : undefined,
+      rentStartDate: newConditions.rentStartDate !== undefined ? parseDate(newConditions.rentStartDate) : undefined,
+      leaseType: newConditions.leaseType ? trimStr(newConditions.leaseType) : undefined,
+      lastIncreaseDate: newConditions.lastIncreaseDate !== undefined ? parseDate(newConditions.lastIncreaseDate) : undefined,
+      lateFee: newConditions.lateFee ? {
+        enabled: newConditions.lateFee.enabled !== undefined ? parseBool(newConditions.lateFee.enabled) : undefined,
+        frequency: newConditions.lateFee.frequency ? trimStr(newConditions.lateFee.frequency) : undefined,
+        type: newConditions.lateFee.type ? trimStr(newConditions.lateFee.type) : undefined,
+        value: newConditions.lateFee.value !== undefined ? Number(newConditions.lateFee.value) : undefined,
+      } : undefined
+    } : undefined;
+
+    const parsedLeaseEnd = leaseEnd !== undefined ? parseDate(leaseEnd) : undefined;
 
     // Build proposed conditions
     const proposedConditions = {
-      rentIncreaseAfterMonths: newConditions?.rentIncreaseAfterMonths ?? assignment.conditions?.rentIncreaseAfterMonths,
-      rentIncreaseType: newConditions?.rentIncreaseType ?? assignment.conditions?.rentIncreaseType,
-      rentIncreaseValue: newConditions?.rentIncreaseValue ?? assignment.conditions?.rentIncreaseValue,
-      paymentMode: newConditions?.paymentMode ?? assignment.conditions?.paymentMode,
-      paidDateForEveryMonth: newConditions?.paidDateForEveryMonth ?? assignment.conditions?.paidDateForEveryMonth,
-      securityDepositAmount: newConditions?.securityDepositAmount ?? assignment.conditions?.securityDepositAmount,
-      securityDepositDate: newConditions?.securityDepositDate ?? assignment.conditions?.securityDepositDate,
-      moveInDate: newConditions?.moveInDate ?? assignment.conditions?.moveInDate,
-      rentStartDate: newConditions?.rentStartDate ?? assignment.conditions?.rentStartDate,
-      leaseType: newConditions?.leaseType ?? assignment.conditions?.leaseType,
-      lastIncreaseDate: newConditions?.lastIncreaseDate ?? assignment.conditions?.lastIncreaseDate,
+      rentIncreaseAfterMonths: parsedConditions?.rentIncreaseAfterMonths ?? assignment.conditions?.rentIncreaseAfterMonths,
+      rentIncreaseType: parsedConditions?.rentIncreaseType ?? assignment.conditions?.rentIncreaseType,
+      rentIncreaseValue: parsedConditions?.rentIncreaseValue ?? assignment.conditions?.rentIncreaseValue,
+      paymentMode: parsedConditions?.paymentMode ?? assignment.conditions?.paymentMode,
+      paidDateForEveryMonth: parsedConditions?.paidDateForEveryMonth ?? assignment.conditions?.paidDateForEveryMonth,
+      securityDepositAmount: parsedConditions?.securityDepositAmount ?? assignment.conditions?.securityDepositAmount,
+      securityDepositDate: parsedConditions?.securityDepositDate !== undefined ? parsedConditions.securityDepositDate : assignment.conditions?.securityDepositDate,
+      moveInDate: parsedConditions?.moveInDate !== undefined ? parsedConditions.moveInDate : assignment.conditions?.moveInDate,
+      rentStartDate: parsedConditions?.rentStartDate !== undefined ? parsedConditions.rentStartDate : assignment.conditions?.rentStartDate,
+      leaseType: parsedConditions?.leaseType ?? assignment.conditions?.leaseType,
+      lastIncreaseDate: parsedConditions?.lastIncreaseDate !== undefined ? parsedConditions.lastIncreaseDate : assignment.conditions?.lastIncreaseDate,
       agreement: deleteAgreement ? null : (agreementUrl || assignment.conditions?.agreement),
-      lateFee: newConditions?.lateFee ? {
-        enabled: newConditions.lateFee.enabled ?? assignment.conditions?.lateFee?.enabled ?? false,
-        frequency: newConditions.lateFee.frequency ?? assignment.conditions?.lateFee?.frequency ?? "Weekly",
-        type: newConditions.lateFee.type ?? assignment.conditions?.lateFee?.type ?? "Flat",
-        value: newConditions.lateFee.value !== undefined ? Number(newConditions.lateFee.value) : (assignment.conditions?.lateFee?.value || 0),
+      lateFee: parsedConditions?.lateFee ? {
+        enabled: parsedConditions.lateFee.enabled ?? assignment.conditions?.lateFee?.enabled ?? false,
+        frequency: parsedConditions.lateFee.frequency ?? assignment.conditions?.lateFee?.frequency ?? "Weekly",
+        type: parsedConditions.lateFee.type ?? assignment.conditions?.lateFee?.type ?? "Flat",
+        value: parsedConditions.lateFee.value ?? assignment.conditions?.lateFee?.value ?? 0,
       } : assignment.conditions?.lateFee,
     };
 
@@ -594,17 +697,17 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
     // Build change description for notification
     const changes = [];
     if (rentAmount !== undefined && Number(rentAmount) !== assignment.rentAmount) {
-      changes.push(`Rent: ₹${assignment.rentAmount} → ₹${rentAmount}`);
+      changes.push(`Rent: ₹${assignment.rentAmount} → ₹${Number(rentAmount)}`);
     }
-    if (newConditions?.rentIncreaseType && newConditions.rentIncreaseType !== assignment.conditions?.rentIncreaseType) {
-      changes.push(`Increase type: ${newConditions.rentIncreaseType}`);
+    if (parsedConditions?.rentIncreaseType && parsedConditions.rentIncreaseType !== assignment.conditions?.rentIncreaseType) {
+      changes.push(`Increase type: ${parsedConditions.rentIncreaseType}`);
     }
-    if (newConditions?.rentIncreaseValue && newConditions.rentIncreaseValue !== assignment.conditions?.rentIncreaseValue) {
-      changes.push(`Increase value: ${newConditions.rentIncreaseValue}`);
+    if (parsedConditions?.rentIncreaseValue && parsedConditions.rentIncreaseValue !== assignment.conditions?.rentIncreaseValue) {
+      changes.push(`Increase value: ${parsedConditions.rentIncreaseValue}`);
     }
-    if (newConditions?.lateFee) {
+    if (parsedConditions?.lateFee) {
       const oldEnabled = assignment.conditions?.lateFee?.enabled || false;
-      const newEnabled = newConditions.lateFee.enabled;
+      const newEnabled = parsedConditions.lateFee.enabled;
       if (newEnabled !== undefined && oldEnabled !== newEnabled) {
         changes.push(`Late fee enabled: ${newEnabled ? "Yes" : "No"}`);
       }
@@ -615,7 +718,7 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       type: "ConditionUpdate",
       status: "Pending",
       effectiveDate,
-      proposedLeaseEnd: leaseEnd ? new Date(leaseEnd) : assignment.leaseEnd,
+      proposedLeaseEnd: parsedLeaseEnd !== undefined ? parsedLeaseEnd : assignment.leaseEnd,
       proposedRentAmount: rentAmount !== undefined ? Number(rentAmount) : assignment.rentAmount,
       proposedConditions,
       proposedBy: user._id,
@@ -690,34 +793,18 @@ const tenantRespondToUpdate = asyncHandler(async (req, res) => {
       // ✅ ACCEPT
       // ==============================
       if (updateType === "Reassignment") {
-        // Apply reassignment immediately
+        const oldLeaseEnd = assignment.leaseEnd;
+
+        // 1. Extend the leaseEnd instantly so the system knows they are staying
         assignment.leaseEnd = assignment.pendingUpdates.proposedLeaseEnd;
-        if (assignment.pendingUpdates.proposedRentAmount) {
-          // Log rent change if different
-          if (assignment.pendingUpdates.proposedRentAmount !== assignment.rentAmount) {
-            assignment.rentIncreaseHistory.push({
-              previousRent: assignment.rentAmount,
-              newRent: assignment.pendingUpdates.proposedRentAmount,
-              increaseType: "Flat",
-              increaseValue: assignment.pendingUpdates.proposedRentAmount - assignment.rentAmount,
-              increasedOn: new Date(),
-            });
-            assignment.rentAmount = assignment.pendingUpdates.proposedRentAmount;
-          }
-        }
-        // Apply proposed conditions if any
-        const pc = assignment.pendingUpdates.proposedConditions;
-        if (pc && Object.keys(pc).length > 0) {
-          for (const key of Object.keys(pc)) {
-            if (pc[key] !== undefined && pc[key] !== null) {
-              assignment.conditions[key] = pc[key];
-            }
-          }
-        }
-        assignment.pendingUpdates = { status: "Approved", type: updateType, respondedAt: new Date() };
+
+        // 2. Schedule rent and condition changes to take effect at the end of the old lease
+        assignment.pendingUpdates.status = "Approved";
+        assignment.pendingUpdates.effectiveDate = oldLeaseEnd || new Date(); // Fallback to now if no old lease end
+        assignment.pendingUpdates.respondedAt = new Date();
         await assignment.save();
 
-        console.log(`✅ Reassignment accepted for assignment ${assignmentId}`);
+        console.log(`✅ Reassignment accepted for assignment ${assignmentId}. Lease extended instantly. Rent/Conditions scheduled for ${assignment.pendingUpdates.effectiveDate}`);
       } else if (updateType === "ConditionUpdate") {
         // Mark as approved — will be applied by cron at effectiveDate
         assignment.pendingUpdates.status = "Approved";
@@ -839,7 +926,62 @@ const getPendingUpdate = asyncHandler(async (req, res) => {
 });
 
 // ============================================================
+// 📋 GET /api/v1/owner/assignment/:assignmentId/pending-update
+// Owner/Manager can view the details of a pending update
+// ============================================================
+const getOwnerPendingUpdate = asyncHandler(async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { assignmentId } = req.params;
+
+    const assignment = await Assignment.findById(assignmentId)
+      .select("pendingUpdates owner manager flat building conditions rentAmount leaseEnd")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName");
+
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    if (assignment.owner.toString() !== userId.toString() && assignment.manager?.toString() !== userId.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied."));
+    }
+
+    if (!assignment.pendingUpdates || !assignment.pendingUpdates.type) {
+      return res.status(200).json(ApiResponse.success(null, "No pending updates."));
+    }
+
+    // Build a comparison object for the frontend
+    const comparison = {
+      current: {
+        rentAmount: assignment.rentAmount,
+        leaseEnd: assignment.leaseEnd,
+        conditions: assignment.conditions,
+      },
+      proposed: {
+        rentAmount: assignment.pendingUpdates.proposedRentAmount,
+        leaseEnd: assignment.pendingUpdates.proposedLeaseEnd,
+        conditions: assignment.pendingUpdates.proposedConditions,
+      },
+      updateType: assignment.pendingUpdates.type,
+      status: assignment.pendingUpdates.status,
+      step: assignment.pendingUpdates.step,
+      effectiveDate: assignment.pendingUpdates.effectiveDate,
+      proposedAt: assignment.pendingUpdates.proposedAt,
+    };
+
+    return res.status(200).json(
+      ApiResponse.success(comparison, "Pending update details fetched.")
+    );
+  } catch (error) {
+    console.error("❌ Error fetching pending update:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch pending update", error.message));
+  }
+});
+
+// ============================================================
 // 📋 GET /api/v1/tenant/assignment-requests
+
 // Returns a list of all pending requests for the logged-in tenant
 // ============================================================
 const getTenantPendingRequests = asyncHandler(async (req, res) => {
@@ -958,15 +1100,246 @@ const getOwnerManagerAssignmentRequests = asyncHandler(async (req, res) => {
   }
 });
 
+
+
+// ============================================================
+// 📨 POST /api/v1/assignment/:assignmentId/change-request
+// Owner/Manager sends a "Permission Request" to update conditions
+// ============================================================
+const createChangeRequest = asyncHandler(async (req, res) => {
+  const { assignmentId } = req.params;
+  const user = req.user;
+
+  const assignment = await Assignment.findById(assignmentId);
+  if (!assignment || assignment.status !== "Active") {
+    return res.status(404).json(ApiResponse.error("Active assignment not found"));
+  }
+
+  // Permission check
+  const isOwner = assignment.owner.toString() === user._id.toString();
+  const isManager = assignment.manager?.toString() === user._id.toString();
+  if (!isOwner && !isManager) {
+    return res.status(403).json(ApiResponse.error("Access denied. You are not authorized for this flat."));
+  }
+
+  if (assignment.pendingUpdates?.status === "Pending") {
+    return res.status(400).json(ApiResponse.error(`A ${assignment.pendingUpdates.type} request is already pending.`));
+  }
+
+  assignment.pendingUpdates = {
+    type: "Permission",
+    step: "Permission",
+    status: "Pending",
+    proposedBy: user._id,
+    proposedByRole: user.role,
+    proposedAt: new Date(),
+  };
+
+  await assignment.save();
+
+  // 📱 Notify tenant about permission request
+  try {
+    const flatDoc = await FlatModel.findById(assignment.flat).select("flatNumber").lean();
+    const buildingDoc = await BuildingModel.findById(assignment.building).select("buildingName").lean();
+    const ownerName = user.fullName || "Owner/Manager";
+
+    await notifyUpdatePermissionRequested(assignment.tenant, {
+      flatNumber: flatDoc?.flatNumber || "",
+      buildingName: buildingDoc?.buildingName || "",
+      ownerName: ownerName,
+    });
+  } catch (notifyErr) {
+    console.error("⚠️ Notification failed (continuing):", notifyErr.message);
+  }
+
+  return res.status(200).json(
+    ApiResponse.success(null, "Permission request sent to tenant successfully")
+  );
+});
+
+// ============================================================
+// 📩 PATCH /api/v1/assignment/:assignmentId/respond-permission
+// Tenant accepts or rejects the permission request
+// Body: { action: "Approve" | "Reject" }
+// ============================================================
+const respondToChangeRequest = asyncHandler(async (req, res) => {
+  const { assignmentId } = req.params;
+  const { action } = req.body; // "Approve" or "Reject"
+  const user = req.user;
+  const tenantId = user._id;
+
+  if (!["Approve", "Reject"].includes(action)) {
+    return res.status(400).json(ApiResponse.error("Action must be 'Approve' or 'Reject'"));
+  }
+
+  const assignment = await Assignment.findById(assignmentId);
+  if (!assignment) {
+    return res.status(404).json(ApiResponse.error("Assignment not found"));
+  }
+
+  if (assignment.tenant.toString() !== tenantId.toString()) {
+    return res.status(403).json(ApiResponse.error("Access denied. This is not your assignment."));
+  }
+
+  const pending = assignment.pendingUpdates;
+  if (!pending || pending.type !== "Permission" || pending.status !== "Pending") {
+    return res.status(400).json(ApiResponse.error("No pending permission request found"));
+  }
+
+  if (action === "Approve") {
+    pending.status = "Approved";
+    pending.step = "Condition"; // Move to next step
+  } else {
+    pending.status = "Rejected";
+  }
+
+  pending.respondedAt = new Date();
+  await assignment.save();
+
+  // 📱 Notify owner/manager about response
+  try {
+    const flatDoc = await FlatModel.findById(assignment.flat).select("flatNumber").lean();
+    await notifyUpdatePermissionResponse(assignment.owner, assignment.manager, {
+      tenantName: user.fullName || "Tenant",
+      flatNumber: flatDoc?.flatNumber || "",
+      accepted: action === "Approve",
+    });
+  } catch (notifyErr) {
+    console.error("⚠️ Notification failed (continuing):", notifyErr.message);
+  }
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { status: pending.status, step: pending.step },
+      `Permission request ${action.toLowerCase()}ed successfully`
+    )
+  );
+});
+
+// ============================================================
+// 📋 GET /api/v1/owner/assignment/change-requests
+// Owner/Manager views their sent permission/condition requests
+// ============================================================
+const getOwnerRequests = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { assignmentId, type } = req.query; // 🆕 Optional query parameters
+
+  const validTypes = ["Permission", "ConditionUpdate", "Reassignment"];
+  const filter = {
+    $or: [{ owner: userId }, { manager: userId }],
+    "pendingUpdates.type": type && validTypes.includes(type)
+      ? type
+      : { $in: validTypes }
+  };
+
+  if (assignmentId) {
+    filter._id = assignmentId;
+  }
+
+  const requests = await Assignment.find(filter)
+  .select("pendingUpdates flat building tenant updatedAt")
+  .populate("tenant", "fullName phone profilePhoto")
+  .populate("flat", "flatNumber floorLabel")
+  .populate("building", "buildingName")
+  .sort({ updatedAt: -1 });
+
+  // Group by status
+  const grouped = {
+    pending: [],
+    approved: [],
+    rejected: []
+  };
+
+  requests.forEach(req => {
+    const formatted = {
+      assignmentId: req._id,
+      request: req.pendingUpdates,
+      flat: req.flat,
+      building: req.building,
+      tenant: req.tenant,
+      updatedAt: req.updatedAt
+    };
+
+    if (req.pendingUpdates.status === "Pending") grouped.pending.push(formatted);
+    else if (req.pendingUpdates.status === "Approved") grouped.approved.push(formatted);
+    else if (req.pendingUpdates.status === "Rejected") grouped.rejected.push(formatted);
+  });
+
+  return res.status(200).json(
+    ApiResponse.success(grouped, "Owner change requests fetched and grouped successfully")
+  );
+});
+
+// ============================================================
+// 📋 GET /api/v1/tenant/assignment/change-requests
+// Tenant views received permission/condition requests
+// ============================================================
+const getTenantRequests = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const { assignmentId, type } = req.query; // 🆕 Optional query parameters
+
+  const validTypes = ["Permission", "ConditionUpdate", "Reassignment"];
+  const filter = {
+    tenant: userId,
+    "pendingUpdates.type": type && validTypes.includes(type)
+      ? type
+      : { $in: validTypes }
+  };
+
+  if (assignmentId) {
+    filter._id = assignmentId;
+  }
+
+  const requests = await Assignment.find(filter)
+  .select("pendingUpdates flat building owner manager updatedAt")
+  .populate("owner", "fullName phone profilePhoto")
+  .populate("manager", "fullName phone profilePhoto")
+  .populate("flat", "flatNumber floorLabel")
+  .populate("building", "buildingName")
+  .sort({ updatedAt: -1 });
+
+  // Group by status
+  const grouped = {
+    pending: [],
+    approved: [],
+    rejected: []
+  };
+
+  requests.forEach(req => {
+    const formatted = {
+      assignmentId: req._id,
+      request: req.pendingUpdates,
+      flat: req.flat,
+      building: req.building,
+      owner: req.owner,
+      manager: req.manager,
+      updatedAt: req.updatedAt
+    };
+
+    if (req.pendingUpdates.status === "Pending") grouped.pending.push(formatted);
+    else if (req.pendingUpdates.status === "Approved") grouped.approved.push(formatted);
+    else if (req.pendingUpdates.status === "Rejected") grouped.rejected.push(formatted);
+  });
+
+  return res.status(200).json(
+    ApiResponse.success(grouped, "Tenant change requests fetched and grouped successfully")
+  );
+});
+
 export const assignmentController = {
   getMyAssignments,
   getAssignmentById,
   acceptAssignment,
   rejectAssignment,
   proposeReassignment,
+  createChangeRequest,
+  respondToChangeRequest,
+  getOwnerRequests,
+  getTenantRequests,
   proposeConditionUpdate,
   tenantRespondToUpdate,
   getPendingUpdate,
+  getOwnerPendingUpdate,
   getTenantPendingRequests,
   getOwnerManagerAssignmentRequests,
 };

@@ -107,11 +107,16 @@ const assignmentSchema = new Schema(
     pendingUpdates: {
       type: {
         type: String,
-        enum: ["Reassignment", "ConditionUpdate"],
+        enum: ["Reassignment", "ConditionUpdate", "Permission"],
       },
       status: {
         type: String,
         enum: ["Pending", "Approved", "Rejected"],
+      },
+      step: {
+        type: String,
+        enum: ["Permission", "Condition"],
+        default: "Permission"
       },
       effectiveDate: { type: Date },
       proposedLeaseEnd: { type: Date },

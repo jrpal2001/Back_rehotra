@@ -146,15 +146,24 @@ router.get('/tenant/profile', tenantAuthController.tenantProfile);
 router.get('/tenant/profile/:assignmentId', tenantAuthController.tenantProfile);
 router.route('/tenant/profile/:id').patch(upload.any(), uploadManagerDocsToS3, tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
 router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
+
 // 🆕 Assignment Routes
 router.get('/tenant/assignments', assignmentController.getMyAssignments);  // Tenant: list all assignments (Switch Flat)
+
+// 🆕 View Requests
+router.get('/owner/assignment/change-requests', assignmentController.getOwnerRequests);
+router.get('/manager/assignment/change-requests', assignmentController.getOwnerRequests);
+router.get('/tenant/assignment/change-requests', assignmentController.getTenantRequests);
+
 router.get('/tenant/assignment/:assignmentId', assignmentController.getAssignmentById);  // Tenant: assignment detail
 
 // 🆕 Assignment Acceptance Flow (Tenant)
 router.post('/tenant/assignment/:assignmentId/accept', assignmentController.acceptAssignment);  // Tenant: accept assignment
 router.post('/tenant/assignment/:assignmentId/reject', assignmentController.rejectAssignment);  // Tenant: reject assignment
 
-// 🆕 Pending Update View & Response (Tenant)
+// 🆕 Pending Update View & Response
+router.get('/owner/assignment/:assignmentId/pending-update', assignmentController.getOwnerPendingUpdate);  // Owner: view pending update details
+router.get('/manager/assignment/:assignmentId/pending-update', assignmentController.getOwnerPendingUpdate);  // Manager: view pending update details
 router.get('/tenant/assignment/:assignmentId/pending-update', assignmentController.getPendingUpdate);  // Tenant: view pending update details
 router.post('/tenant/assignment/:assignmentId/respond-update', assignmentController.tenantRespondToUpdate);  // Tenant: accept/reject update
 
@@ -168,12 +177,17 @@ router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndMa
 router.get("/tenant/:id", commonController.getTenantById);
 
 // 🆕 Reassignment (Lease Renewal) Proposal (Owner/Manager)
-router.post('/owner/assignment/:assignmentId/propose-reassignment', assignmentController.proposeReassignment);
-router.post('/manager/assignment/:assignmentId/propose-reassignment', assignmentController.proposeReassignment);
+router.post('/owner/assignment/:assignmentId/propose-reassignment', upload.any(), uploadManagerDocsToS3, assignmentController.proposeReassignment);
+router.post('/manager/assignment/:assignmentId/propose-reassignment', upload.any(), uploadManagerDocsToS3, assignmentController.proposeReassignment);
+
+// 🆕 Condition Update Handshake (Step 1: Permission)
+router.post('/owner/assignment/:assignmentId/change-request', assignmentController.createChangeRequest);
+router.post('/manager/assignment/:assignmentId/change-request', assignmentController.createChangeRequest);
+router.patch('/tenant/assignment/:assignmentId/respond-permission', assignmentController.respondToChangeRequest);
 
 // 🆕 Condition Update Proposal (Owner/Manager) — replaces old direct-update
-router.put('/owner/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
-router.put('/manager/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
+router.patch('/owner/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
+router.patch('/manager/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
 
 
 // 🏠 Ensure Current Rent

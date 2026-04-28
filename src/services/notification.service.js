@@ -504,6 +504,30 @@ export async function notifyUpdateResponse(ownerId, managerId, details) {
 }
 
 /**
+ * 📨 Notify tenant that owner/manager wants to update conditions (Step 1: Permission)
+ */
+export async function notifyUpdatePermissionRequested(tenantId, details) {
+    const { flatNumber, buildingName, ownerName } = details;
+    const title = `📝 Update Permission Request`;
+    const body = `${ownerName || "Owner/Manager"} wants to update the conditions for Flat ${flatNumber} in ${buildingName}. Please grant or deny permission.`;
+    const data = { type: "UPDATE_PERMISSION_REQUEST", flatNumber: flatNumber || "", buildingName: buildingName || "" };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * 📩 Notify owner/manager about tenant's response to update permission
+ */
+export async function notifyUpdatePermissionResponse(ownerId, managerId, details) {
+    const { tenantName, flatNumber, accepted } = details;
+    const status = accepted ? "Granted ✅" : "Denied ❌";
+    const title = `Update Permission ${status}`;
+    const body = `${tenantName || "Tenant"} has ${accepted ? "granted" : "denied"} permission to update conditions for Flat ${flatNumber}.`;
+    const data = { type: "UPDATE_PERMISSION_RESPONSE", flatNumber: flatNumber || "", tenantName: tenantName || "", accepted: String(accepted) };
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
  * ⏰ Notify both parties about auto-unassignment at lease end
  */
 export async function notifyAutoUnassign(ownerId, managerId, tenantId, details) {
@@ -719,6 +743,8 @@ export const notificationService = {
     notifyConditionUpdateProposed,
     notifyUpdateResponse,
     notifyAutoUnassign,
+    notifyUpdatePermissionRequested,
+    notifyUpdatePermissionResponse,
     notifySettlementOwnerRequested,
     notifySettlementEscalatedToAdmin,
     notifySettlementAdminProceeding,
