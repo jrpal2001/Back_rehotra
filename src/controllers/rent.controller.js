@@ -276,13 +276,16 @@ function calculateTotalPayable({
   maintenanceCharges = 0,
   expenses = 0,
   discountAmount = 0,
+  lateFeeAmount = 0,
 }) {
-  return Math.max(
-    0,
+  // ✅ NEW: Return raw total (can be negative for credits)
+  // The Rent model pre-save hook will handle splitting into totalPayable vs carryForwardBalance
+  return (
     (baseRent || 0) +
     (previousBalance || 0) +
     (maintenanceCharges || 0) +
-    (expenses || 0) -
+    (expenses || 0) +
+    (lateFeeAmount || 0) -
     (discountAmount || 0)
   );
 }
@@ -933,28 +936,12 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
       expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
     }
 
-    const currentTotalPayable = calculateTotalPayable({
-      baseRent: existingRentCheck.baseRent || 0,
-      previousBalance: expectedPreviousBalance,
-      maintenanceCharges: existingRentCheck.maintenanceCharges || 0,
-      expenses: existingRentCheck.expenses || 0,
-      discountAmount: existingRentCheck.discountAmount || 0,
-    });
-
     // If there is a mismatch (allowing small floating point diffs), update it
-    if (Math.abs((existingRentCheck.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((existingRentCheck.totalPayable || 0) - currentTotalPayable) > 1) {
-      console.log(`🛠️ Self-Healing Existing Rent ${existingRentCheck._id}: Correcting Balance. Prev: ${existingRentCheck.previousBalance} -> ${expectedPreviousBalance}, Total: ${existingRentCheck.totalPayable} -> ${currentTotalPayable}`);
-
-      const remaining = Math.max(0, currentTotalPayable - (existingRentCheck.totalPaid || 0));
+    if (Math.abs((existingRentCheck.previousBalance || 0) - expectedPreviousBalance) > 1) {
+      console.log(`🛠️ Self-Healing Existing Rent ${existingRentCheck._id}: Correcting Balance. Prev: ${existingRentCheck.previousBalance} -> ${expectedPreviousBalance}`);
 
       existingRentCheck = await Rent.findByIdAndUpdate(existingRentCheck._id, {
         previousBalance: expectedPreviousBalance,
-        totalPayable: currentTotalPayable,
-        remainingBalance: remaining,
-        // Update status if needed
-        ...(remaining <= 0 && { paymentStatus: "Paid" }),
-        ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
-        ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
       }, { new: true });
     }
 
@@ -1142,8 +1129,18 @@ export const generateRentByMonth = async (req, res) => {
     });
 
     if (existingRent) {
+      const rentJson = existingRent.toJSON();
+      const securityDepositRemaining = (assignment?.securityDeposit?.remainingDeposit || tenant?.securityDeposit?.remainingDeposit || 0);
+      
+      // ✅ Use actual DB value or calculate correctly
+      rentJson.carryForwardBalance = existingRent.carryForwardBalance ?? (rentJson.previousBalance < 0 ? Math.abs(rentJson.previousBalance) : 0);
+      
+      rentJson.securityDepositRemaining = securityDepositRemaining;
+      rentJson.totalPayableWithSecurityDeposit = (rentJson.totalPayable || 0) + securityDepositRemaining;
+      rentJson.totalRemainingWithSecurityDeposit = (rentJson.remainingBalance || 0) + securityDepositRemaining;
+
       return res.status(200).json(
-        ApiResponse.success(existingRent, "Rent already exists for this period")
+        ApiResponse.success(rentJson, "Rent already exists for this period")
       );
     }
 
@@ -1176,8 +1173,12 @@ export const generateRentByMonth = async (req, res) => {
 
     let previousBalance = 0;
     if (lastRent) {
-      const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
-      if (lastRemaining > 0) previousBalance = lastRemaining;
+      // ✅ SUPPORT CREDITS: Check carryForwardBalance from last month
+      if (lastRent.carryForwardBalance > 0) {
+        previousBalance = -(lastRent.carryForwardBalance);
+      } else {
+        previousBalance = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+      }
     }
 
     let baseRent = sourceRentAmount || 0;
@@ -1258,8 +1259,15 @@ export const generateRentByMonth = async (req, res) => {
 
     console.log(`📝 [Backdate] Added rent ${rentDoc._id} for ${period.month} ${period.year} to tenant ${tenant._id}`);
 
+    const rentJson = rentDoc.toJSON();
+    const securityDepositRemaining = (assignment?.securityDeposit?.remainingDeposit || tenant?.securityDeposit?.remainingDeposit || 0);
+    rentJson.securityDepositRemaining = securityDepositRemaining;
+    rentJson.totalPayableWithSecurityDeposit = (rentJson.totalPayable || 0) + securityDepositRemaining;
+    rentJson.totalRemainingWithSecurityDeposit = (rentJson.remainingBalance || 0) + securityDepositRemaining;
+    rentJson.carryForwardBalance = rentDoc.carryForwardBalance ?? (rentJson.previousBalance < 0 ? Math.abs(rentJson.previousBalance) : 0);
+
     return res.status(201).json(
-      ApiResponse.success(rentDoc, `Rent generated for ${period.month} ${period.year}`)
+      ApiResponse.success(rentJson, `Rent generated for ${period.month} ${period.year}`)
     );
   } catch (err) {
     console.error("❌ generateRentByMonth error:", err);
@@ -1395,6 +1403,7 @@ const addPayment = async (req, res) => {
     // ============================================================
     // 🔒 PAYMENT DATE VALIDATION (Commented out for future use)
     // Uncomment when ready to enforce payment date restrictions
+
     // ============================================================
     // const parsedPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
     // 
@@ -1570,6 +1579,30 @@ const applyDiscount = async (req, res) => {
 
     await rent.save();
 
+    // ✅ CASCADE: Recalculate all subsequent rents after this one
+    const subsequentRents = await Rent.find({
+      status: "Active",
+      rentStartDate: { $gt: rent.rentStartDate },
+      ...(rent.assignment ? { assignment: rent.assignment } : { flat: rent.flat, tenant: rent.tenant }),
+    }).sort({ rentStartDate: 1 });
+
+    let prevRemaining = rent.remainingBalance || 0;
+    for (const futureRent of subsequentRents) {
+      const oldPrev = futureRent.previousBalance || 0;
+      if (Math.abs(oldPrev - prevRemaining) > 0.01) {
+        futureRent.previousBalance = prevRemaining;
+        futureRent.totalPayable = Math.max(0,
+          (futureRent.baseRent || 0) + prevRemaining +
+          (futureRent.maintenanceCharges || 0) + (futureRent.expenses || 0) +
+          (futureRent.lateFeeAmount || 0) - (futureRent.discountAmount || 0)
+        );
+        futureRent.remainingBalance = Math.max(0, futureRent.totalPayable - (futureRent.totalPaid || 0));
+        await futureRent.save();
+        console.log(`🔄 [Discount Cascade] ${futureRent.month} ${futureRent.year}: previousBalance ${oldPrev} → ${prevRemaining}`);
+      }
+      prevRemaining = futureRent.remainingBalance;
+    }
+
     if (rent.assignment) {
       await Assignment.findByIdAndUpdate(rent.assignment, {
         rentStatus: rent.paymentStatus,
@@ -1722,27 +1755,17 @@ export const generateNextMonthRent = async (req, res) => {
 
     const lastRent = await Rent.findOne(lastRentQuery);
 
-    let arrears = 0;
-    if (lastRent && lastRent.remainingBalance > 0) {
-      arrears = lastRent.remainingBalance;
+    // ✅ Calculate Previous Balance (Arrears/Credit)
+    // We look at the very last rent record's remaining balance vs carryForward
+    let previousBalance = 0;
+    if (lastRent) {
+      if (lastRent.carryForwardBalance > 0) {
+        previousBalance = -(lastRent.carryForwardBalance);
+      } else {
+        previousBalance = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+      }
     }
 
-    // ✅ Check for advance payments (carryForward amounts) from all previous payments
-    const advancePayments = await Payment.find({
-      tenant: tenant._id,
-      flat: sourceFlatId,
-      carryForwardAmount: { $gt: 0 },
-    }).lean();
-
-    const totalAdvance = advancePayments.reduce(
-      (sum, p) => sum + (p.carryForwardAmount || 0),
-      0
-    );
-
-    // ✅ Logic Update: Apply advance as negative previous balance for visualization
-    const consolidatedPreviousBalance = arrears - totalAdvance;
-
-    let previousBalance = consolidatedPreviousBalance; // Variable used in create
     let adjustedBaseRent = sourceRentAmount;
 
     // Get flat and building details for denormalization
@@ -1809,14 +1832,8 @@ export const generateNextMonthRent = async (req, res) => {
       status: "Active",
     });
 
-    // ✅ Clear used carryForward amounts from Payments
-    if (totalAdvance > 0) {
-      for (const payment of advancePayments) {
-        await Payment.findByIdAndUpdate(payment._id, {
-          $set: { carryForwardAmount: 0 },
-        });
-      }
-    }
+    // ✅ Cascade handled by Rent.pre('save') which splits raw totals
+    // No need to clear Payment.carryForwardAmount as it is now audit-only
 
     // Link to assignment's rentHistory if exists
     if (assignment) {
@@ -2095,56 +2112,20 @@ const getCurrentRent = async (req, res) => {
     // 🧮 LOGIC ALIGNMENT WITH TENANT PROFILE
     // ============================================================
 
-    // 1. Calculate Previous Arrears (Sum remainingBalance of OTHER Active rents)
-    // ✅ CRITICAL FIX: Only include rents that started BEFORE the current rent
-    const previousArrears = currentFlatRentRecords
-      .filter(r => {
-        if (r.status !== "Active") return false;
-        if (r._id.toString() === rent._id.toString()) return false;
-        // Strict date check: Arrears come from PAST rents only
-        return new Date(r.rentStartDate) < new Date(rent.rentStartDate);
-      })
-      .reduce((sum, r) => sum + (r.remainingBalance || 0), 0);
+    // 4. Calculate Previous Balance (Arrears/Credit)
+    // ✅ NEW: Find the latest rent record before this one to get its carryForwardBalance
+    const lastPastRent = currentFlatRentRecords
+      .filter(r => r.status === "Active" && new Date(r.rentStartDate) < new Date(rent.rentStartDate))
+      .sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0];
 
-    // 2. Calculate Available Advance (Carry Forward)
-    // Sum carryForwardAmount from ALL payments in ALL *OTHER* rent Records
-    // 🔥 FIX: Exclude current rent's payments because they are already counted in 'totalPaid'
-    // Including them here would double-count the deduction (once in previousBalance, once in totalPaid)
-    // ✅ FIX: Only include ACTIVE rents - Cancelled rents from previous assignments shouldn't leak carry forward
-    const totalAdvanceAvailable = currentFlatRentRecords.reduce((total, r) => {
-      if (r._id.toString() === rent._id.toString()) return total; // Skip current rent
-      if (r.status !== "Active") return total; // ✅ Skip Cancelled/Archived rents
-
-      const rPayments = r.payments || [];
-      const rAdvance = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
-      return total + rAdvance;
-    }, 0);
-
-    // 3. Postpaid Hiding Logic
-    let baseRentToCheck = rentData.baseRent || 0;
-    let maintenanceToCheck = rentData.maintenanceCharges || 0; // ✅ Add this
-    // ✅ POSTPAID Logic: Rent is hidden DURING the period, visible AFTER period ends
-    // For period 7 Jan - 6 Feb: Hidden until Feb 6, Visible from Feb 7 onwards
-    const nowISTCheck = moment().tz("Asia/Kolkata").startOf('day');
-    // Parse YYYY-MM-DD from UTC to avoid 5.5h shift into next day
-    const rentEndFormatted = moment.utc(rentData.rentEndDate).format("YYYY-MM-DD");
-    const rentEndISTCheck = moment.tz(rentEndFormatted, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
-
-    // Hidden if today is ON OR BEFORE the rent end date (Visible AFTER the end date)
-    const isStillInPeriod = nowISTCheck.isSameOrBefore(rentEndISTCheck, 'day');
-
-    let isRentHidden = false;
-    if (paymentMode === "Postpaid" && isStillInPeriod) {
-      isRentHidden = true;
-      // Hide Rent Components
-      baseRentToCheck = 0;
-      maintenanceToCheck = 0;
+    let previousBalance = 0;
+    if (lastPastRent) {
+      if (lastPastRent.carryForwardBalance > 0) {
+        previousBalance = -(lastPastRent.carryForwardBalance);
+      } else {
+        previousBalance = lastPastRent.remainingBalance || 0;
+      }
     }
-
-    // 4. Apply Advance deduction and consolidate into previousBalance
-    // ✅ CONSOLIDATED: carryForwardBalance is now shown as NEGATIVE previousBalance
-    // - Positive previousBalance: Amount owed from previous months
-    // - Negative previousBalance: Credit/overpayment (e.g., -750 means ₹750 credit)
 
     // ============================================================
     // 🧾 EXPENSES PRE-CALCULATION (Moved Up for Usage)
@@ -2211,23 +2192,33 @@ const getCurrentRent = async (req, res) => {
     // ✅ ALWAYS calculate expenses dynamically from expense list (not stored rent.expenses)
     const dynamicCurrentExpenses = currentExpensesList.reduce((sum, item) => sum + (item.amount || 0), 0);
 
-    // 🔥 FIX: Use dynamically calculated previousArrears instead of stored rentData.previousBalance
-    // This ensures that if a past rent was updated (e.g. backdated expense added), the current bill reflects the new arrears immediately.
-    const rawPreviousBalance = previousArrears;
-
-    // Consolidate: previousBalance = rawPreviousBalance - totalAdvanceAvailable
-    // If overpaid, this will be negative (credit)
-    let finalPreviousBalance = rawPreviousBalance - totalAdvanceAvailable;
+    // ✅ NEW: previousBalance is already calculated above from the Rent chain (lastPastRent)
+    // It can be negative (credit from overpayment) or positive (arrears)
+    let finalPreviousBalance = previousBalance;
 
     // 🔥 FIX: Surplus = amount paid BEYOND the rent's ACTUAL total payable (from DB)
     // Only a true overpayment (totalPaid > rent.totalPayable in DB) should count as surplus.
-    // Previous logic used currentCharges (without previousBalance) which broke when discount > charges.
-    const actualRentTotalPayable = populated.totalPayable || 0; // DB value includes previousBalance + all charges - discount
+    const actualRentTotalPayable = populated.totalPayable || 0;
     const currentPaid = rentData.totalPaid || 0;
     const currentRentSurplus = Math.max(0, currentPaid - actualRentTotalPayable);
 
     if (currentRentSurplus > 0) {
       finalPreviousBalance -= currentRentSurplus;
+    }
+
+    // Postpaid Hiding Logic
+    let baseRentToCheck = rentData.baseRent || 0;
+    let maintenanceToCheck = rentData.maintenanceCharges || 0;
+    const nowISTCheck = moment().tz("Asia/Kolkata").startOf('day');
+    const rentEndFormatted = moment.utc(rentData.rentEndDate).format("YYYY-MM-DD");
+    const rentEndISTCheck = moment.tz(rentEndFormatted, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
+    const isStillInPeriod = nowISTCheck.isSameOrBefore(rentEndISTCheck, 'day');
+
+    let isRentHidden = false;
+    if (paymentMode === "Postpaid" && isStillInPeriod) {
+      isRentHidden = true;
+      baseRentToCheck = 0;
+      maintenanceToCheck = 0;
     }
 
     // ----------------------------------------------------------------------
@@ -2589,9 +2580,101 @@ const getSharedFlatRentHistory = async (req, res) => {
   }
 };
 
+/* ============================================================
+   💰 Record Backdated Payment (Manual Control)
+   This API is strictly for backdating. It requires a specific rentId
+   and NEVER triggers automatic rent generation (backfill).
+============================================================ */
+const recordBackdatedPayment = async (req, res) => {
+  try {
+    const { assignmentId } = req.params;
+    const {
+      rentId,
+      amount,
+      paymentMethod,
+      paymentDate,
+      remarks,
+      transactionId,
+    } = req.body;
+
+    if (!rentId || !amount || !paymentMethod) {
+      return res.status(400).json(
+        ApiResponse.error("rentId, amount, and paymentMethod are required.")
+      );
+    }
+
+    // 1. Fetch the specific rent record
+    const rent = await Rent.findById(rentId);
+    if (!rent) {
+      return res.status(404).json(ApiResponse.error("Rent record not found."));
+    }
+
+    // 2. Security Check: Ensure rent belongs to this assignment
+    if (assignmentId && String(rent.assignment) !== String(assignmentId)) {
+      return res.status(400).json(
+        ApiResponse.error("This rent does not belong to the given assignment.")
+      );
+    }
+
+    // 3. Status check
+    if (rent.status !== "Active") {
+      return res.status(400).json(
+        ApiResponse.error("Cannot add payment to a cancelled or archived rent.")
+      );
+    }
+
+    // 4. Record the payment
+    const user = req.user;
+    const isManager = user?.role === "Manager";
+
+    // Generate Receipt Number
+    const receiptNumber = await generateReceiptNumber(
+      rent.owner,
+      "RNT",
+      paymentDate || new Date()
+    );
+
+    const payment = await Payment.create({
+      rent: rent._id,
+      tenant: rent.tenant,
+      flat: rent.flat,
+      building: rent.building,
+      owner: rent.owner,
+      manager: isManager ? user._id : null,
+      assignment: rent.assignment || null,
+      amount: Number(amount),
+      paymentMethod,
+      paymentDate: paymentDate || new Date(),
+      transactionId: transactionId || null,
+      remarks: remarks || "",
+      receivedBy: user.role === "Manager" ? "Manager" : "Owner",
+      receiptNumber,
+    });
+
+    // Re-fetch rent to get updated totals (from Payment pre-save hook)
+    const updatedRent = await Rent.findById(rent._id).populate("payments");
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          rent: updatedRent,
+          payment: payment,
+        },
+        "Backdated payment recorded successfully. Future months cascaded."
+      )
+    );
+  } catch (err) {
+    console.error("❌ recordBackdatedPayment error:", err);
+    return res.status(500).json(
+      ApiResponse.error("Failed to record backdated payment", err.message)
+    );
+  }
+};
+
 export const rentController = {
   ensureCurrentRentHttp,
   addPayment,
+  recordBackdatedPayment,
   applyDiscount,
   generateNextMonthRent,
   getCurrentRent,

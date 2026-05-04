@@ -32,7 +32,7 @@ const NotificationSettingSchema = new mongoose.Schema(
   }
 );
 
-NotificationSettingSchema.index({ owner: 1 }, { unique: true });
+// NotificationSettingSchema.index({ owner: 1 }, { unique: true });
 
 const NotificationSetting = mongoose.model("NotificationSetting", NotificationSettingSchema);
 

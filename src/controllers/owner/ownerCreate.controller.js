@@ -5,6 +5,7 @@ import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import rentModel from "../../models/rent.model.js";
 import { Rehotraid } from "../../models/users/Rehotraid.model.js";
+import { createOrGetRehotraIdByPhone, normalizePhone } from "../../utils/rehotraId.util.js";
 
 const getIndianStates = asyncHandler(async (req, res) => {
   try {
@@ -56,10 +57,9 @@ const createManager = asyncHandler(async (req, res) => {
     profilePhoto, // Optional - can also come via file upload
   } = req.validatedBody || req.body;
 
-  const user = req.user;
-
   // ✅ Mandatory fields
-  if (!fullName || !phone) {
+  const phoneTrimmed = normalizePhone(phone);
+  if (!fullName || !phoneTrimmed) {
     throw new ApiError(400, "Full name and phone number are required");
   }
 
@@ -75,31 +75,12 @@ const createManager = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid role. Must be Owner, Manager, or Tenant");
   }
 
-  // ✅ Check if Phone + Role already exists
-  let rehotraID;
-  const existingRehotra = await Rehotraid.findOne({
-    phonenumber: phone,
+  const rehotraID = await createOrGetRehotraIdByPhone({
+    RehotraidModel: Rehotraid,
+    phone: phoneTrimmed,
     role: mappedRole,
+    roleSuffix: `R${mappedRole[0]}`,
   });
-
-  if (existingRehotra) {
-    // Use existing rehotraID
-    rehotraID = existingRehotra.rehotraidId;
-  } else {
-    // Generate new Rehotra ID
-    const totalUsers = await Rehotraid.countDocuments();
-    // Use indices 2, 4, 6, 8 (0-indexed) from phone: format "9876543210" -> "6420"
-    const phoneSegment = `${phone[2] || '0'}${phone[4] || '0'}${phone[6] || '0'}${phone[8] || '0'}`;
-    rehotraID = `${phoneSegment}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
-
-    // Save new record
-    await Rehotraid.create({
-      rehotraidId: rehotraID,
-      role: mappedRole,
-      phonenumber: phone,
-      createdBy: user._id,
-    });
-  }
 
   // ✅ Check if this rehotraID is already used by another manager
   const existingManagerWithRehotraID = await Manager.findOne({ rehotraID });
@@ -136,7 +117,7 @@ const createManager = asyncHandler(async (req, res) => {
   }
 
   // ✅ Check duplicate manager phone
-  const existingManager = await Manager.findOne({ phone });
+  const existingManager = await Manager.findOne({ phone: phoneTrimmed });
   if (existingManager) {
     throw new ApiError(409, "Manager already exists with this phone number");
   }
@@ -144,7 +125,7 @@ const createManager = asyncHandler(async (req, res) => {
   // ✅ Prepare manager body
   const managerData = {
     fullName: fullName.trim(),
-    phone: phone.trim(),
+    phone: phoneTrimmed,
     owner: req.user._id,
     ...(email && { email: email.toLowerCase().trim() }),
     ...(education && { education: education.trim() }),
@@ -358,31 +339,13 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid role. Must be Owner, Manager, or Tenant");
   }
 
-  // ✅ Check if Phone + Role already exists
-  let rehotraID;
-  const existingRehotra = await Rehotraid.findOne({
-    phonenumber: phone,
+  const phoneTrimmed = normalizePhone(phone);
+  const rehotraID = await createOrGetRehotraIdByPhone({
+    RehotraidModel: Rehotraid,
+    phone: phoneTrimmed,
     role: mappedRole,
+    roleSuffix: `R${mappedRole[0]}`,
   });
-
-  if (existingRehotra) {
-    // Use existing rehotraID
-    rehotraID = existingRehotra.rehotraidId;
-  } else {
-    // Generate new Rehotra ID
-    const totalUsers = await Rehotraid.countDocuments();
-    // Use indices 2, 4, 6, 8 (0-indexed) from phone: format "9876543210" -> "6420"
-    const phoneSegment = `${phone[2] || '0'}${phone[4] || '0'}${phone[6] || '0'}${phone[8] || '0'}`;
-    rehotraID = `${phoneSegment}R${mappedRole[0]}${String(totalUsers + 1).padStart(3, "0")}`;
-
-    // Save new record
-    await Rehotraid.create({
-      rehotraidId: rehotraID,
-      role: mappedRole,
-      phonenumber: phone,
-      createdBy: user._id,
-    });
-  }
 
   // ✅ Check if this rehotraID is already used by another tenant
   const existingTenantWithRehotraID = await Tenant.findOne({ rehotraID });
@@ -433,7 +396,7 @@ const createTenant = asyncHandler(async (req, res) => {
   }
 
 
-  if (!fullName || !phone) {
+  if (!fullName || !phoneTrimmed) {
     throw new ApiError(400, "Full name and phone number are required");
   }
 
@@ -455,7 +418,7 @@ const createTenant = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Family details are required when marital status is Family");
   }
 
-  const existingTenant = await Tenant.findOne({ phone });
+  const existingTenant = await Tenant.findOne({ phone: phoneTrimmed });
   if (existingTenant) {
     throw new ApiError(409, "Tenant already exists with this phone number");
   }
@@ -494,7 +457,7 @@ const createTenant = asyncHandler(async (req, res) => {
   // Build tenant object
   const tenantData = {
     fullName: fullName.trim(),
-    phone: phone.trim(),
+    phone: phoneTrimmed,
     role: "Tenant",
     owner: ownerId,
     ...(managerId && { manager: managerId }),

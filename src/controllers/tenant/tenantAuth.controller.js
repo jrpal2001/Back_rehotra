@@ -14,6 +14,7 @@ import { makePeriod } from "../rent.controller.js";
 import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
 import { Rehotraid } from "../../models/users/Rehotraid.model.js";
 import { User } from "../../models/users/User.model.js";
+import { createOrGetRehotraIdByPhone, normalizePhone } from "../../utils/rehotraId.util.js";
 
 const calculateTotalPayable = ({
   baseRent = 0,
@@ -37,38 +38,21 @@ const calculateTotalPayable = ({
 
 const tenantRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
+  const phoneTrimmed = normalizePhone(phone);
 
-  const existingTenant = await Tenant.findOne({ phone });
+  const existingTenant = await Tenant.findOne({ phone: phoneTrimmed });
   if (existingTenant) {
     throw new ApiError(409, "Tenant already registered with this phone number");
   }
 
-  // Reuse same Rehotra ID if they had one before (e.g. after delete + re-register with same phone)
-  let rehotraID = null;
-  const phoneTrimmed = phone && String(phone).trim();
-  if (phoneTrimmed && phoneTrimmed.length === 10) {
-    const existingRehotra = await Rehotraid.findOne({
-      phonenumber: phoneTrimmed,
-      role: "Tenant",
-    });
-    if (existingRehotra) {
-      rehotraID = existingRehotra.rehotraidId;
-    } else {
-      const totalUsers = await Rehotraid.countDocuments();
-      const phoneSegment = `${phoneTrimmed[2] || '0'}${phoneTrimmed[4] || '0'}${phoneTrimmed[6] || '0'}${phoneTrimmed[8] || '0'}`;
-      rehotraID = `${phoneSegment}RT${String(totalUsers + 1).padStart(3, "0")}`;
+  const rehotraID = await createOrGetRehotraIdByPhone({
+    RehotraidModel: Rehotraid,
+    phone: phoneTrimmed,
+    role: "Tenant",
+    roleSuffix: "RT",
+  });
 
-      // Save new record since it doesn't exist
-      await Rehotraid.create({
-        rehotraidId: rehotraID,
-        role: "Tenant",
-        phonenumber: phoneTrimmed,
-      });
-    }
-  }
-
-  const tenantPayload = { fullName, phone };
-  if (rehotraID) tenantPayload.rehotraID = rehotraID;
+  const tenantPayload = { fullName, phone: phoneTrimmed, rehotraID };
 
   const tenant = await Tenant.create(tenantPayload);
 
@@ -723,116 +707,14 @@ const tenantProfile = asyncHandler(async (req, res) => {
             maintenanceToCheck = 0;
           }
 
-          // 5️⃣ Calculate Previous Balance & Totals
-          // We now split behavior by payment mode:
-          // - Postpaid: keep full arrears/credit logic
-          // - Prepaid: trust the rent record's own previousBalance/totalPaid
+          // 5️⃣ Read Previous Balance & Totals directly from Rent DB (Single Source of Truth)
+          // The Rent model already has the correct values calculated by generateRentByMonth / generateNextMonthRent.
+          // Profile API is ONLY a formatter — NO recalculation needed.
 
-          let finalPreviousBalance = 0;
-          let finalTotalPayable = 0;
-          let finalRemainingBalance = 0;
-          let currentSurplus = 0;
-
-          if (paymentMode === "Postpaid") {
-            // ✅ POSTPAID: Net Arrears & Credits across history
-            const currentRentStartDate = new Date(latestActiveRent.rentStartDate);
-            const currentRentId = latestActiveRent._id?.toString();
-
-            const normalizeDateForComparison = (date) => {
-              if (!date) return null;
-              const d = new Date(date);
-              return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-            };
-
-            const currentRentStartNormalized = normalizeDateForComparison(currentRentStartDate);
-
-            let trueArrears = 0;
-            let trueCredits = 0;
-
-            finalFormattedRentRecords.forEach(r => {
-              // Skip current rent
-              if (String(r.rentId) === String(latestActiveRent._id)) return;
-
-              // Check if older
-              const rDate = new Date(r.rentStartDate);
-              const currDate = new Date(latestActiveRent.rentStartDate);
-
-              if (rDate < currDate) {
-                // ✅ Only count arrears and credits from Active rents
-                if (r.status !== "Active") return;
-                trueArrears += (r.remainingBalance || 0);
-
-                const rPayments = r.payments || [];
-                const rCredit = rPayments.reduce((sum, p) => sum + (p.carryForwardAmount || 0), 0);
-                trueCredits += rCredit;
-              }
-            });
-
-            // Allow negative previous balance (Credit)
-            finalPreviousBalance = trueArrears - trueCredits;
-
-            // RECALCULATE Totals from Scratch (Components) — use live expense total so deleted expenses are excluded
-            finalTotalPayable = calculateTotalPayable({
-              baseRent: baseRentToCheck,
-              previousBalance: finalPreviousBalance,
-              maintenanceCharges: maintenanceToCheck,
-              expenses: dynamicExpenses,
-              discountAmount: discountAmountToShow,
-            });
-
-            // Remaining = Total - Paid
-            const totalPaidSoFar = latestActiveRent.totalPaid || 0;
-            finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
-
-            // ✅ Calculate Current Carry Forward (Surplus from THIS rent)
-            currentSurplus = Math.max(0, totalPaidSoFar - finalTotalPayable);
-
-            // If surplus exists, set previousBalance to NEGATIVE surplus (Credit)
-            if (currentSurplus > 0) {
-              finalPreviousBalance = -currentSurplus;
-              finalTotalPayable = calculateTotalPayable({
-                baseRent: latestActiveRent.baseRent || 0,
-                previousBalance: finalPreviousBalance,
-                maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
-                expenses: dynamicExpenses,
-                discountAmount: discountAmountToShow,
-              });
-              finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
-            }
-          } else {
-            // ✅ PREPAID: Start from the rent record's own previousBalance.
-            // This ensures tenant prepaid view matches rentHistory / owner view.
-            finalPreviousBalance = latestActiveRent.previousBalance || 0;
-
-            // Total = Base + Maint + Expenses + PreviousBalance (use live expense total)
-            finalTotalPayable = calculateTotalPayable({
-              baseRent: baseRentToCheck,
-              previousBalance: finalPreviousBalance,
-              maintenanceCharges: maintenanceToCheck,
-              expenses: dynamicExpenses,
-              discountAmount: discountAmountToShow,
-            });
-
-            const totalPaidSoFar = latestActiveRent.totalPaid || 0;
-            finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
-
-            // For prepaid, surplus (advance) is simply overpayment on this rent
-            currentSurplus = Math.max(0, totalPaidSoFar - finalTotalPayable);
-
-            // ✅ If there is surplus, also expose it as a negative previousBalance (credit),
-            // so UI shows values like -223, consistent with postpaid behavior.
-            if (currentSurplus > 0) {
-              finalPreviousBalance = -currentSurplus;
-              finalTotalPayable = calculateTotalPayable({
-                baseRent: latestActiveRent.baseRent || 0,
-                previousBalance: finalPreviousBalance,
-                maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
-                expenses: dynamicExpenses,
-                discountAmount: discountAmountToShow,
-              });
-              finalRemainingBalance = Math.max(0, finalTotalPayable - totalPaidSoFar);
-            }
-          }
+          const finalPreviousBalance = latestActiveRent.previousBalance || 0;
+          const finalTotalPayable = latestActiveRent.totalPayable || 0;
+          const finalRemainingBalance = latestActiveRent.remainingBalance || 0;
+          const currentSurplus = Math.max(0, (latestActiveRent.totalPaid || 0) - finalTotalPayable);
 
           // ✅ Calculate month/year from recalculated period start for display
           const rentStartMoment = moment(currentPeriod.rentStartDate).tz("Asia/Kolkata");

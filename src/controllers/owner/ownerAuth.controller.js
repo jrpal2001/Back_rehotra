@@ -16,6 +16,7 @@ import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
 import { NotificationSetting, NOTIFICATION_KEYS } from "../../models/notification.model.js";
 import { Rehotraid } from "../../models/users/Rehotraid.model.js";
+import { createOrGetRehotraIdByPhone, normalizePhone } from "../../utils/rehotraId.util.js";
 import {
   calculatePaymentDeadline,
   isPaymentLate,
@@ -764,38 +765,21 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
 
 const ownerRegister = asyncHandler(async (req, res) => {
   const { fullName, phone } = req.body;
+  const phoneTrimmed = normalizePhone(phone);
 
-  const existingOwner = await Owner.findOne({ phone });
+  const existingOwner = await Owner.findOne({ phone: phoneTrimmed });
   if (existingOwner) {
     throw new ApiError(409, "Owner already registered with this phone number");
   }
 
-  // Reuse same Rehotra ID if they had one before (e.g. after delete + re-register with same phone)
-  let rehotraID = null;
-  const phoneTrimmed = phone && String(phone).trim();
-  if (phoneTrimmed && phoneTrimmed.length === 10) {
-    const existingRehotra = await Rehotraid.findOne({
-      phonenumber: phoneTrimmed,
-      role: "Owner",
-    });
-    if (existingRehotra) {
-      rehotraID = existingRehotra.rehotraidId;
-    } else {
-      const totalUsers = await Rehotraid.countDocuments();
-      const phoneSegment = `${phoneTrimmed[2] || '0'}${phoneTrimmed[4] || '0'}${phoneTrimmed[6] || '0'}${phoneTrimmed[8] || '0'}`;
-      rehotraID = `${phoneSegment}RO${String(totalUsers + 1).padStart(3, "0")}`;
+  const rehotraID = await createOrGetRehotraIdByPhone({
+    RehotraidModel: Rehotraid,
+    phone: phoneTrimmed,
+    role: "Owner",
+    roleSuffix: "RO",
+  });
 
-      // Save new record since it doesn't exist
-      await Rehotraid.create({
-        rehotraidId: rehotraID,
-        role: "Owner",
-        phonenumber: phoneTrimmed,
-      });
-    }
-  }
-
-  const ownerPayload = { fullName, phone };
-  if (rehotraID) ownerPayload.rehotraID = rehotraID;
+  const ownerPayload = { fullName, phone: phoneTrimmed, rehotraID };
 
   const owner = await Owner.create(ownerPayload);
 

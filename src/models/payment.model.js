@@ -81,6 +81,37 @@ paymentSchema.pre("save", async function (next) {
 
     await rent.save();
 
+    // ✅ CASCADE: Recalculate all subsequent rents after this one
+    const subsequentRents = await Rent.find({
+      status: "Active",
+      rentStartDate: { $gt: rent.rentStartDate },
+      ...(rent.assignment ? { assignment: rent.assignment } : { flat: rent.flat, tenant: rent.tenant }),
+    }).sort({ rentStartDate: 1 });
+
+    let prevBalance;
+    if (rent.carryForwardBalance > 0) {
+      prevBalance = -(rent.carryForwardBalance); // 💸 Pass credit as negative balance
+    } else {
+      prevBalance = rent.remainingBalance || 0; // 📈 Pass debt as positive balance
+    }
+
+    for (const futureRent of subsequentRents) {
+      const oldPrev = futureRent.previousBalance || 0;
+      if (Math.abs(oldPrev - prevBalance) > 0.01) {
+        futureRent.previousBalance = prevBalance;
+        // Note: pre('save') on Rent model will handle the totalPayable/carryForwardBalance split
+        await futureRent.save();
+        console.log(`🔄 [Payment Cascade] ${futureRent.month} ${futureRent.year}: previousBalance ${oldPrev} → ${prevBalance}`);
+      }
+
+      // Prepare for next month in the loop
+      if (futureRent.carryForwardBalance > 0) {
+        prevBalance = -(futureRent.carryForwardBalance);
+      } else {
+        prevBalance = futureRent.remainingBalance || 0;
+      }
+    }
+
     // 6️⃣ Update Assignment's rentStatus (or Tenant for backward compat)
     if (this.assignment) {
       const Assignment = mongoose.model("Assignment");

@@ -39,6 +39,7 @@ const rentSchema = new Schema(
     discountAmount: { type: Number, default: 0, min: 0 }, // Manual monthly discount
     lateFeeAmount: { type: Number, default: 0 }, // Total late fees accumulated THIS month
     totalPayable: { type: Number, default: 0 }, // baseRent + previousBalance + maintenanceCharges + expenses + lateFeeAmount - discount
+    carryForwardBalance: { type: Number, default: 0 }, // 💸 NEW: Credit balance to be applied to the next month if totalPayable < 0
 
     // 📅 Payment tracking
     totalPaid: { type: Number, default: 0 },
@@ -82,34 +83,42 @@ rentSchema.index({ status: 1 }); // For filtering active rents
 //
 rentSchema.pre("save", function (next) {
   try {
-    // Calculate total payable (base + previous + maintenanceCharges + expenses + lateFeeAmount - discount)
-    this.totalPayable = Math.max(
-      0,
+    // 💰 NEW LOGIC: Support credits (negative raw totals)
+    const rawTotal = 
       this.baseRent +
-      this.previousBalance +
+      (this.previousBalance || 0) +
       (this.maintenanceCharges || 0) +
-      this.expenses +
+      (this.expenses || 0) +
       (this.lateFeeAmount || 0) -
-      (this.discountAmount || 0)
-    );
+      (this.discountAmount || 0);
 
-    // Remaining balance logic
-    this.remainingBalance = Math.max(0, this.totalPayable - this.totalPaid);
-
-    // Update payment status
-    if (this.totalPaid >= this.totalPayable) {
+    if (rawTotal < 0) {
+      // 💸 Credit situation: overpayment from previous months covers all current charges
+      this.carryForwardBalance = Math.abs(rawTotal);
+      this.totalPayable = 0;
+      this.remainingBalance = 0;
       this.paymentStatus = "Paid";
-    } else if (this.totalPaid > 0) {
-      this.paymentStatus = "Partially Paid";
     } else {
-      // Check for Overdue (Only if totalPaid is 0)
-      // ✅ FIX: Use end-of-day IST so rent is only "Overdue" starting the NEXT day
-      const now = new Date();
-      const dueDateEndOfDay = moment(this.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
-      if (this.rentDueDate && now > dueDateEndOfDay) {
-        this.paymentStatus = "Overdue";
+      // 📈 Normal situation: charges exceed or match credits
+      this.carryForwardBalance = 0;
+      this.totalPayable = rawTotal;
+      this.remainingBalance = Math.max(0, this.totalPayable - (this.totalPaid || 0));
+
+      // Update payment status
+      if (this.totalPaid >= this.totalPayable) {
+        this.paymentStatus = "Paid";
+      } else if (this.totalPaid > 0) {
+        this.paymentStatus = "Partially Paid";
       } else {
-        this.paymentStatus = "Pending";
+        // Check for Overdue (Only if totalPaid is 0)
+        // ✅ FIX: Use end-of-day IST so rent is only "Overdue" starting the NEXT day
+        const now = new Date();
+        const dueDateEndOfDay = moment(this.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+        if (this.rentDueDate && now > dueDateEndOfDay) {
+          this.paymentStatus = "Overdue";
+        } else {
+          this.paymentStatus = "Pending";
+        }
       }
     }
 

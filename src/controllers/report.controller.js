@@ -29,15 +29,12 @@ const calculateTotalPayable = ({
   discountAmount = 0,
   lateFeeAmount = 0,
 }) =>
-  Math.max(
-    0,
-    (baseRent || 0) +
-    (previousBalance || 0) +
-    (maintenanceCharges || 0) +
-    (expenses || 0) +
-    (lateFeeAmount || 0) -
-    (discountAmount || 0)
-  );
+  (baseRent || 0) +
+  (previousBalance || 0) +
+  (maintenanceCharges || 0) +
+  (expenses || 0) +
+  (lateFeeAmount || 0) -
+  (discountAmount || 0);
 
 
 // owner's buildings report

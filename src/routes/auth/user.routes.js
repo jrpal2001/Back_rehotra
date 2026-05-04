@@ -197,6 +197,7 @@ router.post("/ensure/assignment/:assignmentId", rentController.ensureCurrentRent
 // 💰 Add Payment
 router.post("/payment/:tenantId", rentController.addPayment);                                     // Legacy
 router.post("/payment/assignment/:assignmentId", rentController.addPayment);                     // 🆕 Assignment-only
+router.post("/rent/backdated-payment/assignment/:assignmentId", rentController.recordBackdatedPayment); // 📅 Backdated (Strict)
 router.post("/rent/apply-discount/:rentId", rentController.applyDiscount);
 
 // 🔁 Generate Next Month Rent

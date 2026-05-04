@@ -23,6 +23,7 @@ import { authService } from "../services/auth.service.js";
 import { makePeriod } from "./rent.controller.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
 import { LandSell } from "../models/landsell.model.js";
+import { createOrGetRehotraIdByPhone, normalizePhone } from "../utils/rehotraId.util.js";
 
 
 
@@ -144,6 +145,7 @@ const createTenant = asyncHandler(async (req, res) => {
 const createRehotraid = asyncHandler(async (req, res) => {
   try {
     const { phone, role } = req.body;
+    const normalizedPhone = normalizePhone(phone);
     const user = req.user;
 
     if (!user) {
@@ -159,7 +161,7 @@ const createRehotraid = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. Only owners or managers can create Rehotra IDs."));
     }
 
-    if (!phone || !role) {
+    if (!normalizedPhone || !role) {
       return res
         .status(400)
         .json(ApiResponse.error("Phone number and role are required."));
@@ -177,7 +179,7 @@ const createRehotraid = asyncHandler(async (req, res) => {
     }
 
     const existingRehotra = await Rehotraid.findOne({
-      phonenumber: phone,
+      phonenumber: normalizedPhone,
       role: mappedRole,
     }).lean();
 
@@ -197,21 +199,21 @@ const createRehotraid = asyncHandler(async (req, res) => {
         ));
     }
 
-    const totalUsers = await Rehotraid.countDocuments();
-    // Use indices 2, 4, 6, 8 (0-indexed) from phone: format "9876543210" -> "6420"
-    const phoneSegment = `${phone[2] || '0'}${phone[4] || '0'}${phone[6] || '0'}${phone[8] || '0'}`;
-    const rehotraidId = `${phoneSegment}R${mappedRole[0]}${(totalUsers + 1)
-      .toString()
-      .padStart(3, "0")}`;
-
-    const newRehotraid = await Rehotraid.create({
-      rehotraidId,
+    const rehotraidId = await createOrGetRehotraIdByPhone({
+      RehotraidModel: Rehotraid,
+      phone: normalizedPhone,
       role: mappedRole,
-      phonenumber: phone,
+      roleSuffix: `R${mappedRole[0]}`,
     });
 
+    const newRehotraid = await Rehotraid.findOne({
+      phonenumber: normalizedPhone,
+      role: mappedRole,
+    }).lean();
+
     const responseData = {
-      ...(newRehotraid.toObject ? newRehotraid.toObject() : newRehotraid),
+      ...(newRehotraid || {}),
+      rehotraidId,
       isPhoneUsed: false,
     };
 
@@ -1999,6 +2001,44 @@ const addFlatExpense = asyncHandler(async (req, res) => {
 
         await rentToUpdate.save();
         console.log(`✅ Rent updated. New Balance: ${rentToUpdate.remainingBalance}`);
+
+        // ✅ CASCADE: Recalculate all SUBSEQUENT rents after this one
+        // When an expense changes a rent's totalPayable/remainingBalance,
+        // all future rents need their previousBalance updated too.
+        const subsequentRentQuery = {
+          status: "Active",
+          rentStartDate: { $gt: rentToUpdate.rentStartDate },
+        };
+        if (assignmentId) {
+          subsequentRentQuery.assignment = assignmentId;
+        } else {
+          subsequentRentQuery.flat = flatId;
+          subsequentRentQuery.tenant = tenantId;
+        }
+
+        const subsequentRents = await Rent.find(subsequentRentQuery)
+          .sort({ rentStartDate: 1 }); // ASC: oldest first
+
+        let prevRemaining = rentToUpdate.remainingBalance || 0;
+
+        for (const futureRent of subsequentRents) {
+          const oldPreviousBalance = futureRent.previousBalance || 0;
+          if (Math.abs(oldPreviousBalance - prevRemaining) > 0.01) {
+            futureRent.previousBalance = prevRemaining;
+            futureRent.totalPayable = Math.max(0,
+              (futureRent.baseRent || 0) +
+              prevRemaining +
+              (futureRent.maintenanceCharges || 0) +
+              (futureRent.expenses || 0) +
+              (futureRent.lateFeeAmount || 0) -
+              (futureRent.discountAmount || 0)
+            );
+            futureRent.remainingBalance = Math.max(0, futureRent.totalPayable - (futureRent.totalPaid || 0));
+            await futureRent.save();
+            console.log(`🔄 Cascaded rent ${futureRent._id} (${futureRent.month} ${futureRent.year}): previousBalance ${oldPreviousBalance} → ${prevRemaining}`);
+          }
+          prevRemaining = futureRent.remainingBalance;
+        }
       }
     }
 
