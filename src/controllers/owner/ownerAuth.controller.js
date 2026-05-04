@@ -1519,20 +1519,24 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     const search = req.query.search?.trim() || "";
 
     let query = { isActiveTenant: false }; // only inactive tenants
+    const searchFilter = search
+      ? {
+        $or: [
+          { fullName: { $regex: search, $options: "i" } },
+          { religion: { $regex: search, $options: "i" } },
+          { gender: { $regex: search, $options: "i" } },
+          { rehotraID: { $regex: search, $options: "i" } },
+          { phone: { $regex: search, $options: "i" } },
+        ],
+      }
+      : null;
 
     // ---------------------------------------------------------
     //  ADMIN → all inactive tenants
     // ---------------------------------------------------------
     if (role === "admin") {
-      // Add search filter - search by name, religion, gender, rehotraID
-      if (search) {
-        query.$or = [
-          { fullName: { $regex: search, $options: "i" } },
-          { religion: { $regex: search, $options: "i" } },
-          { gender: { $regex: search, $options: "i" } },
-          { rehotraID: { $regex: search, $options: "i" } },
-        ];
-      }
+      // Add search filter - search by name, religion, gender, rehotraID, phone
+      if (searchFilter) query = { ...query, ...searchFilter };
 
       const total = await Tenant.countDocuments(query);
 
@@ -1566,31 +1570,27 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       const ownerManagers = await Manager.find({ owner: user._id }).select("_id");
       const managerIds = ownerManagers.map(m => m._id);
 
-      // Search filter for both queries
-      const searchFilter = search ? {
-        $or: [
-          { fullName: { $regex: search, $options: "i" } },
-          { religion: { $regex: search, $options: "i" } },
-          { gender: { $regex: search, $options: "i" } },
-          { rehotraID: { $regex: search, $options: "i" } },
-        ]
-      } : {};
-
       // Query 1: Tenants created by owner OR their managers (PRIORITY)
       const priorityQuery = {
-        isActiveTenant: false,
-        $or: [
-          { createdBy: user._id },
-          { createdBy: { $in: managerIds } },
+        $and: [
+          { isActiveTenant: false },
+          {
+            $or: [
+              { createdBy: user._id },
+              { createdBy: { $in: managerIds } },
+            ],
+          },
+          ...(searchFilter ? [searchFilter] : []),
         ],
-        ...searchFilter,
       };
 
       // Query 2: ALL other unassigned tenants (not created by owner/managers)
       const otherQuery = {
-        isActiveTenant: false,
-        createdBy: { $nin: [user._id, ...managerIds] },
-        ...searchFilter,
+        $and: [
+          { isActiveTenant: false },
+          { createdBy: { $nin: [user._id, ...managerIds] } },
+          ...(searchFilter ? [searchFilter] : []),
+        ],
       };
 
       // Get counts
@@ -1661,28 +1661,22 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
 
       const ownerId = managerRecord.owner;
 
-      // Search filter for all queries
-      const searchFilter = search ? {
-        $or: [
-          { fullName: { $regex: search, $options: "i" } },
-          { religion: { $regex: search, $options: "i" } },
-          { gender: { $regex: search, $options: "i" } },
-          { rehotraID: { $regex: search, $options: "i" } },
-        ]
-      } : {};
-
       // Query 1: Tenants created by this manager (HIGHEST PRIORITY)
       const myTenantsQuery = {
-        isActiveTenant: false,
-        createdBy: user._id,
-        ...searchFilter,
+        $and: [
+          { isActiveTenant: false },
+          { createdBy: user._id },
+          ...(searchFilter ? [searchFilter] : []),
+        ],
       };
 
       // Query 2: ALL other unassigned tenants
       const otherQuery = {
-        isActiveTenant: false,
-        createdBy: { $ne: user._id },
-        ...searchFilter,
+        $and: [
+          { isActiveTenant: false },
+          { createdBy: { $ne: user._id } },
+          ...(searchFilter ? [searchFilter] : []),
+        ],
       };
 
       // Get counts
