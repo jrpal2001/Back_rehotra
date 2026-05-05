@@ -28,6 +28,17 @@ const rentSchema = new Schema(
       required: true,
     },
     year: { type: Number, required: true },
+    
+    // 📊 Report Period (Adjusted for Prepaid vs Postpaid)
+    reportMonth: {
+      type: String,
+      enum: [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+      ],
+      required: false, // Make it optional temporarily for backward compatibility until migration runs
+    },
+    reportYear: { type: Number, required: false },
     rentStartDate: { type: Date, required: true },
     rentEndDate: { type: Date, required: true },
 
@@ -44,9 +55,10 @@ const rentSchema = new Schema(
     // 📅 Payment tracking
     totalPaid: { type: Number, default: 0 },
     remainingBalance: { type: Number, default: 0 },
+    paidByAdvance: { type: Boolean, default: false }, // ✅ True when rent is covered by previous overpayment credit
     paymentStatus: {
       type: String,
-      enum: ["Pending", "Partially Paid", "Paid", "Overdue"],
+      enum: ["Pending", "Partially Paid", "Paid", "Late Paid", "Overdue"],
       default: "Pending",
     },
 
@@ -78,6 +90,11 @@ const rentSchema = new Schema(
 rentSchema.index({ tenant: 1, flat: 1, month: 1, year: 1 });
 rentSchema.index({ status: 1 }); // For filtering active rents
 
+// 📊 Reporting Indexes
+rentSchema.index({ building: 1, reportMonth: 1, reportYear: 1 });
+rentSchema.index({ owner: 1, reportMonth: 1, reportYear: 1 });
+rentSchema.index({ manager: 1, reportMonth: 1, reportYear: 1 });
+
 //
 // 🧠 Step 1: Core calculations before saving
 //
@@ -92,26 +109,41 @@ rentSchema.pre("save", function (next) {
       (this.lateFeeAmount || 0) -
       (this.discountAmount || 0);
 
-    if (rawTotal < 0) {
+    if (rawTotal <= 0) {
       // 💸 Credit situation: overpayment from previous months covers all current charges
       this.carryForwardBalance = Math.abs(rawTotal);
       this.totalPayable = 0;
       this.remainingBalance = 0;
       this.paymentStatus = "Paid";
+
+      // ✅ If no actual payment was made and previous credit covers it → paidByAdvance
+      if (!this.lastPaymentDate && this.previousBalance < 0) {
+        this.paidByAdvance = true;
+      }
     } else {
       // 📈 Normal situation: charges exceed or match credits
       this.carryForwardBalance = 0;
       this.totalPayable = rawTotal;
       this.remainingBalance = Math.max(0, this.totalPayable - (this.totalPaid || 0));
+      this.paidByAdvance = false; // Not covered by advance
 
       // Update payment status
       if (this.totalPaid >= this.totalPayable) {
-        this.paymentStatus = "Paid";
+        // ✅ Check if paid AFTER the due date → "Late Paid"
+        if (this.lastPaymentDate && this.rentDueDate) {
+          const dueDateEndOfDay = moment(this.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+          if (this.lastPaymentDate > dueDateEndOfDay) {
+            this.paymentStatus = "Late Paid";
+          } else {
+            this.paymentStatus = "Paid";
+          }
+        } else {
+          this.paymentStatus = "Paid";
+        }
       } else if (this.totalPaid > 0) {
         this.paymentStatus = "Partially Paid";
       } else {
         // Check for Overdue (Only if totalPaid is 0)
-        // ✅ FIX: Use end-of-day IST so rent is only "Overdue" starting the NEXT day
         const now = new Date();
         const dueDateEndOfDay = moment(this.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
         if (this.rentDueDate && now > dueDateEndOfDay) {

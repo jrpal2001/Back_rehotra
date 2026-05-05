@@ -270,6 +270,26 @@ function oneTimeExpenseClause(rentStartDate, rentEndDate) {
   };
 }
 
+export function getReportPeriod(paymentMode, rentMonth, rentYear) {
+  const validMonths = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  let reportMonth = rentMonth;
+  let reportYear = rentYear;
+
+  if (paymentMode === "Postpaid") {
+    const nextDate = moment()
+      .month(validMonths.indexOf(rentMonth))
+      .year(rentYear)
+      .add(1, "months");
+    reportMonth = nextDate.format("MMMM");
+    reportYear = nextDate.year();
+  }
+
+  return { reportMonth, reportYear };
+}
+
 function calculateTotalPayable({
   baseRent = 0,
   previousBalance = 0,
@@ -422,8 +442,17 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
 
       // Recalculate payment status
       let newPaymentStatus = "Pending";
-      if (rent.totalPaid >= newTotalPayable) newPaymentStatus = "Paid";
-      else if (rent.totalPaid > 0) newPaymentStatus = "Partially Paid";
+      if (rent.totalPaid >= newTotalPayable) {
+        // Check for Late Paid
+        if (rent.lastPaymentDate && rent.rentDueDate) {
+          const dueDateEnd = moment(rent.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+          newPaymentStatus = rent.lastPaymentDate > dueDateEnd ? "Late Paid" : "Paid";
+        } else {
+          newPaymentStatus = "Paid";
+        }
+      } else if (rent.totalPaid > 0) {
+        newPaymentStatus = "Partially Paid";
+      }
 
       // Update the rent record
       rent = await Rent.findByIdAndUpdate(
@@ -697,8 +726,12 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
         previousBalance: expectedPreviousBalance,
         totalPayable: currentTotalPayable,
         remainingBalance: remaining,
-        // Update status if needed
-        ...(remaining <= 0 && { paymentStatus: "Paid" }),
+        // Update status: check Late Paid for fully paid rents
+        ...(remaining <= 0 && {
+          paymentStatus: (rent.lastPaymentDate && rent.rentDueDate &&
+            rent.lastPaymentDate > moment(rent.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
+            ? "Late Paid" : "Paid"
+        }),
         ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
         ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
       }, { new: true });
@@ -948,6 +981,9 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     return existingRentCheck;
   }
 
+  const paymentMode = conditions.paymentMode || "Prepaid";
+  const { reportMonth, reportYear } = getReportPeriod(paymentMode, period.month, period.year);
+
   rent = await Rent.create({
     tenant: tenant._id,
     flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
@@ -959,6 +995,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     flatNumber: flatDoc?.flatNumber || null,
     buildingName: buildingDoc?.buildingName || null,
     ...period,
+    reportMonth,
+    reportYear,
     baseRent: baseRent,  // ✅ May include rent increase
     previousBalance: previousBalance,  // ✅ FIX: From last rent's remainingBalance
     maintenanceCharges: currentMaintenanceCharges, // ✅ Separate: From Flat.maintenanceCharges
@@ -1222,6 +1260,9 @@ export const generateRentByMonth = async (req, res) => {
       discountAmount: 0,
     });
 
+    const paymentMode = sourceConditions?.paymentMode || "Prepaid";
+    const { reportMonth, reportYear } = getReportPeriod(paymentMode, period.month, period.year);
+
     const rentDoc = await Rent.create({
       tenant: tenant._id,
       flat: sourceFlatId,
@@ -1232,6 +1273,8 @@ export const generateRentByMonth = async (req, res) => {
       flatNumber: flatDoc?.flatNumber || null,
       buildingName: buildingDoc?.buildingName || null,
       ...period,
+      reportMonth,
+      reportYear,
       baseRent,
       previousBalance,
       maintenanceCharges: currentMaintenanceCharges,
@@ -1569,12 +1612,14 @@ const applyDiscount = async (req, res) => {
     });
     rent.remainingBalance = Math.max(0, rent.totalPayable - (rent.totalPaid || 0));
 
+    // ✅ Let rent.save() pre-save hook handle paymentStatus (Paid / Late Paid / etc)
+    // Just ensure lastPaymentDate is set so the hook can determine late vs on-time
     if (rent.totalPaid >= rent.totalPayable) {
-      rent.paymentStatus = "Paid";
+      // lastPaymentDate is already set above → pre-save hook will determine Paid vs Late Paid
     } else if (rent.totalPaid > 0) {
-      rent.paymentStatus = "Partially Paid";
+      // pre-save hook handles Partially Paid
     } else {
-      rent.paymentStatus = "Pending";
+      // pre-save hook handles Pending/Overdue
     }
 
     await rent.save();
@@ -1809,6 +1854,9 @@ export const generateNextMonthRent = async (req, res) => {
     const initialTotalPaid = 0; // consumed in previousBalance
     const initialRemainingBalance = totalPayable;
 
+    const paymentMode = sourceConditions?.paymentMode || "Prepaid";
+    const { reportMonth, reportYear } = getReportPeriod(paymentMode, nextPeriod.month, nextPeriod.year);
+
     const newRent = await Rent.create({
       tenant: tenant._id,
       flat: sourceFlatId,
@@ -1820,6 +1868,8 @@ export const generateNextMonthRent = async (req, res) => {
       flatNumber: flatDoc?.flatNumber || null,
       buildingName: buildingDoc?.buildingName || null,
       ...nextPeriod,
+      reportMonth,
+      reportYear,
       baseRent: adjustedBaseRent,
       previousBalance, // ✅ Can be negative
       maintenanceCharges: maintenanceCharges,
@@ -2044,7 +2094,11 @@ const getCurrentRent = async (req, res) => {
           previousBalance: expectedPreviousBalance,
           totalPayable: newTotalPayable,
           remainingBalance: remaining,
-          ...(remaining <= 0 && { paymentStatus: "Paid" }),
+          ...(remaining <= 0 && {
+            paymentStatus: (rent.lastPaymentDate && rent.rentDueDate &&
+              rent.lastPaymentDate > moment(rent.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
+              ? "Late Paid" : "Paid"
+          }),
           ...(remaining > 0 && remaining < newTotalPayable && { paymentStatus: "Partially Paid" }),
           ...(remaining === newTotalPayable && { paymentStatus: "Pending" })
         }, { new: true });
@@ -2337,16 +2391,22 @@ const getCurrentRent = async (req, res) => {
     // ✅ CRITICAL: Force dynamic status update based on RECALCULATED remaining balance
     // DB status might be stale if we dynamically updated totals (e.g. expenses removed/added)
     if (rentData.remainingBalance <= 0 && rentData.totalPayable > 0) {
-      rentData.paymentStatus = "Paid";
-      // Clear delay days if fully paid
+      // ✅ Check for Late Paid
+      if (populated.lastPaymentDate && populated.rentDueDate) {
+        const dueDateEnd = moment(populated.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate();
+        rentData.paymentStatus = populated.lastPaymentDate > dueDateEnd ? "Late Paid" : "Paid";
+      } else {
+        rentData.paymentStatus = "Paid";
+      }
       rentData.delayDays = 0;
     } else if (rentData.remainingBalance <= 0 && rentData.totalPayable <= 0) {
-      // 🆕 FIX: When totalPayable is 0 (new assignment, hidden rent), show Pending not Paid
       rentData.paymentStatus = "Pending";
     } else if (rentData.totalPaid > 0) {
-      // If partial paid, ensure status reflects it (even if DB says Overdue/Pending)
       rentData.paymentStatus = "Partially Paid";
     }
+
+    // ✅ paidByAdvance flag for response
+    rentData.paidByAdvance = populated.paidByAdvance || false;
 
     // ============================================================
     // 🗓️ IST FORMATTED DATES (for Flutter display - correct date display)

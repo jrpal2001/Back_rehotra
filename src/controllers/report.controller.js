@@ -942,40 +942,14 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         const rentQuery = {
           building: building._id,
           owner: user._id,
-          year: { $in: [requestedYear, requestedYear - 1] }, // Fetch potential matches
+          reportYear: requestedYear
         };
 
-        // Fetch all potentially matching rents (need tenant paymentMode)
-        const allRentRecords = await Rent.find(rentQuery)
+        if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
+
+        const rentRecords = await Rent.find(rentQuery)
           .populate("tenant", "conditions.paymentMode")
           .lean();
-
-        // Filter & Assign Report Month in Memory
-        const rentRecords = allRentRecords.filter(rent => {
-          const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-          let reportMonthIndex = validMonths.indexOf(rent.month);
-          let reportYear = rent.year;
-
-          // if (paymentMode === "Postpaid") {
-          //   reportMonthIndex++;
-          //   if (reportMonthIndex > 11) {
-          //     reportMonthIndex = 0;
-          //     reportYear++;
-          //   }
-          // }
-
-          const reportMonthName = validMonths[reportMonthIndex];
-
-          // Filter by Requested Year
-          if (reportYear !== requestedYear) return false;
-
-          // Filter by Requested Month
-          if (!isAllMonths && reportMonthName !== requestedMonth) return false;
-
-          rent.reportMonth = reportMonthName;
-          rent.reportYear = reportYear;
-          return true;
-        });
 
         // ✅ Only consider Active rents for financial calculations
         const activeRents = rentRecords.filter(r => r.status === "Active");
@@ -1033,7 +1007,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         // ✅ Count unique tenants who have paid (fully or partially)
         const paidTenantIds = new Set(
           activeRents
-            .filter(rent => rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid")
+            .filter(rent => rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid" || rent.paymentStatus === "Partially Paid")
             .map(r => r.tenant?.toString())
             .filter(Boolean)
         );
@@ -1182,7 +1156,7 @@ const rentdetails = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Invalid year value"));
     }
 
-    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Overdue"];
+    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Late Paid", "Overdue"];
     if (paymentStatus && !allowedStatuses.includes(paymentStatus)) {
       return res
         .status(400)
@@ -1199,56 +1173,27 @@ const rentdetails = asyncHandler(async (req, res) => {
 
     const rentQuery = {
       building: building._id,
-      year: { $in: [requestedYear, requestedYear - 1] }, // Fetch potentially relevant years
+      reportYear: requestedYear
     };
 
+    if (requestedMonth !== "All") rentQuery.reportMonth = requestedMonth;
     if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
     if (user.role === "Owner") rentQuery.owner = user._id;
     // if (user.role === "Manager") rentQuery.manager = user._id; // logic handled in separate API usually, but if reused:
 
-    // Fetch all potentially matching rents first (need tenant info for paymentMode)
-    let allRentRecords = await Rent.find(rentQuery)
+    // 1️⃣ Get Total Count (for pagination info)
+    const totalRentRecords = await Rent.countDocuments(rentQuery);
+
+    // 2️⃣ Fetch ONLY the requested page, properly populated
+    const rentRecords = await Rent.find(rentQuery)
       .populate("tenant", "fullName profilePhoto rehotraID phone securityDeposit conditions.paymentMode")
       .populate("flat", "flatNumber floorLabel securityDeposit")
       .populate("owner", "fullName rehotraID")
       .populate("manager", "fullName rehotraID")
-      .sort({ createdAt: -1 }) // Initial sort
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
-
-    // Filter & Assign Report Month in Memory
-    const rentRecordsFiltered = allRentRecords.filter(rent => {
-      const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-      let reportMonthIndex = validMonths.indexOf(rent.month);
-      let reportYear = rent.year;
-
-      // if (paymentMode === "Postpaid") {
-      //   reportMonthIndex++;
-      //   if (reportMonthIndex > 11) {
-      //     reportMonthIndex = 0;
-      //     reportYear++;
-      //   }
-      // }
-
-      const reportMonthName = validMonths[reportMonthIndex];
-
-      // Filter by Requested Year
-      if (reportYear !== requestedYear) return false;
-
-      // Filter by Requested Month
-      if (requestedMonth !== "All" && reportMonthName !== requestedMonth) return false;
-
-      rent.reportMonth = reportMonthName;
-      rent.reportYear = reportYear;
-      return true;
-    });
-
-    const totalRentRecords = rentRecordsFiltered.length;
-
-    // Apply Pagination manually since we filtered in memory
-    // Note: If dataset is huge, this is inefficient. 
-    // Optimization would required storing 'reportMonth' in DB or complex aggregation.
-    // For now, in-memory is acceptable for typical building sizes.
-    const rentRecords = rentRecordsFiltered.slice(skip, skip + limit);
 
     const ownerPromise = Owner.findById(building.owner)
       .select("fullName rehotraID")
@@ -1681,7 +1626,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
     const isAllMonths = requestedMonth === "All";
 
     // Validate payment status
-    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Overdue"];
+    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Late Paid", "Overdue"];
     if (paymentStatus && !allowedStatuses.includes(paymentStatus)) {
       return res
         .status(400)
@@ -1726,48 +1671,19 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
         const rentQuery = {
           building: building._id,
           owner: user._id,
-          year: { $in: [requestedYear, requestedYear - 1] }, // Fetch potential matches
+          reportYear: requestedYear
         };
 
-        if (paymentStatus) {
-          rentQuery.paymentStatus = paymentStatus;
-        }
+        if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
+        if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
 
-        // Fetch all potentially matching rents
-        const allRentRecords = await Rent.find(rentQuery)
+        const rentRecords = await Rent.find(rentQuery)
           .populate("tenant", "fullName profilePhoto rehotraID phone securityDeposit conditions.paymentMode")
           .populate("flat", "flatNumber floorLabel flatType rent securityDeposit")
           .populate("owner", "fullName rehotraID")
           .populate("manager", "fullName rehotraID")
-          .sort({ createdAt: -1 }) // Initial sort
+          .sort({ createdAt: -1 })
           .lean();
-
-        // 4️⃣ Filter Rents based on Report Logic
-        const rentRecords = allRentRecords.filter(rent => {
-          const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-          let reportMonthIndex = validMonths.indexOf(rent.month);
-          let reportYear = rent.year;
-
-          // if (paymentMode === "Postpaid") {
-          //   reportMonthIndex++;
-          //   if (reportMonthIndex > 11) {
-          //     reportMonthIndex = 0;
-          //     reportYear++;
-          //   }
-          // }
-
-          const reportMonthName = validMonths[reportMonthIndex];
-
-          // Filter by Requested Year
-          if (reportYear !== requestedYear) return false;
-
-          // Filter by Requested Month
-          if (!isAllMonths && reportMonthName !== requestedMonth) return false;
-
-          rent.reportMonth = reportMonthName;
-          rent.reportYear = reportYear;
-          return true;
-        });
 
         // Get owner info for this building
         const buildingOwner = await Owner.findById(building.owner || user._id)
@@ -1911,7 +1827,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
 
         // ✅ Count unique tenants by payment status
         const paidTenantIds = new Set(
-          activeRents.filter(r => r.paymentStatus === "Paid").map(r => r.tenant?._id?.toString()).filter(Boolean)
+          activeRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Late Paid").map(r => r.tenant?._id?.toString()).filter(Boolean)
         );
         const partialTenantIds = new Set(
           activeRents.filter(r => r.paymentStatus === "Partially Paid").map(r => r.tenant?._id?.toString()).filter(Boolean)
@@ -2678,79 +2594,16 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
           rentQuery.flat = { $in: assignedFlatObjectIds };
         }
 
-        let rentRecords = [];
-
         if (isAllMonths) {
-          // If All Months, fetch for requested year AND previous year (to handle Dec Postpaid -> Jan Report)
-          rentQuery.year = { $in: [requestedYear, requestedYear - 1] };
-          const allRents = await Rent.find(rentQuery)
-            .populate({ path: "tenant", select: "conditions.paymentMode" }) // ✅ Need paymentMode
-            .lean();
-
-          // Filter & Assign Report Month
-          rentRecords = allRents.filter(rent => {
-            const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-            let reportMonthIndex = validMonths.indexOf(rent.month);
-            let reportYear = rent.year;
-
-            // if (paymentMode === "Postpaid") {
-            //   reportMonthIndex++;
-            //   if (reportMonthIndex > 11) {
-            //     reportMonthIndex = 0;
-            //     reportYear++;
-            //   }
-            // }
-
-            if (reportYear !== requestedYear) return false;
-
-            rent.reportMonth = validMonths[reportMonthIndex];
-            rent.reportYear = reportYear;
-            return true;
-          });
-
+          rentQuery.reportYear = requestedYear;
         } else {
-          // Specific Month Requested
-          const currentMonthIndex = validMonths.indexOf(requestedMonth);
-          const prevMonthIndex = currentMonthIndex === 0 ? 11 : currentMonthIndex - 1;
-          const prevMonthName = validMonths[prevMonthIndex];
-
-          // We need:
-          // 1. Rents for Requested Month (Prepaid)
-          // 2. Rents for Previous Month (Postpaid)
-
-          // Optimize: Fetch broader range or specific combinations
-          // Simplest: Fetch for current year and previous year (if Jan), then filter in code
-          rentQuery.year = { $in: [requestedYear, requestedYear - 1] }; // Fetch potentially relevant years
-          // Optimization: could add month filter {$in: [requestedMonth, prevMonthName]} but years complicate it.
-          // Let's stick to Year filter and filter in memory for simplicity unless volume is huge.
-
-          const allRents = await Rent.find(rentQuery)
-            .populate({ path: "tenant", select: "conditions.paymentMode" })
-            .lean();
-
-          rentRecords = allRents.filter(rent => {
-            const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-            let reportMonthIndex = validMonths.indexOf(rent.month);
-            let reportYear = rent.year;
-
-            // if (paymentMode === "Postpaid") {
-            //   reportMonthIndex++;
-            //   if (reportMonthIndex > 11) {
-            //     reportMonthIndex = 0;
-            //     reportYear++;
-            //   }
-            // }
-
-            const reportMonthName = validMonths[reportMonthIndex];
-
-            if (reportYear !== requestedYear) return false;
-            if (reportMonthName !== requestedMonth) return false;
-
-            rent.reportMonth = reportMonthName;
-            rent.reportYear = reportYear;
-            return true;
-          });
+          rentQuery.reportYear = requestedYear;
+          rentQuery.reportMonth = requestedMonth;
         }
+
+        const rentRecords = await Rent.find(rentQuery)
+          .populate({ path: "tenant", select: "conditions.paymentMode" })
+          .lean();
 
         // ✅ Fetch expenses for dynamic calculation
         const FlatExpense = mongoose.model("FlatExpense");
@@ -2812,7 +2665,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
 
         // ✅ Count unique tenants who have paid (fully or partially)
         const paidTenantIds = new Set(
-          activeRents.filter(rent => rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid")
+          activeRents.filter(rent => rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid" || rent.paymentStatus === "Partially Paid")
             .map(r => r.tenant?.toString()).filter(Boolean)
         );
         const paidTenantsCount = paidTenantIds.size;
@@ -2953,7 +2806,7 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Invalid year value"));
     }
 
-    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Overdue"];
+    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Late Paid", "Overdue"];
     if (paymentStatus && !allowedStatuses.includes(paymentStatus)) {
       return res
         .status(400)
@@ -2995,8 +2848,12 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
 
     const rentQuery = {
       building: building._id,
-      year: { $in: [requestedYear, requestedYear - 1] }, // Fetch potential matches
+      reportYear: requestedYear,
     };
+
+    if (requestedMonth !== "All") {
+      rentQuery.reportMonth = requestedMonth;
+    }
 
     // Only filter by flat if explicit assignments exist
     if (assignedFlatObjectIds.length > 0) {
@@ -3005,46 +2862,19 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
 
     if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
 
-    // Fetch all potentially matching rents
-    const allRentRecords = await Rent.find(rentQuery)
+    // 1️⃣ Get Total Count
+    const totalRentRecords = await Rent.countDocuments(rentQuery);
+
+    // 2️⃣ Fetch paginated records
+    const rentRecords = await Rent.find(rentQuery)
       .populate("tenant", "fullName profilePhoto rehotraID phone securityDeposit conditions.paymentMode")
       .populate("flat", "flatNumber floorLabel securityDeposit")
       .populate("owner", "fullName rehotraID")
       .populate("manager", "fullName rehotraID")
       .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
-
-    // Filter & Assign Report Month in Memory
-    const rentRecordsFiltered = allRentRecords.filter(rent => {
-      const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-      let reportMonthIndex = validMonths.indexOf(rent.month);
-      let reportYear = rent.year;
-
-      // if (paymentMode === "Postpaid") {
-      //   reportMonthIndex++;
-      //   if (reportMonthIndex > 11) {
-      //     reportMonthIndex = 0;
-      //     reportYear++;
-      //   }
-      // }
-
-      const reportMonthName = validMonths[reportMonthIndex];
-
-      // Filter by Requested Year
-      if (reportYear !== requestedYear) return false;
-
-      // Filter by Requested Month
-      if (reportMonthName !== requestedMonth) return false;
-
-      rent.reportMonth = reportMonthName;
-      rent.reportYear = reportYear;
-      return true;
-    });
-
-    const totalRentRecords = rentRecordsFiltered.length;
-
-    // Apply Pagination manually since we filtered in memory
-    const rentRecords = rentRecordsFiltered.slice(skip, skip + limit);
 
     // 7️⃣ Fetch owner and manager info
     const ownerPromise = Owner.findById(building.owner)
@@ -3346,57 +3176,22 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     // - Prepaid: Rent Month = M, Report Month = M
     // - Postpaid: Rent Month = M, Report Month = M+1
 
-    // Fetch rents for requested year AND previous year (to handle Dec Postpaid -> Jan Report)
+    // Fetch rents for requested year
     const rentQuery = {
       tenant: user._id,
-      year: { $in: [requestedYear, requestedYear - 1] },
+      reportYear: requestedYear,
     };
 
+    if (requestedMonth) rentQuery.reportMonth = requestedMonth;
+
     // 5️⃣ Fetch rent records
-    const allRentRecords = await Rent.find(rentQuery)
+    const rentRecords = await Rent.find(rentQuery)
       .populate("flat", "flatNumber floorLabel")
       .populate("building", "buildingName")
       .populate("owner", "fullName rehotraID bankDetails.signature")
       .populate("manager", "fullName rehotraID")
       .sort({ year: 1, createdAt: 1 })
       .lean();
-
-    // 5️⃣.1️⃣ Filter Rents based on Report Logic
-    const rentRecords = allRentRecords.filter(rent => {
-      // Determine Payment Mode (from Tenant conditions)
-      // Note: conditions might have changed, but we use current settings.
-      // Ideally, Rent record should store paymentMode.
-      // For now, use tenant.conditions.paymentMode or default to Prepaid.
-      const paymentMode = tenant.conditions?.paymentMode || "Prepaid";
-
-      // Calculate "Report Month" & "Report Year" for this rent
-      let reportMonthIndex = validMonths.indexOf(rent.month);
-      let reportYear = rent.year;
-
-      // if (paymentMode === "Postpaid") {
-      //   // Shift report month by +1
-      //   reportMonthIndex++;
-      //   if (reportMonthIndex > 11) {
-      //     reportMonthIndex = 0; // January
-      //     reportYear++; // Next Year
-      //   }
-      // }
-
-      const reportMonthName = validMonths[reportMonthIndex];
-
-      // Filter Logic
-      // 1. Must match requested Year
-      if (reportYear !== requestedYear) return false;
-
-      // 2. If specific month requested, must match requested Month
-      if (requestedMonth && reportMonthName !== requestedMonth) return false;
-
-      // ✅ Store the "Report Month" on the rent object for display grouping
-      rent.reportMonth = reportMonthName;
-      rent.reportYear = reportYear;
-
-      return true;
-    });
 
     // 6️⃣ Build date range for payments and expenses
     let startDate, endDate;
@@ -3640,7 +3435,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     let latePayments = 0;
 
     rentRecords.forEach((rent) => {
-      if (rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid") {
+      if (rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid" || rent.paymentStatus === "Partially Paid") {
         // Check if payment was made after due date
         if (rent.lastPaymentDate && rent.rentDueDate) {
           const paymentDate = new Date(rent.lastPaymentDate);
@@ -3699,7 +3494,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
         let isLatePayment = false;
 
         if (monthRents.length > 0) {
-          const paidRents = monthRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Partially Paid");
+          const paidRents = monthRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Late Paid" || r.paymentStatus === "Partially Paid");
           if (paidRents.length > 0) {
             // Check if any payment was late
             isLatePayment = paidRents.some(r => {
@@ -4060,7 +3855,7 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
     const isAllMonths = requestedMonth === "All";
 
     // Validate payment status
-    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Overdue"];
+    const allowedStatuses = ["Pending", "Partially Paid", "Paid", "Late Paid", "Overdue"];
     if (paymentStatus && !allowedStatuses.includes(paymentStatus)) {
       return res
         .status(400)
@@ -4155,7 +3950,7 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
         const rentQuery = {
           building: building._id,
           manager: user._id,
-          year: { $in: [requestedYear, requestedYear - 1] }, // Fetch potential matches
+          reportYear: requestedYear
         };
 
         // Filter by assigned flats only
@@ -4163,45 +3958,16 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
           rentQuery.flat = { $in: assignedFlatObjectIds };
         }
 
-        if (paymentStatus) {
-          rentQuery.paymentStatus = paymentStatus;
-        }
+        if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
+        if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
 
-        // Fetch all potentially matching rents (need tenant paymentMode)
-        const allRentRecords = await Rent.find(rentQuery)
+        const rentRecords = await Rent.find(rentQuery)
           .populate("tenant", "fullName profilePhoto rehotraID phone securityDeposit conditions.paymentMode")
           .populate("flat", "flatNumber floorLabel flatType rent securityDeposit")
           .populate("owner", "fullName rehotraID")
           .populate("manager", "fullName rehotraID")
           .sort({ createdAt: -1 })
           .lean();
-
-        // Filter & Assign Report Month in Memory
-        const rentRecords = allRentRecords.filter(rent => {
-          const paymentMode = rent.tenant?.conditions?.paymentMode || "Prepaid";
-          let reportMonthIndex = validMonths.indexOf(rent.month);
-          let reportYear = rent.year;
-
-          // if (paymentMode === "Postpaid") {
-          //   reportMonthIndex++;
-          //   if (reportMonthIndex > 11) {
-          //     reportMonthIndex = 0;
-          //     reportYear++;
-          //   }
-          // }
-
-          const reportMonthName = validMonths[reportMonthIndex];
-
-          // Filter by Requested Year
-          if (reportYear !== requestedYear) return false;
-
-          // Filter by Requested Month
-          if (!isAllMonths && reportMonthName !== requestedMonth) return false;
-
-          rent.reportMonth = reportMonthName;
-          rent.reportYear = reportYear;
-          return true;
-        });
 
         // Get owner info for this building
         const buildingOwner = await Owner.findById(building.owner)
@@ -4248,7 +4014,7 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
         const totalPaid = rentRecords.reduce((sum, rent) => sum + (rent.totalPaid || 0), 0);
         const totalPending = totalRentThisMonth - totalPaid;
 
-        const paidCount = rentRecords.filter(r => r.paymentStatus === "Paid").length;
+        const paidCount = rentRecords.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Late Paid").length;
         const partialCount = rentRecords.filter(r => r.paymentStatus === "Partially Paid").length;
         const pendingCount = rentRecords.filter(r => r.paymentStatus === "Pending" || r.paymentStatus === "Overdue").length;
 
@@ -4430,33 +4196,18 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
     // 4️⃣ Fetch Rent for this assignment
     const rentQuery = {
       assignment: assignmentId,
-      year: { $in: [requestedYear, requestedYear - 1] },
+      reportYear: requestedYear
     };
 
-    const allRentRecords = await Rent.find(rentQuery)
+    if (requestedMonth) rentQuery.reportMonth = requestedMonth;
+
+    const rentRecords = await Rent.find(rentQuery)
       .populate("flat", "flatNumber floorLabel")
       .populate("building", "buildingName")
       .populate("owner", "fullName rehotraID bankDetails.signature")
       .populate("manager", "fullName rehotraID bankDetails.signature")
       .sort({ year: 1, createdAt: 1 })
       .lean();
-
-    // 5️⃣ Filter Rents based on Report Logic
-    const rentRecords = allRentRecords.filter(rent => {
-      let reportMonthIndex = validMonths.indexOf(rent.month);
-      let reportYear = rent.year;
-
-      const reportMonthName = validMonths[reportMonthIndex];
-
-      // Filter Logic
-      if (reportYear !== requestedYear) return false;
-      if (requestedMonth && reportMonthName !== requestedMonth) return false;
-
-      rent.reportMonth = reportMonthName;
-      rent.reportYear = reportYear;
-
-      return true;
-    });
 
     // 6️⃣ Build date range for expenses
     let startDate, endDate;
@@ -4652,7 +4403,7 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
     let latePayments = 0;
 
     rentRecords.forEach((rent) => {
-      if (rent.paymentStatus === "Paid" || rent.paymentStatus === "Partially Paid") {
+      if (rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid" || rent.paymentStatus === "Partially Paid") {
         if (rent.lastPaymentDate && rent.rentDueDate) {
           if (new Date(rent.lastPaymentDate) <= new Date(rent.rentDueDate)) {
             onTimePayments++;
@@ -4696,7 +4447,7 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
         let isLatePayment = false;
 
         if (monthRents.length > 0) {
-          const paidRents = monthRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Partially Paid");
+          const paidRents = monthRents.filter(r => r.paymentStatus === "Paid" || r.paymentStatus === "Late Paid" || r.paymentStatus === "Partially Paid");
           if (paidRents.length > 0) {
             isLatePayment = paidRents.some(r => {
               if (r.lastPaymentDate && r.rentDueDate) {

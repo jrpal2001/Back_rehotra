@@ -8,7 +8,7 @@ import FlatModel from "../../models/Flat.model.js";
 import BuildingModel from "../../models/Building.model.js";
 import Rent from "../../models/rent.model.js";
 import moment from "moment-timezone";
-import { makePeriod } from "../rent.controller.js";
+import { makePeriod, getReportPeriod } from "../rent.controller.js";
 import {
   notifyAssignmentAccepted,
   notifyAssignmentRejected,
@@ -251,6 +251,8 @@ const acceptAssignment = asyncHandler(async (req, res) => {
       : new Date();
     const firstPeriod = makePeriod(tempTenantForPeriod, rentStartDateForPeriod);
 
+    const { reportMonth, reportYear } = getReportPeriod(paymentMode, firstPeriod.month, firstPeriod.year);
+
     const firstRent = await Rent.create({
       tenant: tenantId,
       flat: assignment.flat,
@@ -260,6 +262,8 @@ const acceptAssignment = asyncHandler(async (req, res) => {
       assignment: assignment._id,
       month: firstPeriod.month,
       year: firstPeriod.year,
+      reportMonth,
+      reportYear,
       rentStartDate: firstPeriod.rentStartDate,
       rentEndDate: firstPeriod.rentEndDate,
       rentDueDate: firstPeriod.rentDueDate,
