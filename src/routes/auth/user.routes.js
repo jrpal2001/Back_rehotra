@@ -189,6 +189,10 @@ router.patch('/tenant/assignment/:assignmentId/respond-permission', assignmentCo
 router.patch('/owner/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
 router.patch('/manager/assignment/:assignmentId/conditions', upload.any(), uploadManagerDocsToS3, assignmentController.proposeConditionUpdate);
 
+// 🆕 Upload Agreement File
+router.patch('/owner/assignment/:assignmentId/agreement', upload.any(), uploadManagerDocsToS3, assignmentController.uploadAgreement);
+router.patch('/manager/assignment/:assignmentId/agreement', upload.any(), uploadManagerDocsToS3, assignmentController.uploadAgreement);
+
 
 // 🏠 Ensure Current Rent
 router.post("/ensure/:tenantId", rentController.ensureCurrentRentHttp);                           // Legacy

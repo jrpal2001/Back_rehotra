@@ -1340,6 +1340,56 @@ const getTenantRequests = asyncHandler(async (req, res) => {
   );
 });
 
+// ============================================================
+// 🔄 PATCH /assignment/:assignmentId/agreement
+// Upload or update the agreement document for an assignment
+// ============================================================
+const uploadAgreement = asyncHandler(async (req, res) => {
+  try {
+    const { assignmentId } = req.params;
+
+    const assignment = await Assignment.findById(assignmentId);
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    // Get the uploaded file URL from req.s3Uploads
+    // By default, the frontend should send the file with field name 'agreement'
+    let agreementUrl = "";
+    if (req.s3Uploads && req.s3Uploads.agreement) {
+      // If it's an array of files, take the first one
+      if (Array.isArray(req.s3Uploads.agreement)) {
+        agreementUrl = req.s3Uploads.agreement[0].url;
+      } else {
+        agreementUrl = req.s3Uploads.agreement.url;
+      }
+    }
+
+    if (!agreementUrl) {
+      return res.status(400).json(ApiResponse.error("Agreement file is required"));
+    }
+
+    // Initialize conditions object if it doesn't exist
+    if (!assignment.conditions) {
+      assignment.conditions = {};
+    }
+
+    // Save the agreement URL
+    assignment.conditions.agreement = agreementUrl;
+    await assignment.save();
+
+    return res.status(200).json(
+      ApiResponse.success(
+        { assignmentId: assignment._id, agreement: assignment.conditions.agreement },
+        "Agreement uploaded successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error uploading agreement:", error);
+    return res.status(500).json(ApiResponse.error("Failed to upload agreement", error.message));
+  }
+});
+
 export const assignmentController = {
   getMyAssignments,
   getAssignmentById,
@@ -1356,4 +1406,6 @@ export const assignmentController = {
   getOwnerPendingUpdate,
   getTenantPendingRequests,
   getOwnerManagerAssignmentRequests,
+  uploadAgreement,
 };
+
