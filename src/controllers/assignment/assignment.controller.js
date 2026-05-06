@@ -9,6 +9,7 @@ import BuildingModel from "../../models/Building.model.js";
 import Rent from "../../models/rent.model.js";
 import moment from "moment-timezone";
 import { makePeriod, getReportPeriod } from "../rent.controller.js";
+import { deleteObject } from "../../utils/Aws/deletObject.js";
 import {
   notifyAssignmentAccepted,
   notifyAssignmentRejected,
@@ -1374,7 +1375,19 @@ const uploadAgreement = asyncHandler(async (req, res) => {
       assignment.conditions = {};
     }
 
-    // Save the agreement URL
+    // 🗑️ Delete the old agreement from S3 if it exists
+    if (assignment.conditions.agreement) {
+      try {
+        const oldUrl = assignment.conditions.agreement;
+        const key = new URL(oldUrl).pathname.substring(1); // Extracts 'users/manager/file.pdf'
+        await deleteObject(key);
+        console.log(`🗑️ Deleted old agreement from S3: ${key}`);
+      } catch (delErr) {
+        console.error("⚠️ Failed to delete old agreement from S3 (continuing):", delErr.message);
+      }
+    }
+
+    // Save the new agreement URL
     assignment.conditions.agreement = agreementUrl;
     await assignment.save();
 
