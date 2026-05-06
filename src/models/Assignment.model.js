@@ -141,6 +141,16 @@ const assignmentSchema = new Schema(
           value: { type: Number }
         },
       },
+      proposedParking: {
+        car: { type: String, default: null },
+        bike: { type: String, default: null },
+        auto: { type: String, default: null },
+      },
+      proposedStayInfo: {
+        totalMembers: { type: Number },
+        petsAllowed: { type: Boolean },
+        foodPreference: { type: String, enum: ["No Preference", "Vegetarian", "Non-Vegetarian", "Vegan"] },
+      },
       proposedBy: { type: Schema.Types.ObjectId, ref: "User" },
       proposedByRole: { type: String, enum: ["Owner", "Manager"] },
       proposedAt: { type: Date },

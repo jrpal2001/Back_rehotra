@@ -559,7 +559,7 @@ const proposeReassignment = asyncHandler(async (req, res) => {
 });
 
 // ============================================================
-// 📝 PUT /api/v1/assignment/:assignmentId/conditions
+// 📝 Patch /api/v1/assignment/:assignmentId/conditions
 // Owner/Manager proposes a condition update (mid-lease)
 // Changes are NOT applied immediately — stored as pendingUpdates
 // ============================================================
@@ -725,6 +725,16 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       proposedLeaseEnd: parsedLeaseEnd !== undefined ? parsedLeaseEnd : assignment.leaseEnd,
       proposedRentAmount: rentAmount !== undefined ? Number(rentAmount) : assignment.rentAmount,
       proposedConditions,
+      proposedParking: parking ? {
+        car: parking.car !== undefined ? parking.car : assignment.parking?.car || null,
+        bike: parking.bike !== undefined ? parking.bike : assignment.parking?.bike || null,
+        auto: parking.auto !== undefined ? parking.auto : assignment.parking?.auto || null,
+      } : undefined,
+      proposedStayInfo: (totalMembers !== undefined || petsAllowed !== undefined || foodPreference !== undefined) ? {
+        ...(totalMembers !== undefined && { totalMembers: Number(totalMembers) }),
+        ...(petsAllowed !== undefined && { petsAllowed: parseBool(petsAllowed) }),
+        ...(foodPreference !== undefined && { foodPreference: trimStr(foodPreference) }),
+      } : undefined,
       proposedBy: user._id,
       proposedByRole: user.role,
       proposedAt: new Date(),

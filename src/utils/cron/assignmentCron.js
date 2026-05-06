@@ -350,6 +350,22 @@ export function startAssignmentCrons() {
             assignment.conditions.lastIncreaseDate = new Date();
           }
 
+          // Apply proposed parking
+          if (pu.proposedParking) {
+            assignment.parking = {
+              car: pu.proposedParking.car !== undefined ? pu.proposedParking.car : assignment.parking?.car || null,
+              bike: pu.proposedParking.bike !== undefined ? pu.proposedParking.bike : assignment.parking?.bike || null,
+              auto: pu.proposedParking.auto !== undefined ? pu.proposedParking.auto : assignment.parking?.auto || null,
+            };
+          }
+
+          // Apply proposed stay info (totalMembers, petsAllowed, foodPreference)
+          if (pu.proposedStayInfo) {
+            if (pu.proposedStayInfo.totalMembers !== undefined) assignment.totalMembers = pu.proposedStayInfo.totalMembers;
+            if (pu.proposedStayInfo.petsAllowed !== undefined) assignment.petsAllowed = pu.proposedStayInfo.petsAllowed;
+            if (pu.proposedStayInfo.foodPreference !== undefined) assignment.foodPreference = pu.proposedStayInfo.foodPreference;
+          }
+
           // Clear pending updates
           assignment.pendingUpdates = undefined;
           assignment.markModified("pendingUpdates");
@@ -360,6 +376,10 @@ export function startAssignmentCrons() {
           if (tenant && tenant.isActiveTenant) {
             tenant.rentAmount = assignment.rentAmount;
             tenant.leaseEnd = assignment.leaseEnd;
+            tenant.parking = assignment.parking;
+            tenant.totalMembers = assignment.totalMembers;
+            tenant.petsAllowed = assignment.petsAllowed;
+            tenant.foodPreference = assignment.foodPreference;
             if (assignment.conditions) {
               tenant.conditions = { ...assignment.conditions };
             }
