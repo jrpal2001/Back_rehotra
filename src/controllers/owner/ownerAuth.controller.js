@@ -222,6 +222,8 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
 
       status: r.status,
       paymentStatus: r.paymentStatus,
+      paidByAdvance: r.paidByAdvance || false,
+      carryForwardBalance: r.carryForwardBalance || 0,
       rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : null,
       month: r.month,
       year: r.year,
@@ -747,6 +749,8 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
 
     status: r.status,
     paymentStatus: r.paymentStatus,
+    paidByAdvance: r.paidByAdvance || false,
+    carryForwardBalance: r.carryForwardBalance || 0,
     rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : null,
     month: r.month,
     year: r.year,

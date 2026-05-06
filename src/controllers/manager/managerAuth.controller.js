@@ -229,6 +229,8 @@ const fetchManagerDashboardRents = async (req, res, type) => {
         totalPaid: rent.totalPaid || 0,
         remainingBalance: rent.remainingBalance || 0,
         paymentStatus: rent.paymentStatus || "Pending",
+        paidByAdvance: rent.paidByAdvance || false,
+        carryForwardBalance: rent.carryForwardBalance || 0,
         lastPaymentDate: rent.lastPaymentDate || null,
         dueDate: rent.rentDueDate || null,
       },
@@ -237,7 +239,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
       status: rentStatus,
       receivedAmount: rent.totalPaid || 0,
       pendingAmount: rent.remainingBalance || 0,
-      isPaid: rent.paymentStatus === "Paid",
+      isPaid: rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid",
     };
   });
 
@@ -866,7 +868,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
 
       const rentRecords = await Rent.find(rentQuery)
         .sort({ createdAt: -1 })
-        .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year rentStartDate")
+        .select("tenant flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus paidByAdvance carryForwardBalance month year rentStartDate")
         .lean();
 
       rentRecords.forEach((record) => {
@@ -907,6 +909,8 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           totalPaid: safe(rentInfo.totalPaid, 0),
           remainingBalance: safe(rentInfo.remainingBalance, 0),
           paymentStatus: safe(rentInfo.paymentStatus, "Pending"),
+          paidByAdvance: rentInfo.paidByAdvance || false,
+          carryForwardBalance: rentInfo.carryForwardBalance || 0,
           month: safe(rentInfo.month, ""),
           year: safe(rentInfo.year, ""),
           rentDueDate: safe(rentInfo.rentDueDate, ""),
@@ -916,6 +920,8 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           totalPaid: 0,
           remainingBalance: 0,
           paymentStatus: "",
+          paidByAdvance: false,
+          carryForwardBalance: 0,
           month: "",
           year: "",
           rentDueDate: "",
@@ -1070,7 +1076,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
 
     const rentRecords = await Rent.find(rentQuery)
       .sort({ createdAt: -1 })
-      .select("flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus month year rentStartDate")
+      .select("flat rentDueDate totalPayable totalPaid remainingBalance paymentStatus paidByAdvance carryForwardBalance month year rentStartDate")
       .lean();
 
     const rentMap = new Map();
@@ -1131,6 +1137,8 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
           totalPaid: safe(rentInfo?.totalPaid, 0),
           remainingBalance: safe(rentInfo?.remainingBalance, 0),
           paymentStatus: safe(rentInfo?.paymentStatus),
+          paidByAdvance: rentInfo?.paidByAdvance || false,
+          carryForwardBalance: rentInfo?.carryForwardBalance || 0,
           month: safe(rentInfo?.month),
           year: safe(rentInfo?.year, 0),
           lastPaymentDate: safe(rentInfo?.lastPaymentDate),

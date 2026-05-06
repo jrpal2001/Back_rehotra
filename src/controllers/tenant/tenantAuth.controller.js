@@ -374,6 +374,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
           totalPaid: rent.totalPaid || 0,
           remainingBalance: remainingBalanceVal, // ✅ Conditional
           paymentStatus: rent.paymentStatus || "Pending",
+          paidByAdvance: rent.paidByAdvance || false,
+          carryForwardBalance: rent.carryForwardBalance || 0,
           status: rent.status || "Active",
           lastPaymentDate: rent.lastPaymentDate || null,
           delayDays: rent.delayDays || 0,
