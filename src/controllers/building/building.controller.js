@@ -2282,6 +2282,8 @@ const getBuildingDetailById = asyncHandler(async (req, res) => {
         decorations: flat.decorations,
         security: flat.security,
         other: flat.other,
+        fitments: flat.fitments,
+        parking: flat.parking,
         tenant: flat.tenant ? {
           _id: flat.tenant._id,
           fullName: flat.tenant.fullName,

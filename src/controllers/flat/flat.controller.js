@@ -93,6 +93,7 @@ const createFlat = asyncHandler(async (req, res) => {
       decorations,
       security,
       other,
+      fitments,
       petsAllowed,
       parking
     } = sanitizePayload(req.body);
@@ -120,6 +121,7 @@ const createFlat = asyncHandler(async (req, res) => {
     decorations = parseMaybeJSON(decorations);
     security = parseMaybeJSON(security);
     other = parseMaybeJSON(other);
+    fitments = parseMaybeJSON(fitments);
     parking = parseMaybeJSON(parking);
 
     // 3️⃣ Validate Required Fields
@@ -197,6 +199,7 @@ const createFlat = asyncHandler(async (req, res) => {
       decorations,
       security,
       other,
+      fitments,
 
       petsAllowed: petsAllowed === "true" || petsAllowed === true,
       parking,
@@ -320,7 +323,7 @@ const updateFlat = asyncHandler(async (req, res) => {
     const jsonFields = [
       'layoutDetails', 'preferences', 'electricity', 'water',
       'appliances', 'electronnics', 'kitchenAppliances', 'furnitureItems',
-      'entertainment', 'decorations', 'security', 'other', 'parking'
+      'entertainment', 'decorations', 'security', 'other', 'fitments', 'parking'
     ];
 
     jsonFields.forEach(field => {
@@ -348,7 +351,7 @@ const updateFlat = asyncHandler(async (req, res) => {
     // Fields that can ALWAYS be updated (even with tenant)
     const allowedFieldsWithTenant = [
       'electricity', 'water', 'appliances', 'electronnics', 'kitchenAppliances',
-      'entertainment', 'furnitureItems', 'decorations', 'security', 'other'
+      'entertainment', 'furnitureItems', 'decorations', 'security', 'other', 'fitments'
     ];
 
     // Fields that can NEVER be updated
@@ -2114,6 +2117,7 @@ const getToletFlatDetailsForTenant = asyncHandler(async (req, res) => {
         decorations: flat.decorations || {},
         security: flat.security || {},
         other: flat.other || {},
+        fitments: flat.fitments || {},
         createdAt: flat.createdAt,
         updatedAt: flat.updatedAt,
       },

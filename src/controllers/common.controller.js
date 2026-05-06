@@ -467,6 +467,8 @@ const verifyRehotraid = asyncHandler(async (req, res) => {
         decorations: user.flat.decorations || {},
         security: user.flat.security || {},
         other: user.flat.other || {},
+        fitments: user.flat.fitments || {},
+        parking: user.flat.parking || {},
         preferences: user.flat.preferences || {},
         electricity: user.flat.electricity || {},
         water: user.flat.water || {},
@@ -976,9 +978,9 @@ const assignTenant = asyncHandler(async (req, res) => {
         payments: [],
       },
       parking: {
-        car: parking?.car || false,
-        bike: parking?.bike || false,
-        auto: parking?.auto || false,
+        car: parking?.car || null,
+        bike: parking?.bike || null,
+        auto: parking?.auto || null,
       },
       totalMembers: conditions?.totalMembers || 1,
       petsAllowed: conditions?.petsAllowed || false,
@@ -1038,9 +1040,9 @@ const assignTenant = asyncHandler(async (req, res) => {
     tenant.rentDueDay = conditions?.rentDueDay || rentStartDateForDueDay.getDate();
 
     tenant.parking = {
-      car: parking?.car || false,
-      bike: parking?.bike || false,
-      auto: parking?.auto || false
+      car: parking?.car || null,
+      bike: parking?.bike || null,
+      auto: parking?.auto || null
     };
 
     tenant.totalMembers = conditions?.totalMembers || 1;
@@ -1210,9 +1212,9 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
     if (leaseEnd !== undefined) assignment.leaseEnd = leaseEnd;
     if (parking) {
       assignment.parking = {
-        car: parking.car !== undefined ? parking.car : assignment.parking?.car || false,
-        bike: parking.bike !== undefined ? parking.bike : assignment.parking?.bike || false,
-        auto: parking.auto !== undefined ? parking.auto : assignment.parking?.auto || false,
+        car: parking.car !== undefined ? parking.car : assignment.parking?.car || null,
+        bike: parking.bike !== undefined ? parking.bike : assignment.parking?.bike || null,
+        auto: parking.auto !== undefined ? parking.auto : assignment.parking?.auto || null,
       };
     }
 

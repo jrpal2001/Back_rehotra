@@ -1522,7 +1522,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     let skip = (page - 1) * limit;
     const search = req.query.search?.trim() || "";
 
-    let query = { isActiveTenant: false }; // only inactive tenants
+    let query = {}; // ✅ Show ALL tenants (supports multi-flat assignment)
     const searchFilter = search
       ? {
         $or: [
@@ -1577,7 +1577,6 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       // Query 1: Tenants created by owner OR their managers (PRIORITY)
       const priorityQuery = {
         $and: [
-          { isActiveTenant: false },
           {
             $or: [
               { createdBy: user._id },
@@ -1591,7 +1590,6 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       // Query 2: ALL other unassigned tenants (not created by owner/managers)
       const otherQuery = {
         $and: [
-          { isActiveTenant: false },
           { createdBy: { $nin: [user._id, ...managerIds] } },
           ...(searchFilter ? [searchFilter] : []),
         ],
@@ -1668,7 +1666,6 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       // Query 1: Tenants created by this manager (HIGHEST PRIORITY)
       const myTenantsQuery = {
         $and: [
-          { isActiveTenant: false },
           { createdBy: user._id },
           ...(searchFilter ? [searchFilter] : []),
         ],
@@ -1677,7 +1674,6 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
       // Query 2: ALL other unassigned tenants
       const otherQuery = {
         $and: [
-          { isActiveTenant: false },
           { createdBy: { $ne: user._id } },
           ...(searchFilter ? [searchFilter] : []),
         ],
@@ -1816,7 +1812,7 @@ const getMyCreatedTenants = asyncHandler(async (req, res) => {
     }
 
     // ✅ Only show unassigned tenants (exclude already assigned)
-    query.isActiveTenant = false;
+    // query.isActiveTenant = false;
     // ✅ Exclude tenants who were assigned as Roommates (they should be assigned via addBachelorToSharedFlat)
     // query.tenantType = { $ne: "Roommate" };  // Not needed after unassignTenant fix
 

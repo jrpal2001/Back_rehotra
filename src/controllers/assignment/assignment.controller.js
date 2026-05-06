@@ -76,7 +76,7 @@ const formatAssignmentResponse = (assignment) => {
       foodPreference: data.foodPreference || "No Preference",
     },
 
-    parking: data.parking || { car: false, bike: false, auto: false },
+    parking: data.parking || { car: null, bike: null, auto: null },
 
     lateFee: data.conditions?.lateFee || { enabled: false },
 

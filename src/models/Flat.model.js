@@ -170,9 +170,9 @@ const flatSchema = new Schema(
     },
     petsAllowed: { type: Boolean, default: false },
     parking: {
-      car: { type: Boolean },
-      bike: { type: Boolean },
-      auto: { type: Boolean },
+      car: { type: String, default: null },
+      bike: { type: String, default: null },
+      auto: { type: String, default: null },
     },    
     // ⚡ Electricity Info (Flat Level - Optional)
     electricity: {
@@ -203,22 +203,22 @@ const flatSchema = new Schema(
     },
 
     electronnics: {
-      router: { type: Boolean, default: false },
-      computer: { type: Boolean, default: false },
-      inverterbattery: { type: Boolean, default: false },
+      router: { type: String, default: null },
+      computer: { type: String, default: null },
+      inverterbattery: { type: String, default: null },
     },
 
     kitchenAppliances: {
-      microwave: { type: Boolean, default: false },
-      blender: { type: Boolean, default: false },
-      waterFilter: { type: Boolean, default: false },
-      dishwasher: { type: Boolean, default: false },
-      gasStove: { type: Boolean, default: false },
-      inductionCooktop: { type: Boolean, default: false },
-      chimney: { type: Boolean, default: false },
-      cylinder: { type: Boolean, default: false },
-      fridge: { type: Boolean, default: false },
-      oven: { type: Boolean, default: false },
+      microwave: { type: String, default: null },
+      blender: { type: String, default: null },
+      waterFilter: { type: String, default: null },
+      dishwasher: { type: String, default: null },
+      gasStove: { type: String, default: null },
+      inductionCooktop: { type: String, default: null },
+      chimney: { type: String, default: null },
+      cylinder: { type: String, default: null },
+      fridge: { type: String, default: null },
+      oven: { type: String, default: null },
     },
     entertainment: {
       tv: { type: String, default: null },
@@ -257,6 +257,26 @@ const flatSchema = new Schema(
     other: {
       dustbin: { type: String, default: null },
       bucket: { type: String, default: null },
+    },
+    fitments:{
+      flushTank: { type: String, default: null },
+      washBasin: { type: String, default: null },
+      westernCommond: { type: String, default: null },
+      angloIndianCommode: { type: String, default: null },
+      toiletSprayGunPlastic: { type: String, default: null },
+      toiletSprayGunStainlessSteel: { type: String, default: null },
+      toiletSprayGunBrass: { type: String, default: null },
+      plasticTap: { type: String, default: null },
+      stainlessSteelTap: { type: String, default: null },
+      brassTap: { type: String, default: null },
+      kitchenSinkPlasticTap: { type: String, default: null },
+      kitchenSinkStainlessSteelTap: { type: String, default: null },
+      kitchenSinkBrassTap: { type: String, default: null },
+      showerPlastic: { type: String, default: null },
+      showerStainlessSteel: { type: String, default: null },
+      showerBrass: { type: String, default: null },
+      waterPumpMotor: { type: String, default: null },
+
     }
   },
   { timestamps: true }

@@ -365,7 +365,9 @@ const getToletFlatDetailsForAdmin = asyncHandler(async (req, res) => {
         decorations: sanitizeObject(flat.decorations),
         security: sanitizeObject(flat.security),
         other: sanitizeObject(flat.other),
+        fitments: sanitizeObject(flat.fitments),
       },
+      parking: sanitizeObject(flat.parking),
     };
 
     return res

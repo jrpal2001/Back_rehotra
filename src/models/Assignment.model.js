@@ -49,9 +49,9 @@ const assignmentSchema = new Schema(
 
     // 🚘 Parking Info
     parking: {
-      car: { type: Boolean, default: false },
-      bike: { type: Boolean, default: false },
-      auto: { type: Boolean, default: false },
+      car: { type: String, default: null },
+      bike: { type: String, default: null },
+      auto: { type: String, default: null },
     },
 
     // 🏠 Stay Info

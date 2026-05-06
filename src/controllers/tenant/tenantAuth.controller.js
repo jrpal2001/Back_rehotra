@@ -551,6 +551,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
           decorations: sanitize(f.decorations),
           security: sanitize(f.security),
           other: sanitize(f.other),
+          fitments: sanitize(f.fitments),
+          parking: sanitize(f.parking),
           preferences: sanitize(f.preferences),
           electricity: sanitize(f.electricity),
           water: sanitize(f.water),
@@ -963,9 +965,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
         petsAllowed: tenant.petsAllowed || false,
         foodPreference: tenant.foodPreference || "",
         parking: {
-          car: tenant.parking?.car || false,
-          bike: tenant.parking?.bike || false,
-          auto: tenant.parking?.auto || false,
+          car: tenant.parking?.car || null,
+          bike: tenant.parking?.bike || null,
+          auto: tenant.parking?.auto || null,
         },
       },
 
