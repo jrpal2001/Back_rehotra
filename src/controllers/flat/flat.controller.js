@@ -1048,27 +1048,27 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const emptyFlats = [];
 
     for (const flat of flats) {
+      // 🆕 Find the active or pending assignment for this flat
+      const assignment = await Assignment.findOne({
+        flat: flat._id,
+        status: { $in: ["Active", "Pending Acceptance"] },
+      }).populate({
+        path: "tenant",
+        select: "fullName phone address rehotraID profilePhoto rentAmount conditions",
+      }).lean();
+
       // ---------------- OCCUPIED FLATS ----------------
-      if (flat.tenant) {
-        // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
-        // If all paid, then show the latest future rent.
-        // 🆕 Look up active assignment for this tenant+flat with full details
-        const activeAssignment = await Assignment.findOne({
-          tenant: flat.tenant._id,
-          flat: flat._id,
-          status: "Active",
-        }).select("_id rentAmount rentDueDay totalMembers conditions").lean();
-
-        // ✅ Use Assignment data instead of Tenant data
-        const paymentMode = activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "Prepaid";
-
+      if (flat.tenant || assignment) {
+        const activeTenant = assignment?.tenant || flat.tenant;
+        const paymentMode = assignment?.conditions?.paymentMode || activeTenant?.conditions?.paymentMode || "Prepaid";
+        const assignmentStatus = assignment?.status || (flat.tenant ? "Active" : "Unknown");
 
         // ---------------------------------------------------------
         // ✅ FIX: Improved Status Calculation & Postpaid Handling
         // ---------------------------------------------------------
         const allTenantRents = await Rent.find({
           flat: flat._id,
-          tenant: flat.tenant._id,
+          tenant: activeTenant._id,
           status: "Active"
         }).lean();
 
@@ -1173,9 +1173,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
-          tenantId: flat.tenant._id || "",
-          assignmentId: activeAssignment?._id || null, // 🆕 Assignment ID
-          name: flat.tenant.fullName || "",
+          tenantId: activeTenant._id || "",
+          assignmentId: assignment?._id || null, // 🆕 Assignment ID
+          assignmentStatus: assignmentStatus, // 🆕 Active | Pending Acceptance
+          name: activeTenant.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
           roomType: flat.flatType || "",
@@ -1185,8 +1186,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
-          rentAmount: activeAssignment?.rentAmount || flat.tenant.rentAmount || flat.rent || "",
-          paymentMode: activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "",
+          rentAmount: assignment?.rentAmount || activeTenant.rentAmount || flat.rent || "",
+          paymentMode: paymentMode,
           manager: flat.manager ? {
             managerId: flat.manager._id || "",
             fullName: flat.manager.fullName || "",

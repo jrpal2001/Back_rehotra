@@ -3124,6 +3124,7 @@ const getVacantFlats = asyncHandler(async (req, res) => {
 
     let flatFilter = {
       building: buildingId,
+      isAvailable: true, // ✅ Exclude flats with Pending Acceptance assignments
       $or: [
         { tenant: null },
         { tenant: { $exists: false } }
