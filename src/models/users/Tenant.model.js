@@ -105,9 +105,9 @@ const TenantSchema = new mongoose.Schema(
     rentHistory: [{ type: mongoose.Schema.Types.ObjectId, ref: "Rent" }],
 
     parking: {
-      car: { type: Boolean },
-      bike: { type: Boolean },
-      auto: { type: Boolean },
+      car: { type: String, default: null },
+      bike: { type: String, default: null },
+      auto: { type: String, default: null },
     },
 
     totalMembers: { type: Number },
