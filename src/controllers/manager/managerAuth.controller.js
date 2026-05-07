@@ -11,6 +11,7 @@ import { User } from "../../models/users/User.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
+import Assignment from "../../models/Assignment.model.js";
 import {
   calculatePaymentDeadline,
   isPaymentLate,
@@ -860,6 +861,18 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
       .filter((flat) => flat.tenant)
       .map((flat) => flat.tenant._id);
 
+    // 🆕 Fetch Active Assignments for these flats to get accurate assignmentId and conditions
+    const flatIds = flats.map((flat) => flat._id);
+    const activeAssignments = await Assignment.find({
+      flat: { $in: flatIds },
+      status: "Active"
+    }).select("_id flat tenant conditions").lean();
+
+    const assignmentMap = new Map();
+    activeAssignments.forEach((a) => {
+      assignmentMap.set(a.flat.toString(), a);
+    });
+
     // ✅ Parse Month/Year properly for filtering
     let filterMonthName = null;
     let filterYear = null;
@@ -899,6 +912,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
     const list = flats.map((flat) => {
+      const assignment = assignmentMap.get(flat._id.toString());
       const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
       const rentInfo = rentMap.get(flat.tenant?._id?.toString() || "");
 
@@ -906,14 +920,18 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         ? {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
+          assignmentId: assignment ? assignment._id.toString() : "",
+          agreement: assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null,
           rentDueDate: safe(rentInfo?.rentDueDate, ""),
-          assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
+          assignedDate: assignment?.conditions?.rentStartDate || flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
           unassignedDate: null,
           status: "Active"
         }
         : {
           tenantId: "",
           tenantName: "",
+          assignmentId: "",
+          agreement: null,
           rentDueDate: "",
           assignedDate: null,
           unassignedDate: null,
@@ -1086,6 +1104,15 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
 
     const flatIds = flats.map((flat) => flat._id);
 
+    // 🆕 Fetch Active Assignments for accurate assignmentId and conditions
+    const activeAssignments = await Assignment.find({
+      flat: { $in: flatIds },
+      status: "Active"
+    }).select("_id flat conditions").lean();
+
+    const assignmentMap = new Map();
+    activeAssignments.forEach((a) => assignmentMap.set(a.flat.toString(), a));
+
     const rentQuery = { flat: { $in: flatIds } };
 
     // ✅ Apply Date Filter if provided
@@ -1108,6 +1135,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
     const list = flats.map((flat) => {
+      const assignment = assignmentMap.get(flat._id.toString());
       const rentInfo = rentMap.get(flat._id.toString());
       const floorMeta = flat.building?.floors?.find(
         (floor) => floor.floorNumber === flat.floorNumber
@@ -1118,7 +1146,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
         flatStatus: "Occupied",
-        paymentMode: safe(flat.tenant?.conditions?.paymentMode, "Postpaid"), // ✅ Prepaid/Postpaid
+        paymentMode: assignment?.conditions?.paymentMode || safe(flat.tenant?.conditions?.paymentMode, "Postpaid"), // ✅ Prepaid/Postpaid
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
@@ -1148,6 +1176,8 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
           leaseEnd: safe(flat.tenant?.leaseEnd),
           rentAmount: safe(flat.tenant?.rentAmount, 0),
           totalMembers: safe(flat.tenant?.totalMembers, 1),
+          assignmentId: assignment ? assignment._id.toString() : "",
+          agreement: assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null,
         },
         rent: {
           dueDate: safe(rentInfo?.rentDueDate),

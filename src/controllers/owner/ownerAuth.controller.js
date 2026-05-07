@@ -2361,6 +2361,15 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
 
     const flatIds = flats.map((flat) => flat._id);
 
+    // 🆕 Fetch Active Assignments for accurate assignmentId and conditions
+    const activeAssignments = await Assignment.find({
+      flat: { $in: flatIds },
+      status: "Active"
+    }).select("_id flat conditions").lean();
+
+    const assignmentMap = new Map();
+    activeAssignments.forEach((a) => assignmentMap.set(a.flat.toString(), a));
+
     const rentQuery = { flat: { $in: flatIds } };
 
     // ✅ Apply Date Filter if provided
@@ -2383,6 +2392,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
     const list = flats.map((flat) => {
+      const assignment = assignmentMap.get(flat._id.toString());
       const rentInfo = rentMap.get(flat._id.toString());
       const floorMeta = flat.building?.floors?.find(
         (floor) => floor.floorNumber === flat.floorNumber
@@ -2403,7 +2413,8 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
         tenant: {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
-          agreement: flat.tenant?.conditions?.agreement || null,
+          assignmentId: assignment ? assignment._id.toString() : "",
+          agreement: assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null,
         },
         manager: {
           managerId: flat.manager?._id || "",
@@ -2414,7 +2425,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           amount: safe(rentInfo?.totalPayable, 0),
           paymentStatus: safe(rentInfo?.paymentStatus),
         },
-        assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
+        assignedDate: assignment?.conditions?.rentStartDate || flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
         unassignedDate: null, // Occupied flats don't have unassigned date
         status: "Active",     // Always active for occupied flats
       };
