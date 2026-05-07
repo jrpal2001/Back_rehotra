@@ -2,6 +2,7 @@
 import moment from "moment-timezone";
 import Rent from "../models/rent.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
+import Assignment from "../models/Assignment.model.js";
 
 /**
  * 📆 Generate rent period with correct due date logic
@@ -33,14 +34,20 @@ function makePeriod(tenant, baseDate = new Date()) {
 }
 
 // creates next-month rent (idempotent) and carries forward remaining/advance
-export async function generateNextForTenant(tenantId, baseDate = new Date()) {
-  const tenant = await Tenant.findById(tenantId).exec();
-  if (!tenant || tenant.isActiveTenant === false) return null;
+export async function generateNextForAssignment(assignmentId, baseDate = new Date()) {
+  const assignment = await Assignment.findById(assignmentId).exec();
+  if (!assignment || assignment.status !== "Active") return null;
 
-  // figure the *next* period start based on tenant mode
-  const currentPeriod = makePeriod(tenant, baseDate);
+  // Create a pseudo-tenant object for makePeriod to read conditions
+  const tenantForPeriod = {
+    conditions: assignment.conditions,
+    leaseStart: assignment.leaseStart,
+  };
+
+  // figure the *next* period start based on payment mode
+  const currentPeriod = makePeriod(tenantForPeriod, baseDate);
   const nextStart = moment(currentPeriod.rentStartDate).add(1, "month").toDate();
-  const nextPeriod = makePeriod(tenant, nextStart);
+  const nextPeriod = makePeriod(tenantForPeriod, nextStart);
 
   // last month's rent doc (to know carry forward)
   const lastMonth = moment(nextStart).subtract(1, "month");
@@ -48,14 +55,16 @@ export async function generateNextForTenant(tenantId, baseDate = new Date()) {
   const lastYear = lastMonth.year();
 
   const lastRent = await Rent.findOne({
-    tenant: tenant._id,
+    tenant: assignment.tenant,
+    flat: assignment.flat,
     month: lastMonthName,
     year: lastYear,
   });
 
   // idempotent: do nothing if already exists
   let nextRent = await Rent.findOne({
-    tenant: tenant._id,
+    tenant: assignment.tenant,
+    flat: assignment.flat,
     month: nextPeriod.month,
     year: nextPeriod.year,
   });
@@ -73,13 +82,14 @@ export async function generateNextForTenant(tenantId, baseDate = new Date()) {
 
   // create next doc
   nextRent = await Rent.create({
-    tenant: tenant._id,
-    flat: tenant.flat,
-    building: tenant.building,
-    owner: tenant.owner,
-    manager: tenant.manager || null,
+    tenant: assignment.tenant,
+    flat: assignment.flat,
+    building: assignment.building,
+    owner: assignment.owner,
+    manager: assignment.manager || null,
+    assignment: assignment._id,
     ...nextPeriod,
-    baseRent: tenant.rentAmount,  // includes any automatic % hike from your Rent pre-save
+    baseRent: assignment.rentAmount,
     previousBalance: carryPrev,
     expenses: 0,
     totalPaid: 0,
@@ -99,16 +109,16 @@ export async function generateNextForTenant(tenantId, baseDate = new Date()) {
   return nextRent;
 }
 
-// convenience: generate next for all active tenants
-export async function generateNextForAllActiveTenants() {
-  const tenants = await Tenant.find({ isActiveTenant: true }).select("_id").lean();
+// convenience: generate next for all active assignments
+export async function generateNextForAllActiveAssignments() {
+  const assignments = await Assignment.find({ status: "Active" }).select("_id tenant").lean();
   const results = [];
-  for (const t of tenants) {
+  for (const a of assignments) {
     try {
-      const doc = await generateNextForTenant(t._id);
-      if (doc) results.push({ tenantId: t._id, month: doc.month, year: doc.year });
+      const doc = await generateNextForAssignment(a._id);
+      if (doc) results.push({ assignmentId: a._id, tenantId: a.tenant, month: doc.month, year: doc.year });
     } catch (e) {
-      results.push({ tenantId: t._id, error: e.message });
+      results.push({ assignmentId: a._id, tenantId: a.tenant, error: e.message });
     }
   }
   return results;
@@ -123,9 +133,9 @@ export async function generateNextForAllActiveTenants() {
  * - Prepaid: Due on period start date
  * - Postpaid: Due on period start + 1 month
  */
-function makePeriodFromRentStartDate(tenant, today = new Date()) {
-  const rentStartDate = tenant?.conditions?.rentStartDate;
-  const paymentMode = tenant?.conditions?.paymentMode || "Postpaid";
+function makePeriodFromRentStartDate(assignment, today = new Date()) {
+  const rentStartDate = assignment?.conditions?.rentStartDate;
+  const paymentMode = assignment?.conditions?.paymentMode || "Postpaid";
 
   if (!rentStartDate) {
     throw new Error("Tenant rentStartDate not found in conditions");
@@ -162,13 +172,13 @@ function makePeriodFromRentStartDate(tenant, today = new Date()) {
  * 🗓️ Generate next rent for tenant based on their rentStartDate
  * This function creates rent when the tenant's rent cycle renews (e.g., 10th of each month)
  */
-export async function generateRentForTenantByCycle(tenantId, today = new Date()) {
-  const tenant = await Tenant.findById(tenantId).exec();
-  if (!tenant || tenant.isActiveTenant === false) return null;
+export async function generateRentForAssignmentByCycle(assignmentId, today = new Date()) {
+  const assignment = await Assignment.findById(assignmentId).exec();
+  if (!assignment || assignment.status !== "Active") return null;
 
-  const rentStartDate = tenant?.conditions?.rentStartDate;
+  const rentStartDate = assignment?.conditions?.rentStartDate;
   if (!rentStartDate) {
-    console.warn(`⚠️ Tenant ${tenantId} has no rentStartDate, skipping rent generation`);
+    console.warn(`⚠️ Assignment ${assignmentId} has no rentStartDate, skipping rent generation`);
     return null;
   }
 
@@ -183,23 +193,25 @@ export async function generateRentForTenantByCycle(tenantId, today = new Date())
   }
 
   // Generate the period for this cycle
-  const period = makePeriodFromRentStartDate(tenant, today);
+  const period = makePeriodFromRentStartDate(assignment, today);
 
   // Check if rent for this period already exists (idempotent)
   const existingRent = await Rent.findOne({
-    tenant: tenant._id,
+    tenant: assignment.tenant,
+    flat: assignment.flat,
     month: period.month,
     year: period.year,
   });
   if (existingRent) {
-    console.log(`✅ Rent already exists for tenant ${tenantId} - ${period.month} ${period.year}`);
+    console.log(`✅ Rent already exists for assignment ${assignmentId} - ${period.month} ${period.year}`);
     return existingRent;
   }
 
   // Find the most recent previous rent period (to carry forward balance/advance)
   // Look for the most recent rent record before this period's start date
   const lastRent = await Rent.findOne({
-    tenant: tenant._id,
+    tenant: assignment.tenant,
+    flat: assignment.flat,
     rentStartDate: {
       $lt: period.rentStartDate, // Any rent before the current period start
     },
@@ -216,13 +228,14 @@ export async function generateRentForTenantByCycle(tenantId, today = new Date())
 
   // Create new rent document
   const newRent = await Rent.create({
-    tenant: tenant._id,
-    flat: tenant.flat,
-    building: tenant.building,
-    owner: tenant.owner,
-    manager: tenant.manager || null,
+    tenant: assignment.tenant,
+    flat: assignment.flat,
+    building: assignment.building,
+    owner: assignment.owner,
+    manager: assignment.manager || null,
+    assignment: assignment._id,
     ...period,
-    baseRent: tenant.rentAmount,
+    baseRent: assignment.rentAmount,
     previousBalance: carryPrev,
     expenses: 0,
     totalPaid: 0,
@@ -244,45 +257,44 @@ export async function generateRentForTenantByCycle(tenantId, today = new Date())
  * 🗓️ Generate rent for all tenants whose cycle renews today
  * Runs daily and checks which tenants have their rentStartDate day matching today
  */
-export async function generateRentForTenantsDueToday(today = new Date()) {
+export async function generateRentForAssignmentsDueToday(today = new Date()) {
   // Use IST so cron at 00:15 AM IST matches the correct calendar day
   const todayMoment = moment(today).tz("Asia/Kolkata");
   const todayDay = todayMoment.date(); // e.g., 10
 
-  // Find all active tenants
-  const tenants = await Tenant.find({
-    isActiveTenant: true,
+  // Find all active assignments
+  const assignments = await Assignment.find({
+    status: "Active",
     "conditions.rentStartDate": { $exists: true, $ne: null }
-  }).select("_id conditions.rentStartDate").lean();
+  }).select("_id tenant conditions.rentStartDate").lean();
 
   const results = [];
 
-  for (const tenant of tenants) {
+  for (const assignment of assignments) {
     try {
-      const rentStartDate = tenant.conditions?.rentStartDate;
+      const rentStartDate = assignment.conditions?.rentStartDate;
       if (!rentStartDate) continue;
 
       const rentStartMoment = moment(rentStartDate).tz("Asia/Kolkata");
       const rentDay = rentStartMoment.date();
 
-      // Only process tenants whose rent day matches today
+      // Only process assignments whose rent day matches today
       if (rentDay === todayDay) {
-        const doc = await generateRentForTenantByCycle(tenant._id, today);
+        const doc = await generateRentForAssignmentByCycle(assignment._id, today);
         if (doc) {
           results.push({
-            tenantId: tenant._id,
+            assignmentId: assignment._id,
+            tenantId: assignment.tenant,
             month: doc.month,
             year: doc.year,
             status: "generated"
           });
-        } else {
-          // Rent generation returned null (could be already exists or other issue)
-          // This is handled idempotently, so we don't need to log it as an error
         }
       }
     } catch (e) {
       results.push({
-        tenantId: tenant._id,
+        assignmentId: assignment._id,
+        tenantId: assignment.tenant,
         error: e.message,
         status: "failed"
       });
@@ -293,24 +305,24 @@ export async function generateRentForTenantsDueToday(today = new Date()) {
 }
 
 /**
- * 🗓️ Returns tenant IDs whose rent cycle renews today (IST).
+ * 🗓️ Returns assignment IDs whose rent cycle renews today (IST).
  * Used by cron to call ensureCurrentRent so new period is created with full rent-increase logic.
  */
-export async function getTenantIdsDueForRentToday(today = new Date()) {
+export async function getAssignmentsDueForRentToday(today = new Date()) {
   const todayMoment = moment(today).tz("Asia/Kolkata");
   const todayDay = todayMoment.date();
 
-  const tenants = await Tenant.find({
-    isActiveTenant: true,
+  const assignments = await Assignment.find({
+    status: "Active",
     "conditions.rentStartDate": { $exists: true, $ne: null }
-  }).select("_id conditions.rentStartDate").lean();
+  }).select("_id tenant conditions.rentStartDate").lean();
 
-  const ids = [];
-  for (const tenant of tenants) {
-    const rentStartDate = tenant.conditions?.rentStartDate;
+  const dues = [];
+  for (const assignment of assignments) {
+    const rentStartDate = assignment.conditions?.rentStartDate;
     if (!rentStartDate) continue;
     const rentDay = moment(rentStartDate).tz("Asia/Kolkata").date();
-    if (rentDay === todayDay) ids.push(tenant._id);
+    if (rentDay === todayDay) dues.push({ tenantId: assignment.tenant, assignmentId: assignment._id });
   }
-  return ids;
+  return dues;
 }

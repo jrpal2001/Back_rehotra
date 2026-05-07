@@ -9,6 +9,7 @@ import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
+import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 
 
 // 🧹 Helper: Remove empty string fields recursively
@@ -504,6 +505,9 @@ const updateBuilding = asyncHandler(async (req, res) => {
 
     if (clearImages) {
       req.body.buildingImage = [];
+      for (const imgUrl of buildingImage) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
     }
     // Check for images from S3 upload middleware
     else if (req.s3Uploads && req.s3Uploads.buildingImage) {
@@ -511,18 +515,39 @@ const updateBuilding = asyncHandler(async (req, res) => {
         ? req.s3Uploads.buildingImage.map(img => img.url)
         : [req.s3Uploads.buildingImage.url];
       req.body.buildingImage = uploadedImages;
+      for (const imgUrl of buildingImage) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
     else if (req.body.buildingImage !== undefined) {
       if (req.body.buildingImage === "" ||
         (Array.isArray(req.body.buildingImage) && req.body.buildingImage.length === 0)) {
         req.body.buildingImage = [];
+        for (const imgUrl of buildingImage) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
       } else {
         const images = Array.isArray(req.body.buildingImage)
           ? req.body.buildingImage
           : [req.body.buildingImage];
         req.body.buildingImage = images.filter(img => img && img.trim());
+
+        const newImagesSet = new Set(req.body.buildingImage);
+        for (const imgUrl of buildingImage) {
+          if (imgUrl && !newImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
       }
+    }
+
+    // Handle building location image
+    if (req.s3Uploads && req.s3Uploads.buildingLocationImage) {
+      req.body.buildingLocationImage = Array.isArray(req.s3Uploads.buildingLocationImage)
+        ? req.s3Uploads.buildingLocationImage[0].url
+        : req.s3Uploads.buildingLocationImage.url;
+      if (building.buildingLocationImage) await deleteObjectByUrl(building.buildingLocationImage);
     }
 
     // 🧩 Parse amenities, electricity and water if they're JSON strings (from form-data)
@@ -713,6 +738,16 @@ const deleteBuilding = asyncHandler(async (req, res) => {
     }
 
     // ✅ No blockers - safe to delete
+
+    // Delete S3 files
+    if (building.buildingImage && Array.isArray(building.buildingImage)) {
+      for (const imgUrl of building.buildingImage) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
+    }
+    if (building.buildingLocationImage) {
+      await deleteObjectByUrl(building.buildingLocationImage);
+    }
 
     // Get all flat IDs for this building
     const flatIds = allFlats.map(f => f._id);

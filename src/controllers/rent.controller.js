@@ -1039,7 +1039,7 @@ export const ensureCurrentRentHttp = async (req, res) => {
       tenantId = resolved.tenantId;
     }
 
-    const rent = await ensureCurrentRent(tenantId, new Date());
+    const rent = await ensureCurrentRent(tenantId, new Date(), assignmentId);
     return res
       .status(200)
       .json(ApiResponse.success(rent, "Current rent ensured successfully"));

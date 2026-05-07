@@ -9,6 +9,8 @@ import FlatModel from "../../models/Flat.model.js";
 import Rent from "../../models/rent.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+import { Owner } from "../../models/users/Owner.model.js";
+import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import Assignment from "../../models/Assignment.model.js";
 import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
 
@@ -287,6 +289,9 @@ const updateFlat = asyncHandler(async (req, res) => {
 
     if (clearImages) {
       flatImage = [];
+      for (const imgUrl of flat.flatImage || []) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
     }
     // Check for images from S3 upload middleware (add new images)
     else if (req.s3Uploads && req.s3Uploads.flatImage) {
@@ -300,8 +305,20 @@ const updateFlat = asyncHandler(async (req, res) => {
           ? req.body.flatImage.filter(img => img && img.trim())
           : (req.body.flatImage ? [req.body.flatImage] : []);
         flatImage = [...keptImages, ...uploadedImages];
+        
+        // Delete removed images
+        const keptImagesSet = new Set(keptImages);
+        for (const imgUrl of flat.flatImage || []) {
+          if (imgUrl && !keptImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
       } else {
         flatImage = uploadedImages;
+        // User didn't send flatImage body, but sent new files. Meaning they are replacing all.
+        for (const imgUrl of flat.flatImage || []) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
       }
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
@@ -309,11 +326,21 @@ const updateFlat = asyncHandler(async (req, res) => {
       if (req.body.flatImage === "" ||
         (Array.isArray(req.body.flatImage) && req.body.flatImage.length === 0)) {
         flatImage = [];
+        for (const imgUrl of flat.flatImage || []) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
       } else {
         const images = Array.isArray(req.body.flatImage)
           ? req.body.flatImage
           : [req.body.flatImage];
         flatImage = images.filter(img => img && img.trim());
+
+        const keptImagesSet = new Set(flatImage);
+        for (const imgUrl of flat.flatImage || []) {
+          if (imgUrl && !keptImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
       }
     }
 
@@ -450,6 +477,13 @@ const deleteFlat = asyncHandler(async (req, res) => {
 
     const buildingId = flat.building;
     const flatNumber = flat.flatNumber;
+
+    // ✅ Delete S3 files
+    if (flat.flatImage && Array.isArray(flat.flatImage)) {
+      for (const imgUrl of flat.flatImage) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
+    }
 
     // ✅ Delete the flat
     await flat.deleteOne();

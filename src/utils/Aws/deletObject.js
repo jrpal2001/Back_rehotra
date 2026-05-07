@@ -20,3 +20,13 @@ export const deleteObject = async (key) => {
     console.error(err);
   }
 };
+
+export const deleteObjectByUrl = async (url) => {
+  if (!url) return;
+  try {
+    const key = new URL(url).pathname.substring(1);
+    await deleteObject(key);
+  } catch (error) {
+    console.error("Failed to parse or delete URL:", error);
+  }
+};

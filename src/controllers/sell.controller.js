@@ -9,6 +9,7 @@ import { Manager } from "../models/users/Manager.model.js";
 import ApiError from "../utils/ApiError.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 
 const parseJSON = (value) => {
   try {
@@ -163,6 +164,9 @@ const updateLand = asyncHandler(async (req, res) => {
 
     if (clearImages) {
       updateData.propertyImages = [];
+      for (const imgUrl of land.propertyImages || []) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
     }
     // Check for images from S3 upload middleware
     else if (req.s3Uploads?.propertyImages) {
@@ -170,18 +174,47 @@ const updateLand = asyncHandler(async (req, res) => {
       const uploadedImages = Array.isArray(imgs)
         ? imgs.map((i) => i.url)
         : [imgs.url];
-      updateData.propertyImages = uploadedImages;
+      // Append new images to existing (or replace if body has propertyImages)
+      if (req.body.propertyImages !== undefined) {
+        const keptImages = Array.isArray(req.body.propertyImages)
+          ? req.body.propertyImages.filter(img => img && img.trim())
+          : (req.body.propertyImages ? [req.body.propertyImages] : []);
+        updateData.propertyImages = [...keptImages, ...uploadedImages];
+
+        const keptImagesSet = new Set(keptImages);
+        for (const imgUrl of land.propertyImages || []) {
+          if (imgUrl && !keptImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
+      } else {
+        updateData.propertyImages = uploadedImages;
+        // User didn't send propertyImages body, meaning they are replacing all.
+        for (const imgUrl of land.propertyImages || []) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
+      }
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
     else if (req.body.propertyImages !== undefined) {
       if (req.body.propertyImages === "" ||
         (Array.isArray(req.body.propertyImages) && req.body.propertyImages.length === 0)) {
         updateData.propertyImages = [];
+        for (const imgUrl of land.propertyImages || []) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
       } else {
         const images = Array.isArray(req.body.propertyImages)
           ? req.body.propertyImages
           : [req.body.propertyImages];
         updateData.propertyImages = images.filter(img => img && img.trim());
+
+        const keptImagesSet = new Set(updateData.propertyImages);
+        for (const imgUrl of land.propertyImages || []) {
+          if (imgUrl && !keptImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
       }
     }
 
@@ -208,6 +241,12 @@ const deleteLand = asyncHandler(async (req, res) => {
 
     if (!land) {
       return res.status(404).json(ApiResponse.error("Land not found"));
+    }
+
+    if (land.propertyImages && Array.isArray(land.propertyImages)) {
+      for (const imgUrl of land.propertyImages) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
     }
 
     await land.deleteOne();
@@ -357,11 +396,19 @@ const updateBuildingSale = asyncHandler(async (req, res) => {
       if (data[f]) data[f] = Number(data[f]);
     });
 
+    const buildingSale = await BuildingSale.findById(id);
+    if (!buildingSale) {
+      return res.status(404).json(ApiResponse.error("Building not found"));
+    }
+
     // Image update (same pattern as toletFlat)
     const clearImages = req.body.clearImages === true || req.body.clearImages === "true";
 
     if (clearImages) {
       data.propertyImages = [];
+      for (const imgUrl of buildingSale.propertyImages || []) {
+        if (imgUrl) await deleteObjectByUrl(imgUrl);
+      }
     }
     // Check for images from S3 upload middleware
     else if (req.s3Uploads?.propertyImages) {
@@ -369,18 +416,47 @@ const updateBuildingSale = asyncHandler(async (req, res) => {
       const uploadedImages = Array.isArray(imgs)
         ? imgs.map((i) => i.url)
         : [imgs.url];
-      data.propertyImages = uploadedImages;
+      
+      // Append new images to existing (or replace if body has propertyImages)
+      if (req.body.propertyImages !== undefined) {
+        const keptImages = Array.isArray(req.body.propertyImages)
+          ? req.body.propertyImages.filter(img => img && img.trim())
+          : (req.body.propertyImages ? [req.body.propertyImages] : []);
+        data.propertyImages = [...keptImages, ...uploadedImages];
+
+        const keptImagesSet = new Set(keptImages);
+        for (const imgUrl of buildingSale.propertyImages || []) {
+          if (imgUrl && !keptImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
+      } else {
+        data.propertyImages = uploadedImages;
+        for (const imgUrl of buildingSale.propertyImages || []) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
+      }
     }
     // Check if images are passed in body (as URLs array for delete/reorder)
     else if (req.body.propertyImages !== undefined) {
       if (req.body.propertyImages === "" ||
         (Array.isArray(req.body.propertyImages) && req.body.propertyImages.length === 0)) {
         data.propertyImages = [];
+        for (const imgUrl of buildingSale.propertyImages || []) {
+          if (imgUrl) await deleteObjectByUrl(imgUrl);
+        }
       } else {
         const images = Array.isArray(req.body.propertyImages)
           ? req.body.propertyImages
           : [req.body.propertyImages];
         data.propertyImages = images.filter(img => img && img.trim());
+
+        const keptImagesSet = new Set(data.propertyImages);
+        for (const imgUrl of buildingSale.propertyImages || []) {
+          if (imgUrl && !keptImagesSet.has(imgUrl)) {
+            await deleteObjectByUrl(imgUrl);
+          }
+        }
       }
     }
 
@@ -405,7 +481,18 @@ const deleteBuildingSale = asyncHandler(async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(id))
     return res.status(400).json(ApiResponse.error("Invalid building ID"));
 
-  await BuildingSale.findByIdAndDelete(id);
+  const buildingSale = await BuildingSale.findById(id);
+  if (!buildingSale) {
+    return res.status(404).json(ApiResponse.error("Building not found"));
+  }
+
+  if (buildingSale.propertyImages && Array.isArray(buildingSale.propertyImages)) {
+    for (const imgUrl of buildingSale.propertyImages) {
+      if (imgUrl) await deleteObjectByUrl(imgUrl);
+    }
+  }
+
+  await buildingSale.deleteOne();
 
   return res
     .status(200)

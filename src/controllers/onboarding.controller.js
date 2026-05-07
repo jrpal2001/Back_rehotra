@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import ApiResponse from "../utils/ApiResponse.js";
 import OnboardingImage from "../models/OnboardingImage.model.js";
+import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 
 /**
  * 📸 Create Onboarding Image (Admin only)
@@ -93,6 +94,13 @@ const updateOnboardingImage = asyncHandler(async (req, res) => {
 
         // Update images if new ones uploaded
         if (req.s3Uploads?.onboardingImage) {
+            // Delete old images from S3
+            if (image.imageUrl && Array.isArray(image.imageUrl)) {
+                for (const imgUrl of image.imageUrl) {
+                    if (imgUrl) await deleteObjectByUrl(imgUrl);
+                }
+            }
+
             if (Array.isArray(req.s3Uploads.onboardingImage)) {
                 image.imageUrl = req.s3Uploads.onboardingImage.map(img => img.url);
             } else {
@@ -126,10 +134,18 @@ const deleteOnboardingImage = asyncHandler(async (req, res) => {
             return res.status(400).json(ApiResponse.error("Invalid image ID"));
         }
 
-        const image = await OnboardingImage.findByIdAndDelete(id);
+        const image = await OnboardingImage.findById(id);
         if (!image) {
             return res.status(404).json(ApiResponse.error("Onboarding image not found"));
         }
+
+        if (image.imageUrl && Array.isArray(image.imageUrl)) {
+            for (const imgUrl of image.imageUrl) {
+                if (imgUrl) await deleteObjectByUrl(imgUrl);
+            }
+        }
+
+        await image.deleteOne();
 
         return res.status(200).json(
             ApiResponse.success(null, "Onboarding image deleted successfully")

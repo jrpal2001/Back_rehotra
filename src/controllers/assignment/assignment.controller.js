@@ -9,7 +9,7 @@ import BuildingModel from "../../models/Building.model.js";
 import Rent from "../../models/rent.model.js";
 import moment from "moment-timezone";
 import { makePeriod, getReportPeriod } from "../rent.controller.js";
-import { deleteObject } from "../../utils/Aws/deletObject.js";
+import { deleteObject, deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import {
   notifyAssignmentAccepted,
   notifyAssignmentRejected,
@@ -513,8 +513,10 @@ const proposeReassignment = asyncHandler(async (req, res) => {
       req.body.agreement === "null";
 
     if (agreementUrl) {
+      if (assignment.conditions?.agreement) await deleteObjectByUrl(assignment.conditions.agreement);
       parsedConditions.agreement = agreementUrl;
     } else if (deleteAgreement) {
+      if (assignment.conditions?.agreement) await deleteObjectByUrl(assignment.conditions.agreement);
       parsedConditions.agreement = null;
     }
 
@@ -580,6 +582,11 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       foodPreference,
     } = req.body;
 
+    const assignment = await Assignment.findById(assignmentId);
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
     // Get agreement file URL from S3 upload middleware (if uploaded)
     const agreementUrl = req.s3Uploads?.agreement?.url || null;
     const deleteAgreement =
@@ -588,9 +595,8 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       req.body.agreement === "delete" ||
       req.body.agreement === "null";
 
-    const assignment = await Assignment.findById(assignmentId);
-    if (!assignment) {
-      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    if (agreementUrl || deleteAgreement) {
+      if (assignment.conditions?.agreement) await deleteObjectByUrl(assignment.conditions.agreement);
     }
 
     if (assignment.status !== "Active") {
@@ -1377,14 +1383,7 @@ const uploadAgreement = asyncHandler(async (req, res) => {
 
     // 🗑️ Delete the old agreement from S3 if it exists
     if (assignment.conditions.agreement) {
-      try {
-        const oldUrl = assignment.conditions.agreement;
-        const key = new URL(oldUrl).pathname.substring(1); // Extracts 'users/manager/file.pdf'
-        await deleteObject(key);
-        console.log(`🗑️ Deleted old agreement from S3: ${key}`);
-      } catch (delErr) {
-        console.error("⚠️ Failed to delete old agreement from S3 (continuing):", delErr.message);
-      }
+      await deleteObjectByUrl(assignment.conditions.agreement);
     }
 
     // Save the new agreement URL

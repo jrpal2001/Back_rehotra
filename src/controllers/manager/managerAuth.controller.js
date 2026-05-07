@@ -4,6 +4,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { Manager } from "../../models/users/Manager.model.js";
+import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import BuildingModel from "../../models/Building.model.js";
 import FlatModel from "../../models/Flat.model.js";
 import { User } from "../../models/users/User.model.js";
@@ -336,6 +337,11 @@ const managerEditProfile = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. You can edit only your profile."));
     }
 
+    const currentManager = await Manager.findById(id);
+    if (!currentManager) {
+      return res.status(404).json(ApiResponse.error("Manager not found."));
+    }
+
     // ✅ Handle file uploads (all document types)
     if (req.s3Uploads) {
       // Handle direct file fields
@@ -343,24 +349,28 @@ const managerEditProfile = asyncHandler(async (req, res) => {
         req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto)
           ? req.s3Uploads.profilePhoto[0].url
           : req.s3Uploads.profilePhoto.url;
+        if (currentManager.profilePhoto) await deleteObjectByUrl(currentManager.profilePhoto);
       }
 
       if (req.s3Uploads.panCard) {
         req.body.panCard = Array.isArray(req.s3Uploads.panCard)
           ? req.s3Uploads.panCard[0].url
           : req.s3Uploads.panCard.url;
+        if (currentManager.panCard) await deleteObjectByUrl(currentManager.panCard);
       }
 
       if (req.s3Uploads.idProof) {
         req.body.idProof = Array.isArray(req.s3Uploads.idProof)
           ? req.s3Uploads.idProof[0].url
           : req.s3Uploads.idProof.url;
+        if (currentManager.idProof) await deleteObjectByUrl(currentManager.idProof);
       }
 
       if (req.s3Uploads.addressProof) {
         req.body.addressProof = Array.isArray(req.s3Uploads.addressProof)
           ? req.s3Uploads.addressProof[0].url
           : req.s3Uploads.addressProof.url;
+        if (currentManager.addressProof) await deleteObjectByUrl(currentManager.addressProof);
       }
 
       // Handle nested bankDetails.signature file upload
@@ -369,6 +379,7 @@ const managerEditProfile = asyncHandler(async (req, res) => {
         req.body.bankDetails.signature = Array.isArray(req.s3Uploads.bankDetails.signature)
           ? req.s3Uploads.bankDetails.signature[0].url
           : req.s3Uploads.bankDetails.signature.url;
+        if (currentManager.bankDetails?.signature) await deleteObjectByUrl(currentManager.bankDetails.signature);
       }
     }
 
@@ -434,6 +445,13 @@ const managerDeleteProfile = asyncHandler(async (req, res) => {
     if (!deletedManager) {
       return res.status(404).json(ApiResponse.error("Manager not found."));
     }
+
+    // Delete S3 files
+    if (deletedManager.profilePhoto) await deleteObjectByUrl(deletedManager.profilePhoto);
+    if (deletedManager.idProof) await deleteObjectByUrl(deletedManager.idProof);
+    if (deletedManager.addressProof) await deleteObjectByUrl(deletedManager.addressProof);
+    if (deletedManager.panCard) await deleteObjectByUrl(deletedManager.panCard);
+    if (deletedManager.bankDetails?.signature) await deleteObjectByUrl(deletedManager.bankDetails.signature);
 
     return res
       .status(200)

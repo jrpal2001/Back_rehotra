@@ -1,6 +1,6 @@
 import cron from "node-cron";
 import moment from "moment-timezone";
-import { getTenantIdsDueForRentToday } from "../../services/rent.service.js";
+import { getAssignmentsDueForRentToday } from "../../services/rent.service.js";
 import { ensureCurrentRent } from "../../controllers/rent.controller.js";
 import {
   notifyPendingRentReminder,
@@ -25,23 +25,23 @@ export function startRentCron() {
       const today = nowIST.toDate();
       console.log(`⏰ [Cron] Daily rent generation check started at ${nowIST.format("YYYY-MM-DD HH:mm:ss")} IST`);
 
-      const tenantIds = await getTenantIdsDueForRentToday(today);
+      const dues = await getAssignmentsDueForRentToday(today);
 
-      if (tenantIds.length === 0) {
-        console.log("ℹ️  [Cron] No tenants due for rent generation today");
+      if (dues.length === 0) {
+        console.log("ℹ️  [Cron] No assignments due for rent generation today");
         return;
       }
 
       const successful = [];
       const failed = [];
 
-      for (const tenantId of tenantIds) {
+      for (const { tenantId, assignmentId } of dues) {
         try {
-          await ensureCurrentRent(tenantId, today);
-          successful.push({ tenantId, status: "generated" });
+          await ensureCurrentRent(tenantId, today, assignmentId);
+          successful.push({ tenantId, assignmentId, status: "generated" });
         } catch (e) {
-          failed.push({ tenantId, error: e.message, status: "failed" });
-          console.error(`❌ [Cron] ensureCurrentRent failed for tenant ${tenantId}:`, e.message);
+          failed.push({ tenantId, assignmentId, error: e.message, status: "failed" });
+          console.error(`❌ [Cron] ensureCurrentRent failed for assignment ${assignmentId}:`, e.message);
         }
       }
 

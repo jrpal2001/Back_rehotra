@@ -4,6 +4,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { Owner } from "../../models/users/Owner.model.js";
+import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import Otp from "../../models/users/Otp.model.js";
 import { generateSMSOtp } from "../../utils/sms/generateRandomCode.js";
 import { validateVerifyOtp } from "../../validation/ownerValidatior.validation.js";
@@ -1029,6 +1030,10 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
             ...(updateData.bankDetails || {}),
             [nestedKey]: nestedFile.url,
           };
+          // 🗑️ Delete old nested file if it exists
+          if (owner.bankDetails && owner.bankDetails[nestedKey]) {
+            await deleteObjectByUrl(owner.bankDetails[nestedKey]);
+          }
         }
       }
     }
@@ -1039,10 +1044,18 @@ const ownerEditProfile = asyncHandler(async (req, res) => {
         ...(updateData.bankDetails || {}),
         signature: value.url,
       };
+      // 🗑️ Delete old signature if it exists
+      if (owner.bankDetails && owner.bankDetails.signature) {
+        await deleteObjectByUrl(owner.bankDetails.signature);
+      }
     }
     // Handle top-level file uploads (idProof, panCard, etc.)
     else if (value?.url) {
       updateData[key] = value.url;
+      // 🗑️ Delete old top-level file if it exists
+      if (owner[key]) {
+        await deleteObjectByUrl(owner[key]);
+      }
     }
   }
 
@@ -2124,6 +2137,18 @@ const gettotalflats = asyncHandler(async (req, res) => {
       .filter((flat) => flat.tenant)
       .map((flat) => flat.tenant._id);
 
+    // 🆕 Fetch Active Assignments for these flats to get accurate assignmentId and conditions
+    const flatIds = flats.map((flat) => flat._id);
+    const activeAssignments = await Assignment.find({
+      flat: { $in: flatIds },
+      status: "Active"
+    }).select("_id flat tenant conditions").lean();
+
+    const assignmentMap = new Map();
+    activeAssignments.forEach((a) => {
+      assignmentMap.set(a.flat.toString(), a);
+    });
+
     let rentMap = new Map();
     if (tenantIds.length) {
       const rentQuery = { tenant: { $in: tenantIds } };
@@ -2147,6 +2172,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
     const list = flats.map((flat) => {
+      const assignment = assignmentMap.get(flat._id.toString());
       const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
 
       // ✅ Agreement must come from THIS flat's tenant only (not shared)
@@ -2154,17 +2180,19 @@ const gettotalflats = asyncHandler(async (req, res) => {
         ? {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
-          agreement: flat.tenant?.conditions?.agreement || null,
+          assignmentId: assignment ? assignment._id.toString() : "",
+          agreement: assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null,
           rentDueDate: rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate
             ? moment(rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format()
             : "",
-          assignedDate: flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentMap.get(flat.tenant?._id?.toString())?.rentStartDate || null,
+          assignedDate: assignment?.conditions?.rentStartDate || flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentMap.get(flat.tenant?._id?.toString())?.rentStartDate || null,
           unassignedDate: null,
           status: "Active"
         }
         : {
           tenantId: "",
           tenantName: "",
+          assignmentId: "",
           agreement: null,
           rentDueDate: "",
           assignedDate: null,
@@ -2702,19 +2730,24 @@ const editOwnerManager = asyncHandler(async (req, res) => {
     // 4️⃣ Handle file uploads from S3 middleware
     if (req.body.profilePhoto) {
       updateData.profilePhoto = req.body.profilePhoto;
+      if (manager.profilePhoto) await deleteObjectByUrl(manager.profilePhoto);
     }
     if (req.body.idProof) {
       updateData.idProof = req.body.idProof;
+      if (manager.idProof) await deleteObjectByUrl(manager.idProof);
     }
     if (req.body.addressProof) {
       updateData.addressProof = req.body.addressProof;
+      if (manager.addressProof) await deleteObjectByUrl(manager.addressProof);
     }
     if (req.body.panCard) {
       updateData.panCard = req.body.panCard;
+      if (manager.panCard) await deleteObjectByUrl(manager.panCard);
     }
     // Handle signature for bank details
     if (req.body.signature) {
       updateData["bankDetails.signature"] = req.body.signature;
+      if (manager.bankDetails?.signature) await deleteObjectByUrl(manager.bankDetails.signature);
     }
 
     if (Object.keys(updateData).length === 0) {
@@ -2807,7 +2840,16 @@ const deleteOwnerManager = asyncHandler(async (req, res) => {
       $pullAll: { managers: managerIds }
     });
 
-    // 4. Delete all the manager records
+    // 4. Delete S3 files for all managers
+    for (const manager of managers) {
+      if (manager.profilePhoto) await deleteObjectByUrl(manager.profilePhoto);
+      if (manager.idProof) await deleteObjectByUrl(manager.idProof);
+      if (manager.addressProof) await deleteObjectByUrl(manager.addressProof);
+      if (manager.panCard) await deleteObjectByUrl(manager.panCard);
+      if (manager.bankDetails?.signature) await deleteObjectByUrl(manager.bankDetails.signature);
+    }
+
+    // 5. Delete all the manager records
     const deleteResult = await Manager.deleteMany({ _id: { $in: managerIds } });
 
     return res.status(200).json(

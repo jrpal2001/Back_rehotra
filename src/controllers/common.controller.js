@@ -11,6 +11,7 @@ import { Manager } from "../models/users/Manager.model.js";
 import { Tenant } from "../models/users/Tenant.model.js";
 import { Rehotraid } from "../models/users/Rehotraid.model.js";
 import { User } from "../models/users/User.model.js";
+import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 import Service from "../models/Services.js";
 import FlatModel from "../models/Flat.model.js";
 import BuildingModel from "../models/Building.model.js";
@@ -2941,15 +2942,27 @@ const updateServices = asyncHandler(async (req, res) => {
       return upload.url || null;
     };
 
+    const profileImage = getUploadUrl(uploads.profileImage);
+    const idProof = getUploadUrl(uploads.idProof);
+    const addressProof = getUploadUrl(uploads.addressProof);
+    const licenseNumberImage = getUploadUrl(uploads.licenseNumberImage);
+    const panCard = getUploadUrl(uploads.panCard);
+
+    if (profileImage && existingService.profileImage) await deleteObjectByUrl(existingService.profileImage);
+    if (idProof && existingService.idProof) await deleteObjectByUrl(existingService.idProof);
+    if (addressProof && existingService.addressProof) await deleteObjectByUrl(existingService.addressProof);
+    if (licenseNumberImage && existingService.licenseNumberImage) await deleteObjectByUrl(existingService.licenseNumberImage);
+    if (panCard && existingService.panCard) await deleteObjectByUrl(existingService.panCard);
+
     const updatedData = {
       ...req.body,
       workingHours: formattedWorkingHours,
       experience: req.body.experience || existingService.experience,
-      profileImage: getUploadUrl(uploads.profileImage) || existingService.profileImage,
-      idProof: getUploadUrl(uploads.idProof) || existingService.idProof,
-      addressProof: getUploadUrl(uploads.addressProof) || existingService.addressProof,
-      licenseNumberImage: getUploadUrl(uploads.licenseNumberImage) || existingService.licenseNumberImage,
-      panCard: getUploadUrl(uploads.panCard) || existingService.panCard,
+      profileImage: profileImage || existingService.profileImage,
+      idProof: idProof || existingService.idProof,
+      addressProof: addressProof || existingService.addressProof,
+      licenseNumberImage: licenseNumberImage || existingService.licenseNumberImage,
+      panCard: panCard || existingService.panCard,
     };
 
     const updatedService = await Service.findByIdAndUpdate(id, updatedData, {
@@ -2986,6 +2999,12 @@ const deleteServices = asyncHandler(async (req, res) => {
     const service = await Service.findById(id);
     if (!service)
       return res.status(404).json(ApiResponse.error("Service not found"));
+
+    if (service.profileImage) await deleteObjectByUrl(service.profileImage);
+    if (service.idProof) await deleteObjectByUrl(service.idProof);
+    if (service.addressProof) await deleteObjectByUrl(service.addressProof);
+    if (service.licenseNumberImage) await deleteObjectByUrl(service.licenseNumberImage);
+    if (service.panCard) await deleteObjectByUrl(service.panCard);
 
     await service.deleteOne();
 
@@ -3522,11 +3541,40 @@ const deleteAccount = asyncHandler(async (req, res) => {
 
   // Only delete the user document. Do NOT delete Rehotraid – same rehotraID is reused on re-register/create.
   if (role === "tenant") {
-    deleted = await Tenant.findByIdAndDelete(userId);
+    const tenant = await Tenant.findById(userId);
+    if (tenant) {
+      if (tenant.profilePhoto) await deleteObjectByUrl(tenant.profilePhoto);
+      if (tenant.idProof) await deleteObjectByUrl(tenant.idProof);
+      if (tenant.addressProof) await deleteObjectByUrl(tenant.addressProof);
+      if (tenant.panCard) await deleteObjectByUrl(tenant.panCard);
+      if (tenant.bankDetails?.signature) await deleteObjectByUrl(tenant.bankDetails.signature);
+      if (tenant.familyDetails && Array.isArray(tenant.familyDetails)) {
+        for (const member of tenant.familyDetails) {
+          if (member.familyPhoto) await deleteObjectByUrl(member.familyPhoto);
+        }
+      }
+      deleted = await Tenant.findByIdAndDelete(userId);
+    }
   } else if (role === "manager") {
-    deleted = await Manager.findByIdAndDelete(userId);
+    const manager = await Manager.findById(userId);
+    if (manager) {
+      if (manager.profilePhoto) await deleteObjectByUrl(manager.profilePhoto);
+      if (manager.idProof) await deleteObjectByUrl(manager.idProof);
+      if (manager.addressProof) await deleteObjectByUrl(manager.addressProof);
+      if (manager.panCard) await deleteObjectByUrl(manager.panCard);
+      if (manager.bankDetails?.signature) await deleteObjectByUrl(manager.bankDetails.signature);
+      deleted = await Manager.findByIdAndDelete(userId);
+    }
   } else if (role === "owner") {
-    deleted = await Owner.findByIdAndDelete(userId);
+    const owner = await Owner.findById(userId);
+    if (owner) {
+      if (owner.profilePhoto) await deleteObjectByUrl(owner.profilePhoto);
+      if (owner.idProof) await deleteObjectByUrl(owner.idProof);
+      if (owner.addressProof) await deleteObjectByUrl(owner.addressProof);
+      if (owner.panCard) await deleteObjectByUrl(owner.panCard);
+      if (owner.bankDetails?.signature) await deleteObjectByUrl(owner.bankDetails.signature);
+      deleted = await Owner.findByIdAndDelete(userId);
+    }
   }
 
   if (!deleted) {

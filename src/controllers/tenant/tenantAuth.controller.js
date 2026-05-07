@@ -4,6 +4,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
+import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import FlatModel from "../../models/Flat.model.js";
 import MessageModel from "../../models/Message.model.js";
 import Rent from "../../models/rent.model.js";
@@ -1052,24 +1053,28 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
         req.body.profilePhoto = Array.isArray(req.s3Uploads.profilePhoto)
           ? req.s3Uploads.profilePhoto[0].url
           : req.s3Uploads.profilePhoto.url;
+        if (tenant.profilePhoto) await deleteObjectByUrl(tenant.profilePhoto);
       }
 
       if (req.s3Uploads.panCard) {
         req.body.panCard = Array.isArray(req.s3Uploads.panCard)
           ? req.s3Uploads.panCard[0].url
           : req.s3Uploads.panCard.url;
+        if (tenant.panCard) await deleteObjectByUrl(tenant.panCard);
       }
 
       if (req.s3Uploads.idProof) {
         req.body.idProof = Array.isArray(req.s3Uploads.idProof)
           ? req.s3Uploads.idProof[0].url
           : req.s3Uploads.idProof.url;
+        if (tenant.idProof) await deleteObjectByUrl(tenant.idProof);
       }
 
       if (req.s3Uploads.addressProof) {
         req.body.addressProof = Array.isArray(req.s3Uploads.addressProof)
           ? req.s3Uploads.addressProof[0].url
           : req.s3Uploads.addressProof.url;
+        if (tenant.addressProof) await deleteObjectByUrl(tenant.addressProof);
       }
 
       if (req.s3Uploads.bankDetails?.signature) {
@@ -1077,6 +1082,7 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
         req.body.bankDetails.signature = Array.isArray(req.s3Uploads.bankDetails.signature)
           ? req.s3Uploads.bankDetails.signature[0].url
           : req.s3Uploads.bankDetails.signature.url;
+        if (tenant.bankDetails?.signature) await deleteObjectByUrl(tenant.bankDetails.signature);
       }
     }
 
@@ -1117,6 +1123,9 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
             (m) => m._id && m._id.toString() === memberId
           );
           if (memberIndex !== -1) {
+            if (existingFamilyDetails[memberIndex].familyPhoto) {
+              await deleteObjectByUrl(existingFamilyDetails[memberIndex].familyPhoto);
+            }
             existingFamilyDetails[memberIndex].familyPhoto = photoUrl;
           }
         }
@@ -1167,9 +1176,15 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
       }
 
       // ✅ FIX: Only keep existing members that are still in the request (deletion support)
-      const keptExistingMembers = existingFamilyDetails.filter(existing =>
-        existing._id && memberIdsInRequest.has(existing._id.toString())
-      );
+      const keptExistingMembers = [];
+      for (const existing of existingFamilyDetails) {
+        if (existing._id && memberIdsInRequest.has(existing._id.toString())) {
+          keptExistingMembers.push(existing);
+        } else {
+          // Member deleted, delete their photo from S3
+          if (existing.familyPhoto) await deleteObjectByUrl(existing.familyPhoto);
+        }
+      }
 
       // Combine kept existing members with new members
       req.body.familyDetails = [...keptExistingMembers, ...newMembers];
@@ -1255,6 +1270,18 @@ export const tenantDeleteProfile = asyncHandler(async (req, res) => {
 
     if (!deletedTenant) {
       return res.status(404).json(ApiResponse.error("Tenant not found."));
+    }
+
+    // Delete S3 files
+    if (deletedTenant.profilePhoto) await deleteObjectByUrl(deletedTenant.profilePhoto);
+    if (deletedTenant.idProof) await deleteObjectByUrl(deletedTenant.idProof);
+    if (deletedTenant.addressProof) await deleteObjectByUrl(deletedTenant.addressProof);
+    if (deletedTenant.panCard) await deleteObjectByUrl(deletedTenant.panCard);
+    if (deletedTenant.bankDetails?.signature) await deleteObjectByUrl(deletedTenant.bankDetails.signature);
+    if (deletedTenant.familyDetails && Array.isArray(deletedTenant.familyDetails)) {
+      for (const member of deletedTenant.familyDetails) {
+        if (member.familyPhoto) await deleteObjectByUrl(member.familyPhoto);
+      }
     }
 
     return res
