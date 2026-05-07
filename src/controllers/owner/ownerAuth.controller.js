@@ -15,6 +15,7 @@ import { User } from "../../models/users/User.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
+import Assignment from "../../models/Assignment.model.js";
 import { NotificationSetting, NOTIFICATION_KEYS } from "../../models/notification.model.js";
 import { Rehotraid } from "../../models/users/Rehotraid.model.js";
 import { createOrGetRehotraIdByPhone, normalizePhone } from "../../utils/rehotraId.util.js";
