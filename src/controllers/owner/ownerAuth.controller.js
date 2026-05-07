@@ -229,6 +229,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : null,
       month: r.month,
       year: r.year,
+      assignmentId: r.assignment || "",
       paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
     }
   });

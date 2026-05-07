@@ -238,6 +238,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
       },
       assignedDate: assignedDate,
       unassignedDate: unassignedDate,
+      assignmentId: rent.assignment || "",
       status: rentStatus,
       receivedAmount: rent.totalPaid || 0,
       pendingAmount: rent.remainingBalance || 0,
