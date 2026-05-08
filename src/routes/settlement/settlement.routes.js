@@ -5,6 +5,7 @@ import {
   updateDeductions,
   getSettlement,
   confirmSettlement,
+  rejectSettlement,
   getActiveSettlementByFlat,
   getSettlementsByFlat,
   getMyActiveSettlements,
@@ -57,6 +58,7 @@ router.get("/my/:flatId/complete", getMyCompletedSettlements);
 
 // Legacy compatibility endpoint (tenant accept)
 router.post("/:id/confirm", confirmSettlement);
+router.post("/:id/reject", rejectSettlement);
 
 // Settlement detail
 router.get("/:id", getSettlement);

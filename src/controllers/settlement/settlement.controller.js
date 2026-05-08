@@ -131,6 +131,39 @@ export const confirmSettlement = asyncHandler(async (req, res) => {
   );
 });
 
+// ─── Legacy: POST /api/settlement/:id/reject ─────────────────────────
+export const rejectSettlement = asyncHandler(async (req, res) => {
+  const { reason } = req.body;
+  if (!reason?.trim()) {
+    return res.status(400).json(ApiResponse.error("Reason is required for rejection."));
+  }
+
+  const { settlement, supportPhone } = await settlementService.rejectSettlement({
+    settlementId: req.params.id,
+    reason,
+    user: req.user,
+    userType: req.userType,
+  });
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        settlementId: settlement._id,
+        tenantId: settlement.tenantId,
+        flatId: settlement.flatId,
+        assignmentId: settlement.assignmentId,
+        advanceAmount: settlement.advanceAmount,
+        totalDeductions: settlement.totalDeductions,
+        finalAmount: settlement.finalAmount,
+        status: settlement.status,
+        tenantRejectionReason: settlement.tenantRejectionReason,
+        supportPhone,
+      },
+      "Settlement rejected successfully."
+    )
+  );
+});
+
 // ─── POST /api/settlement/:id/send-to-admin ──────────────────────────
 export const sendSettlementToAdmin = asyncHandler(async (req, res) => {
   const settlement = await settlementService.sendSettlementToAdmin({

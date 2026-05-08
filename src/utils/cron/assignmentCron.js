@@ -405,7 +405,7 @@ export function startAssignmentCrons() {
   // ============================================
   // 🧾 Settlement admin-deadline auto-accept
   // Runs every 3 hour (IST)
-  // Auto-accepts admin_sent_to_tenant settlements after deadline
+  // Auto-accepts admin_sent_to_tenant settlements after deadline.   "*/3 * * * *".   "0 */3 * * *"
   // ============================================
   cron.schedule("0 */3 * * *", async () => {
     try {

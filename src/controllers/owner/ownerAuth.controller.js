@@ -1288,6 +1288,40 @@ const assignPropertyToManager = asyncHandler(async (req, res) => {
       { $set: { manager: managerId } }
     );
 
+    // ✅ 4b. Also update any existing Active/Pending Assignments on these flats
+    // so the manager reference is consistent everywhere
+    const assignmentUpdate = await Assignment.updateMany(
+      {
+        flat: { $in: flatIds },
+        status: { $in: ["Active", "Pending Acceptance", "Upcoming"] },
+        $or: [
+          { manager: null },
+          { manager: { $exists: false } },
+        ],
+      },
+      { $set: { manager: managerId } }
+    );
+    if (assignmentUpdate.modifiedCount > 0) {
+      console.log(`✅ Updated ${assignmentUpdate.modifiedCount} active assignment(s) with manager ${managerId}`);
+    }
+
+    // ✅ 4c. Also update tenant.manager for any active tenants in these flats
+    const activeTenants = await Tenant.find({
+      flat: { $in: flatIds },
+      isActiveTenant: true,
+      $or: [
+        { manager: null },
+        { manager: { $exists: false } },
+      ],
+    }).select("_id");
+    if (activeTenants.length > 0) {
+      await Tenant.updateMany(
+        { _id: { $in: activeTenants.map(t => t._id) } },
+        { $set: { manager: managerId } }
+      );
+      console.log(`✅ Updated ${activeTenants.length} active tenant(s) with manager ${managerId}`);
+    }
+
     // ✅ 5. Update manager's flat list
     const flatSet = new Set([
       ...manager.managedFlats.map((f) => f.toString()),
@@ -1405,6 +1439,29 @@ const unassignProperty = asyncHandler(async (req, res) => {
         _id: { $in: flatIds },
         owner: owner._id,
         manager: managerId,
+      },
+      { $set: { manager: null } }
+    );
+
+    // ✅ 4b. Also clear manager from active Assignments on these flats
+    const assignmentClear = await Assignment.updateMany(
+      {
+        flat: { $in: flatIds },
+        manager: managerId,
+        status: { $in: ["Active", "Pending Acceptance", "Upcoming"] },
+      },
+      { $set: { manager: null } }
+    );
+    if (assignmentClear.modifiedCount > 0) {
+      console.log(`✅ Cleared manager from ${assignmentClear.modifiedCount} active assignment(s)`);
+    }
+
+    // ✅ 4c. Also clear manager from active tenants in these flats
+    await Tenant.updateMany(
+      {
+        flat: { $in: flatIds },
+        manager: managerId,
+        isActiveTenant: true,
       },
       { $set: { manager: null } }
     );

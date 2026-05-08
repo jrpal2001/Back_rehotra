@@ -369,6 +369,19 @@ const confirmSettlement = async ({ settlementId, user, userType }) => {
   return result.settlement;
 };
 
+// Legacy compatibility endpoint: reject => tenant reject
+const rejectSettlement = async ({ settlementId, reason, user, userType }) => {
+  const result = await respondSettlement({
+    settlementId,
+    action: "reject",
+    reason,
+    user,
+    userType,
+  });
+
+  return result;
+};
+
 // ─── Owner/Manager Escalate To Admin ──────────────────────────────────
 const sendSettlementToAdmin = async ({ settlementId, user, userType }) => {
   const roleKey = getRoleKey(user, userType);
@@ -653,6 +666,7 @@ export const settlementService = {
   getSettlementDetails,
   respondSettlement,
   confirmSettlement,
+  rejectSettlement,
   resendSettlementToTenant,
   sendSettlementToAdmin,
   sendSettlementToTenantByAdmin,
