@@ -620,7 +620,7 @@ const getActiveSettlementByFlat = async ({ flatId, user, userType, page = 1, lim
   return settlementRepository.findActiveSettlementByFlatId(flatId, page, limit);
 };
 
-// ─── Get All Settlements by Flat ID ───────────────────────────────────
+// ─── Get All Settlements by Flat ID (history) ───────────────────────────────────
 const getSettlementsByFlat = async ({ flatId, user, userType, page = 1, limit = 10 }) => {
   const roleKey = getRoleKey(user, userType);
   const flat = await settlementRepository.findFlatById(flatId);
@@ -638,6 +638,35 @@ const getSettlementsByFlat = async ({ flatId, user, userType, page = 1, limit = 
   }
 
   return settlementRepository.findAllSettlementsByFlatId(flatId, page, limit);
+};
+
+// ─── Get All Settlements by Assignment ID (history) ──────────────────────────────
+const getSettlementsByAssignment = async ({ assignmentId, filter = "all", user, userType, page = 1, limit = 10 }) => {
+  const roleKey = getRoleKey(user, userType);
+  const assignment = await settlementRepository.findAssignment(assignmentId);
+
+  if (!assignment) {
+    throw new ApiError(404, "Assignment not found.");
+  }
+
+  if (!["owner", "manager", "admin", "tenant"].includes(roleKey)) {
+    throw new ApiError(403, "Access denied.");
+  }
+
+  // Tenant can only see their own assignments
+  if (roleKey === "tenant") {
+    if (assignment.tenant.toString() !== user._id.toString()) {
+      throw new ApiError(403, "Access denied. This assignment is not yours.");
+    }
+  }
+
+  // Owner/Manager check
+  if (roleKey === "owner" || roleKey === "manager") {
+    const flat = await settlementRepository.findFlatById(assignment.flat);
+    await ensureOwnerOrManagerAccess({ flat, user, roleKey });
+  }
+
+  return settlementRepository.findSettlementsByAssignmentId(assignmentId, filter, page, limit);
 };
 
 // ─── Tenant My Active Settlements by Flat ─────────────────────────────
@@ -674,6 +703,7 @@ export const settlementService = {
   autoAcceptExpiredSettlements,
   getActiveSettlementByFlat,
   getSettlementsByFlat,
+  getSettlementsByAssignment,
   getMyActiveSettlements,
   getMyCompletedSettlements,
   getEscalatedSettlementsForAdmin,

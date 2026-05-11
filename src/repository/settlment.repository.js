@@ -72,9 +72,19 @@ const findSettlementByIdPopulated = async (id) => {
     .populate("tenantId", "_id fullName phone")
     .populate({
       path: "flatId",
-      populate: { path: "building", select: "_id buildingName" },
+      populate: [
+        { path: "building", select: "_id buildingName" },
+        { path: "owner", select: "_id fullName phone" },
+        { path: "manager", select: "_id fullName phone" },
+      ],
     })
-    .populate("assignmentId")
+    .populate({
+      path: "assignmentId",
+      populate: [
+        { path: "owner", select: "_id fullName phone" },
+        { path: "manager", select: "_id fullName phone" },
+      ],
+    })
     .populate("createdBy", "_id fullName phone role")
     .populate("escalatedBy", "_id fullName phone role")
     .populate("reviewedByAdmin", "_id name email phone");
@@ -119,8 +129,23 @@ const paginateQuery = async (model, query, options, page = 1, limit = 10) => {
 // Shared populate config for settlement list APIs (lean flat + tenant)
 const SETTLEMENT_LIST_POPULATE = [
   { path: "tenantId", select: "fullName phone" },
-  { path: "flatId", select: "flatNumber floorLabel building", populate: { path: "building", select: "buildingName" } },
-  { path: "assignmentId", select: "rentAmount leaseStart leaseEnd" },
+  {
+    path: "flatId",
+    select: "flatNumber floorLabel building owner manager",
+    populate: [
+      { path: "building", select: "buildingName" },
+      { path: "owner", select: "fullName phone" },
+      { path: "manager", select: "fullName phone" },
+    ],
+  },
+  {
+    path: "assignmentId",
+    select: "rentAmount leaseStart leaseEnd owner manager",
+    populate: [
+      { path: "owner", select: "fullName phone" },
+      { path: "manager", select: "fullName phone" },
+    ],
+  },
 ];
 
 // Find active settlement by flat ID
@@ -142,6 +167,29 @@ const findAllSettlementsByFlatId = async (flatId, page = 1, limit = 10) => {
   return paginateQuery(
     Settlement,
     { flatId },
+    {
+      populate: SETTLEMENT_LIST_POPULATE,
+      sort: { createdAt: -1 },
+    },
+    page,
+    limit
+  );
+};
+
+// Find all settlements by assignment ID (history)
+const findSettlementsByAssignmentId = async (assignmentId, filter = "all", page = 1, limit = 10) => {
+  let query = { assignmentId };
+  if (filter === "complete") {
+    query.status = { $in: CLOSED_SETTLEMENT_STATUSES };
+  } else if (filter === "active") {
+    query.status = { $in: OPEN_SETTLEMENT_STATUSES };
+  } else if (filter === "reject") {
+    query.status = "tenant_rejected";
+  }
+
+  return paginateQuery(
+    Settlement,
+    query,
     {
       populate: SETTLEMENT_LIST_POPULATE,
       sort: { createdAt: -1 },
@@ -211,8 +259,23 @@ const findEscalatedSettlementsForAdmin = async (filter = "active", page = 1, lim
     {
       populate: [
         { path: "tenantId", select: "fullName phone" },
-        { path: "flatId", select: "flatNumber floorLabel building", populate: { path: "building", select: "buildingName" } },
-        { path: "assignmentId", select: "rentAmount leaseStart leaseEnd" },
+        {
+          path: "flatId",
+          select: "flatNumber floorLabel building owner manager",
+          populate: [
+            { path: "building", select: "buildingName" },
+            { path: "owner", select: "fullName phone" },
+            { path: "manager", select: "fullName phone" },
+          ],
+        },
+        {
+          path: "assignmentId",
+          select: "rentAmount leaseStart leaseEnd owner manager",
+          populate: [
+            { path: "owner", select: "fullName phone" },
+            { path: "manager", select: "fullName phone" },
+          ],
+        },
         { path: "escalatedBy", select: "fullName phone role" },
         { path: "createdBy", select: "fullName phone role" },
       ],
@@ -245,6 +308,7 @@ export const settlementRepository = {
   saveSettlement,
   findActiveSettlementByFlatId,
   findAllSettlementsByFlatId,
+  findSettlementsByAssignmentId,
   findActiveSettlementsByTenantAndFlat,
   findCompletedSettlementsByTenantAndFlat,
   findEscalatedSettlementsForAdmin,

@@ -265,6 +265,31 @@ export const getSettlementsByFlat = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(data, "Settlements list retrieved successfully.", result.meta));
 });
 
+// ─── GET /api/settlement/assignment/:assignmentId ──────────────────────
+export const getSettlementsByAssignment = asyncHandler(async (req, res) => {
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+  const filter = req.query.filter || "all"; // "all" | "complete" | "active" | "reject"
+
+  const result = await settlementService.getSettlementsByAssignment({
+    assignmentId: req.params.assignmentId,
+    filter,
+    user: req.user,
+    userType: req.userType,
+    page,
+    limit,
+  });
+
+  const data = result.data.map((item) => ({
+    ...item.toObject(),
+    isComplete: isClosedStatus(item.status),
+  }));
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(data, "Settlements list retrieved successfully.", result.meta));
+});
+
 // ─── GET /api/settlement/my/:flatId/active ───────────────────────────
 export const getMyActiveSettlements = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;

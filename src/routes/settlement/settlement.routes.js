@@ -8,6 +8,7 @@ import {
   rejectSettlement,
   getActiveSettlementByFlat,
   getSettlementsByFlat,
+  getSettlementsByAssignment,
   getMyActiveSettlements,
   getMyCompletedSettlements,
   respondSettlement,
@@ -51,6 +52,9 @@ router.get("/flat/:flatId/active", getActiveSettlementByFlat);
 
 // Get all settlements by flat ID (owner/manager/admin)
 router.get("/flat/:flatId", getSettlementsByFlat);
+
+// Get all settlements by assignment ID (owner/manager/admin/tenant)
+router.get("/assignment/:assignmentId", getSettlementsByAssignment);
 
 // Tenant view settlements by flat
 router.get("/my/:flatId/active", getMyActiveSettlements);
