@@ -8,8 +8,9 @@ import {
   sendSettlementToTenantSchema,
 } from "../../validation/settlement.validation.js";
 
-const isClosedStatus = (status) =>
-  ["tenant_accepted", "tenant_rejected", "admin_auto_accepted", "admin_resolved", "completed"].includes(status);
+import { CLOSED_SETTLEMENT_STATUSES } from "../../models/Settlement.model.js";
+
+const isClosedStatus = (status) => CLOSED_SETTLEMENT_STATUSES.includes(status);
 
 // ─── POST /api/settlement/initiate ───────────────────────────────────
 export const initiateSettlement = asyncHandler(async (req, res) => {

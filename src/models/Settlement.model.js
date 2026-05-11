@@ -15,6 +15,7 @@ export const SETTLEMENT_STATUSES = Object.freeze([
 
 export const OPEN_SETTLEMENT_STATUSES = Object.freeze([
   "owner_requested",
+  "tenant_rejected",
   "escalated_to_admin",
   "admin_sent_to_tenant",
   "pending",
@@ -22,7 +23,6 @@ export const OPEN_SETTLEMENT_STATUSES = Object.freeze([
 
 export const CLOSED_SETTLEMENT_STATUSES = Object.freeze([
   "tenant_accepted",
-  "tenant_rejected",
   "admin_auto_accepted",
   "admin_resolved",
   "completed",
@@ -132,7 +132,7 @@ const settlementSchema = new mongoose.Schema(
     },
     resolutionSource: {
       type: String,
-      enum: ["tenant_direct", "tenant_after_admin", "admin_auto", "legacy"],
+      enum: ["tenant_direct", "tenant_after_admin", "admin_auto", "admin_manual", "legacy"],
       default: undefined,
     },
     resolvedAt: {
