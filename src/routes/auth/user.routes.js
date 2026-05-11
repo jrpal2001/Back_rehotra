@@ -18,6 +18,7 @@ import { securityDepositController } from '../../controllers/securityDeposit.con
 // import { currencyController } from '../../controllers/currency.controller.js';
 
 import { assignmentController } from '../../controllers/assignment/assignment.controller.js';
+import { flatController } from '../../controllers/flat/flat.controller.js';
 
 const router = express.Router();
 
@@ -52,6 +53,7 @@ router.get('/paymentMode/list', ownerCreateController.getPaymentMode);
 router.get('/rentIncreaseType/list', ownerCreateController.getRentIncreaseType);
 router.get('/owner/responsibilities', managerAuthController.getManagerResponsibilities);
 router.get('/payment/list', rentController.getPaymentMethods);
+router.get('/flat/inventory/:id', flatController.getFlatInventoryPublic);
 
 
 

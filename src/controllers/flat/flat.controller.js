@@ -662,6 +662,33 @@ const getFlatById = asyncHandler(async (req, res) => {
   }
 });
 
+const getFlatInventoryPublic = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new ApiError(400, "Invalid flat ID");
+    }
+
+    const flat = await Flat.findById(id).select(
+      "appliances electronnics kitchenAppliances entertainment furnitureItems decorations security other fitments"
+    );
+
+    if (!flat) {
+      throw new ApiError(404, "Flat not found");
+    }
+
+    return res.status(200).json(
+      ApiResponse.success(flat, "Flat inventory details fetched successfully")
+    );
+  } catch (error) {
+    console.error("❌ Error in getFlatInventoryPublic:", error);
+    return res.status(error.statusCode || 500).json(
+      ApiResponse.error(error.message || "Failed to fetch flat inventory")
+    );
+  }
+});
+
 const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
   try {
     const { flatId } = req.params;
@@ -2240,4 +2267,5 @@ export const flatController = {
   getownertotalflat,
   getAllToletFlatsForTenant,
   getToletFlatDetailsForTenant, // ✅ NEW
+  getFlatInventoryPublic,
 };
