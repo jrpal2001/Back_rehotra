@@ -21,6 +21,17 @@ const assignmentSchema = new Schema(
       default: "Primary",
     },
 
+    // 💸 Billing flags for shared flats
+    isFinancialOwner: {
+      type: Boolean,
+      default: true,
+    },
+    primaryAssignment: {
+      type: Schema.Types.ObjectId,
+      ref: "Assignment",
+      default: null,
+    },
+
     // 📊 Assignment status — NEVER delete, only transition
     status: {
       type: String,

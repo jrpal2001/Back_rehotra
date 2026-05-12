@@ -100,6 +100,7 @@ router.get('/owner/flats-for-manager-assignment', ownerAuthController.getFlatsFo
 router.post('/owner/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
 router.patch('/owner/flat/updateAssignedTenant/:assignmentId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
 router.patch('/owner/unassign/:assignmentId', commonController.unassignTenant);
+router.patch('/owner/unassignRoommate/:assignmentId', commonController.unassignRoommate);
 router.patch('/owner/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/owner/notifications', ownerAuthController.getOwnerNotificationSettings);
 router.patch('/owner/notifications/toggle', ownerAuthController.toggleOwnerNotification);
@@ -131,6 +132,7 @@ router.get("/manager/getbuilding", buildingController.getBuildingbymanager);
 router.post('/manager/flat/assignTenant', upload.any(), uploadManagerDocsToS3, commonController.assignTenant);
 router.patch('/manager/flat/updateAssignedTenant/:assignmentId', upload.any(), uploadManagerDocsToS3, commonController.updateAssignedTenant);
 router.patch('/manager/unassign/:assignmentId', commonController.unassignTenant);
+router.patch('/manager/unassignRoommate/:assignmentId', commonController.unassignRoommate);
 router.patch('/manager/flat/addBachelor', commonController.addBachelorToSharedFlat);
 router.get('/manager/my-tenants', ownerAuthController.getMyCreatedTenants);  // Get ONLY own created tenants
 

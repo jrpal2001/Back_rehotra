@@ -1596,9 +1596,13 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) return res.status(404).json(ApiResponse.error("Tenant not found."));
 
-    // ✅ Check if tenant already has a flat assigned
-    if (tenant.flat) {
-      return res.status(400).json(ApiResponse.error("Tenant is already assigned to another flat."));
+    // ✅ Check if tenant already has an active assignment
+    const existingActiveAssignment = await Assignment.findOne({
+      tenant: tenantId,
+      status: { $in: ["Active", "Pending Acceptance"] },
+    });
+    if (existingActiveAssignment) {
+      return res.status(400).json(ApiResponse.error("Tenant is already assigned to a flat."));
     }
 
     // ✅ Ensure tenant is Bachelor
@@ -1616,18 +1620,25 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("This flat does not allow bachelor sharing."));
     }
 
-    // ✅ Count current active occupants
-    const activeTenants = await Tenant.find({ flat: flatId, isActiveTenant: true }).select(
-      "maritalStatus totalMembers"
-    );
+    // ✅ Count current active occupants via Assignments
+    const activeAssignments = await Assignment.find({ 
+      flat: flatId, 
+      status: { $in: ["Active", "Pending Acceptance"] } 
+    }).populate("tenant", "maritalStatus");
 
-    // Ensure flat is already occupied by bachelors
-    if (activeTenants.length === 0) {
+    // Ensure flat is already occupied
+    if (activeAssignments.length === 0) {
       return res.status(400).json(ApiResponse.error("This flat has no tenants yet. Use the main assignTenant API for the first tenant."));
     }
 
-    // Check if any family tenant exists (should not happen, but safety check)
-    const hasFamilyOccupant = activeTenants.some((t) => t.maritalStatus === "Family");
+    // Find the Primary Assignment
+    const primaryAssignment = activeAssignments.find(a => a.isFinancialOwner === true);
+    if (!primaryAssignment) {
+      return res.status(400).json(ApiResponse.error("No primary financial owner found for this flat."));
+    }
+
+    // Check if any family tenant exists
+    const hasFamilyOccupant = activeAssignments.some((a) => a.tenant?.maritalStatus === "Family");
     if (hasFamilyOccupant) {
       return res.status(400).json(ApiResponse.error("This flat is occupied by a family. Additional tenants cannot be assigned."));
     }
@@ -1638,8 +1649,8 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     }
 
     // ✅ Calculate total members
-    const currentMembers = activeTenants.reduce(
-      (sum, t) => sum + (Number(t.totalMembers) || 1),
+    const currentMembers = activeAssignments.reduce(
+      (sum, a) => sum + (Number(a.totalMembers) || 1),
       0
     );
 
@@ -1655,17 +1666,36 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       );
     }
 
-    // ✅ Assign flat and building to tenant (use existing tenant details)
+    // ✅ Create roommate Assignment
+    const roommateAssignment = await Assignment.create({
+      tenant: tenant._id,
+      flat: flat._id,
+      building: building._id,
+      owner: flat.owner,
+      manager: flat.manager || null,
+      createdBy: user._id,
+      createdByRole: user.role,
+      tenantType: "Roommate",
+      isFinancialOwner: false,
+      primaryAssignment: primaryAssignment._id,
+      status: "Active",
+      rentAmount: 0, // Roommates don't pay rent directly via their assignment
+      leaseStart: primaryAssignment.leaseStart,
+      leaseEnd: primaryAssignment.leaseEnd,
+      conditions: primaryAssignment.conditions,
+      totalMembers: incomingMembers,
+      petsAllowed: tenant.petsAllowed || false,
+      foodPreference: tenant.foodPreference || "No Preference",
+    });
+
+    // ✅ Assign flat and building to tenant (DEPRECATED fields, updated for backward compatibility)
     tenant.building = building._id;
     tenant.flat = flatId;
     tenant.owner = flat.owner;
     tenant.manager = flat.manager || null;
-
-    // ✅ Set status
     tenant.isActiveTenant = true;
     tenant.rentStatus = "Pending";
-    tenant.tenantType = "Roommate";  // Mark as roommate (not primary tenant)
-
+    tenant.tenantType = "Roommate"; 
     await tenant.save();
 
     // ✅ Update flat availability based on new capacity
@@ -1696,11 +1726,14 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     // ==============================
     // New tenant joins the same rent record as existing tenants
     const existingRent = await Rent.findOne({
-      flat: flatId,
+      assignment: primaryAssignment._id,
       paymentStatus: { $in: ["Pending", "Partially Paid"] }
     }).sort({ createdAt: -1 });
 
     return res.status(200).json(ApiResponse.success("Bachelor tenant added to shared flat successfully", {
+      assignmentId: roommateAssignment._id,
+      primaryAssignmentId: primaryAssignment._id,
+      billingHandledBy: "Primary Tenant",
       tenantId: tenant._id,
       tenantName: tenant.name,
       flatId: flat._id,
@@ -1722,13 +1755,112 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
         dueDate: existingRent.rentDueDate,
         paymentStatus: existingRent.paymentStatus
       } : null,
-      note: "This tenant shares the same rent record with other tenants in this flat"
+      note: "This tenant shares the same rent record with the primary tenant in this flat"
     }));
   } catch (error) {
     console.error("❌ Error adding bachelor to shared flat:", error);
     return res.status(500).json(ApiResponse.error("Failed to add bachelor tenant", error.message));
   }
 });
+// ==============================
+// 🚪 Unassign Roommate (No Settlement)
+// ==============================
+
+const unassignRoommate = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const { assignmentId } = req.params;
+
+    if (!assignmentId) {
+      return res.status(400).json(ApiResponse.error("Assignment ID is required."));
+    }
+
+    // 1. Fetch assignment
+    const assignment = await Assignment.findById(assignmentId).populate("flat");
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    if (assignment.isFinancialOwner || assignment.tenantType === "Primary") {
+      return res.status(400).json(ApiResponse.error("Cannot unassign a primary financial owner using this API. Use the standard unassign flow."));
+    }
+
+    if (assignment.status !== "Active" && assignment.status !== "Pending Acceptance") {
+      return res.status(400).json(ApiResponse.error("Assignment is already inactive or completed."));
+    }
+
+    const flat = assignment.flat;
+    if (!flat) {
+      return res.status(404).json(ApiResponse.error("Flat not found"));
+    }
+
+    // 2. Permission check
+    if (user.role === "Owner" && flat.owner.toString() !== user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied. You do not own this flat."));
+    }
+
+    if (user.role === "Manager") {
+      const manager = await Manager.findById(user._id);
+      if (!manager.responsibilities?.tenantAssign) {
+        return res.status(403).json(ApiResponse.error("Access denied. Tenant unassign permission missing."));
+      }
+      if (flat.manager?.toString() !== user._id.toString()) {
+        return res.status(403).json(ApiResponse.error("Access denied. You are not assigned to this flat."));
+      }
+    }
+
+    // 3. Mark Assignment as Completed
+    assignment.status = "Completed";
+    assignment.conditions = assignment.conditions || {};
+    assignment.conditions.moveOutDate = new Date();
+    assignment.leaseEnd = new Date();
+    await assignment.save();
+
+    // 4. Update Tenant details (backward compatibility)
+    const tenant = await Tenant.findById(assignment.tenant);
+    if (tenant) {
+      tenant.isActiveTenant = false;
+      tenant.rentStatus = null;
+      tenant.flat = null;
+      tenant.building = null;
+      tenant.manager = null;
+      tenant.tenantType = null;
+      await tenant.save();
+    }
+
+    // 5. Check if flat has vacancy now
+    const activeAssignments = await Assignment.countDocuments({
+      flat: flat._id,
+      status: { $in: ["Active", "Pending Acceptance"] }
+    });
+
+    // We removed one roommate. Let's see if the remaining totalMembers is less than capacity.
+    // Wait, the activeAssignments count gives us the number of assignments, but total members might be different.
+    // We can just rely on standard vacancy check or leave `hasVacancy` to true if >0 occupants but under limit.
+    const allActive = await Assignment.find({ flat: flat._id, status: { $in: ["Active", "Pending Acceptance"] } });
+    const currentMembers = allActive.reduce((sum, a) => sum + (Number(a.totalMembers) || 1), 0);
+
+    if (currentMembers < flat.membersAllowed) {
+      flat.hasVacancy = true;
+      await flat.save();
+    }
+
+    const building = await BuildingModel.findById(flat.building);
+    if (building) {
+      await building.updateFlatStats();
+    }
+
+    return res.status(200).json(ApiResponse.success("Roommate unassigned successfully", {
+      assignmentId: assignment._id,
+      tenantId: tenant ? tenant._id : null
+    }));
+
+  } catch (error) {
+    console.error("❌ Error unassigning roommate:", error);
+    return res.status(500).json(ApiResponse.error("Failed to unassign roommate", error.message));
+  }
+});
+
 
 // ==============================
 // 💰 FLAT EXPENSE MANAGEMENT APIs
@@ -3609,6 +3741,7 @@ export const commonController = {
   updateAssignedTenant,
   unassignTenant,
   addBachelorToSharedFlat,
+  unassignRoommate,
   addFlatExpense,
   getServiceTypes,
   getFlatExpenses,

@@ -846,6 +846,14 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         delayDays: latestRent?.delayDays || 0,
         lastPaymentDate: lastPaymentIST?.format("YYYY-MM-DD") || "",
         lastPaymentDateFormatted: lastPaymentIST?.format("D MMM YYYY") || "",
+        // 🔥 Late Fee details
+        lateFee: {
+          enabled: effectiveAssignment?.conditions?.lateFee?.enabled || tenantConditions?.lateFee?.enabled || false,
+          frequency: effectiveAssignment?.conditions?.lateFee?.frequency || tenantConditions?.lateFee?.frequency || "Weekly",
+          type: effectiveAssignment?.conditions?.lateFee?.type || tenantConditions?.lateFee?.type || "Flat",
+          value: effectiveAssignment?.conditions?.lateFee?.value || tenantConditions?.lateFee?.value || 0,
+        },
+        lateFeeAmount: latestRent?.lateFeeAmount || 0,
       };
 
       currentTenantDetails = {
@@ -869,6 +877,18 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rentDetails: rentDetails,
         assignmentId: effectiveAssignment?._id || null,
         assignmentStatus: effectiveAssignment?.status || "Active",
+        // 🚘 Parking Info
+        parking: {
+          car: effectiveAssignment?.parking?.car || effectiveTenant.parking?.car || null,
+          bike: effectiveAssignment?.parking?.bike || effectiveTenant.parking?.bike || null,
+          auto: effectiveAssignment?.parking?.auto || effectiveTenant.parking?.auto || null,
+        },
+        // 🏠 Stay Info
+        totalMembers: effectiveAssignment?.totalMembers || effectiveTenant.totalMembers || 1,
+        petsAllowed: effectiveAssignment?.petsAllowed ?? effectiveTenant.petsAllowed ?? false,
+        foodPreference: effectiveAssignment?.foodPreference || effectiveTenant.foodPreference || "No Preference",
+        tenantType: effectiveAssignment?.tenantType || "Primary",
+        isFinancialOwner: effectiveAssignment?.isFinancialOwner ?? true,
         email: effectiveTenant.email || "",
         address: effectiveTenant.address || "",
         dob: formatDateCorrectlyIST(effectiveTenant.dateOfBirth)?.format("YYYY-MM-DD") || "",
@@ -918,8 +938,19 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       profilePhoto: a.tenant?.profilePhoto || "",
       maritalStatus: a.tenant?.maritalStatus || "",
       tenantType: a.tenantType || "Roommate",
+      isFinancialOwner: a.isFinancialOwner ?? false,
       assignmentId: a._id,
+      primaryAssignmentId: a.primaryAssignment || null,
       moveInDate: formatDateCorrectlyIST(a.conditions?.moveInDate || a.leaseStart)?.format("YYYY-MM-DD") || "",
+      // 🚘 Parking Info
+      parking: {
+        car: a.parking?.car || null,
+        bike: a.parking?.bike || null,
+        auto: a.parking?.auto || null,
+      },
+      totalMembers: a.totalMembers || 1,
+      petsAllowed: a.petsAllowed ?? false,
+      foodPreference: a.foodPreference || "No Preference",
       email: a.tenant?.email || "",
       address: a.tenant?.address || "",
       dob: formatDateCorrectlyIST(a.tenant?.dateOfBirth)?.format("YYYY-MM-DD") || "",
@@ -928,14 +959,17 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       education: a.tenant?.education || "",
     }));
 
-    // Calculate capacity info
+    // Calculate capacity info (use totalMembers sum, not assignment count)
     const maxMembers = flat.membersAllowed || 1;
-    const currentMembersCount = activeAssignments.length || (effectiveTenant ? 1 : 0);
+    const currentMembersCount = activeAssignments.length > 0
+      ? activeAssignments.reduce((sum, a) => sum + (Number(a.totalMembers) || 1), 0)
+      : (effectiveTenant ? (effectiveTenant.totalMembers || 1) : 0);
     const availableSlots = Math.max(0, maxMembers - currentMembersCount);
 
     const capacityInfo = {
       maxMembers: maxMembers,
       currentMembers: currentMembersCount,
+      totalAssignments: activeAssignments.length,
       availableSlots: availableSlots,
       isFull: availableSlots === 0,
       hasVacancy: availableSlots > 0,
