@@ -222,14 +222,17 @@ const findCompletedSettlementsByTenantAndFlat = async (tenantId, flatId, page = 
 };
 
 // Find escalated settlements for admin dashboard
-// filter: "active" | "completed" | "all" (default: "active")
+// filter: "new" | "active" | "completed" | "all" (default: "active")
+//  - new: escalated_to_admin
 //  - active: escalated_to_admin, admin_sent_to_tenant, tenant_rejected after admin
 //  - completed: admin_auto_accepted (both auto and manual resolve end up here)
 //  - all: every settlement the admin was ever involved in
 const findEscalatedSettlementsForAdmin = async (filter = "active", page = 1, limit = 10) => {
   let query = {};
 
-  if (filter === "active") {
+  if (filter === "new") {
+    query = { status: "escalated_to_admin" };
+  } else if (filter === "active") {
     query = {
       $or: [
         { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant"] } },

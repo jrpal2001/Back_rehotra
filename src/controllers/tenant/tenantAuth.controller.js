@@ -1009,6 +1009,25 @@ const tenantEditProfile = asyncHandler(async (req, res) => {
         .json(ApiResponse.error("Access denied. You are not allowed to edit this tenant."));
     }
 
+    // ✅ Phone Number Update Logic
+    if (req.body.phone && req.body.phone.trim() !== tenant.phone) {
+      const newPhone = req.body.phone.trim();
+      
+      // Fast check if any tenant already exists with this phone number
+      const existingRehotra = await Rehotraid.findOne({ phonenumber: newPhone, role: "Tenant" });
+      if (existingRehotra) {
+        return res.status(400).json(ApiResponse.error("Phone number is already registered with another tenant."));
+      }
+      
+      // Update the Rehotraid model for the current tenant's ID
+      if (tenant.rehotraID) {
+        await Rehotraid.findOneAndUpdate(
+          { rehotraidId: tenant.rehotraID, role: "Tenant" },
+          { $set: { phonenumber: newPhone } }
+        );
+      }
+    }
+
     // ✅ Parse bankDetails from form-data (handles bracket notation like bankDetails[bankName])
     // This is crucial for multipart/form-data requests
     let parsedBankDetails = {};

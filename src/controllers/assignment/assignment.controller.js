@@ -745,6 +745,17 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       proposedBy: user._id,
       proposedByRole: user.role,
       proposedAt: new Date(),
+      previousSnapshot: {
+        conditions: assignment.conditions,
+        parking: assignment.parking,
+        stayInfo: {
+          totalMembers: assignment.totalMembers,
+          petsAllowed: assignment.petsAllowed,
+          foodPreference: assignment.foodPreference,
+        },
+        rentAmount: assignment.rentAmount,
+        leaseEnd: assignment.leaseEnd,
+      },
     };
 
     await assignment.save();
@@ -827,6 +838,23 @@ const tenantRespondToUpdate = asyncHandler(async (req, res) => {
 
         console.log(`✅ Reassignment accepted for assignment ${assignmentId}. Lease extended instantly. Rent/Conditions scheduled for ${assignment.pendingUpdates.effectiveDate}`);
       } else if (updateType === "ConditionUpdate") {
+        const pending = assignment.pendingUpdates;
+
+        // ✅ SAVE HISTORY
+        assignment.conditionHistory.push({
+          previousSnapshot: pending.previousSnapshot,
+          newSnapshot: {
+            conditions: pending.proposedConditions,
+            parking: pending.proposedParking,
+            stayInfo: pending.proposedStayInfo,
+            rentAmount: pending.proposedRentAmount,
+            leaseEnd: pending.proposedLeaseEnd,
+          },
+          changedBy: tenantId,
+          changedByRole: "Tenant",
+          effectiveDate: pending.effectiveDate,
+        });
+
         // Mark as approved — will be applied by cron at effectiveDate
         assignment.pendingUpdates.status = "Approved";
         assignment.pendingUpdates.respondedAt = new Date();
@@ -921,10 +949,22 @@ const getPendingUpdate = asyncHandler(async (req, res) => {
 
     // Build a comparison object for the frontend
     const comparison = {
-      current: {
+      current: assignment.pendingUpdates.previousSnapshot ? {
+        rentAmount: assignment.pendingUpdates.previousSnapshot.rentAmount,
+        leaseEnd: assignment.pendingUpdates.previousSnapshot.leaseEnd,
+        conditions: assignment.pendingUpdates.previousSnapshot.conditions,
+        parking: assignment.pendingUpdates.previousSnapshot.parking,
+        stayInfo: assignment.pendingUpdates.previousSnapshot.stayInfo,
+      } : {
         rentAmount: assignment.rentAmount,
         leaseEnd: assignment.leaseEnd,
         conditions: assignment.conditions,
+        parking: assignment.parking,
+        stayInfo: {
+          totalMembers: assignment.totalMembers,
+          petsAllowed: assignment.petsAllowed,
+          foodPreference: assignment.foodPreference,
+        }
       },
       proposed: {
         rentAmount: assignment.pendingUpdates.proposedRentAmount,
@@ -974,10 +1014,22 @@ const getOwnerPendingUpdate = asyncHandler(async (req, res) => {
 
     // Build a comparison object for the frontend
     const comparison = {
-      current: {
+      current: assignment.pendingUpdates.previousSnapshot ? {
+        rentAmount: assignment.pendingUpdates.previousSnapshot.rentAmount,
+        leaseEnd: assignment.pendingUpdates.previousSnapshot.leaseEnd,
+        conditions: assignment.pendingUpdates.previousSnapshot.conditions,
+        parking: assignment.pendingUpdates.previousSnapshot.parking,
+        stayInfo: assignment.pendingUpdates.previousSnapshot.stayInfo,
+      } : {
         rentAmount: assignment.rentAmount,
         leaseEnd: assignment.leaseEnd,
         conditions: assignment.conditions,
+        parking: assignment.parking,
+        stayInfo: {
+          totalMembers: assignment.totalMembers,
+          petsAllowed: assignment.petsAllowed,
+          foodPreference: assignment.foodPreference,
+        }
       },
       proposed: {
         rentAmount: assignment.pendingUpdates.proposedRentAmount,

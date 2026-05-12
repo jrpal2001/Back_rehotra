@@ -329,7 +329,7 @@ export const getMyCompletedSettlements = asyncHandler(async (req, res) => {
 export const getEscalatedSettlementsForAdmin = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;
   const limit = parseInt(req.query.limit, 10) || 10;
-  const filter = req.query.filter || "active"; // "active" | "completed" | "all"
+  const filter = req.query.filter || "active"; // "new" | "active" | "completed" | "all"
 
   const result = await settlementService.getEscalatedSettlementsForAdmin({
     user: req.user,

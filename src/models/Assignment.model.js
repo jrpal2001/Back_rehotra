@@ -155,7 +155,34 @@ const assignmentSchema = new Schema(
       proposedByRole: { type: String, enum: ["Owner", "Manager"] },
       proposedAt: { type: Date },
       respondedAt: { type: Date },
+
+      // ✅ ADD THIS
+      previousSnapshot: {
+        conditions: { type: Object },
+        parking: { type: Object },
+        stayInfo: {
+          totalMembers: Number,
+          petsAllowed: Boolean,
+          foodPreference: String,
+        },
+        rentAmount: Number,
+        leaseEnd: Date,
+      },
     },
+
+    // 🔥 Permanent Storage for Condition History
+    conditionHistory: [
+      {
+        previousSnapshot: Object,
+        newSnapshot: Object,
+
+        changedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        changedByRole: String,
+
+        effectiveDate: Date,
+        createdAt: { type: Date, default: Date.now },
+      }
+    ],
 
     // 🧾 Rent records linked to this assignment
     rentHistory: [{ type: Schema.Types.ObjectId, ref: "Rent" }],
