@@ -854,6 +854,10 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
           value: effectiveAssignment?.conditions?.lateFee?.value || tenantConditions?.lateFee?.value || 0,
         },
         lateFeeAmount: latestRent?.lateFeeAmount || 0,
+        // 📈 Rent Increase Configuration
+        rentIncreaseAfterMonths: effectiveAssignment?.conditions?.rentIncreaseAfterMonths || tenantConditions?.rentIncreaseAfterMonths || null,
+        rentIncreaseType: effectiveAssignment?.conditions?.rentIncreaseType || tenantConditions?.rentIncreaseType || null,
+        rentIncreaseValue: effectiveAssignment?.conditions?.rentIncreaseValue || tenantConditions?.rentIncreaseValue || null,
       };
 
       currentTenantDetails = {

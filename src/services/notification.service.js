@@ -6,6 +6,7 @@
 
 import admin from "../firebase/firebase.js";
 import { User } from "../models/users/User.model.js";
+import Admin from "../models/admin/Admin.js";
 import Notification from "../firebase/notification.model.js";
 import { NotificationSetting } from "../models/notification.model.js";
 
@@ -83,15 +84,30 @@ async function shouldSendPushToOwner(ownerId, notificationType) {
  */
 export async function sendNotificationToUser(userId, title, body, data = {}) {
     try {
-        const user = await User.findById(userId).select("FcmTokens fullName role").lean();
+        let user = await User.findById(userId).select("FcmTokens fullName role").lean();
+        let tokens = [];
+        let name = "User";
 
-        if (!user) {
-            console.log(`⚠️ User ${userId} not found for notification`);
-            return { success: false, results: [], errors: [{ message: "User not found" }] };
+        if (user) {
+            tokens = user.FcmTokens || [];
+            name = user.fullName || "User";
+        } else {
+            // Check Admin collection if not found in User
+            const adminDoc = await Admin.findById(userId).select("fcmToken name").lean();
+            if (adminDoc) {
+                user = { ...adminDoc, role: "Admin", fullName: adminDoc.name };
+                tokens = adminDoc.fcmToken ? [adminDoc.fcmToken] : [];
+                name = adminDoc.name || "Admin";
+            }
         }
 
-        if (!user.FcmTokens || user.FcmTokens.length === 0) {
-            console.log(`⚠️ User ${user.fullName} (${userId}) has no FCM tokens`);
+        if (!user) {
+            console.log(`⚠️ User/Admin ${userId} not found for notification`);
+            return { success: false, results: [], errors: [{ message: "Recipient not found" }] };
+        }
+
+        if (tokens.length === 0) {
+            console.log(`⚠️ ${name} (${userId}) has no FCM tokens`);
             return { success: false, results: [], errors: [{ message: "No FCM tokens" }] };
         }
 
@@ -107,7 +123,7 @@ export async function sendNotificationToUser(userId, title, body, data = {}) {
         const results = [];
         const errors = [];
 
-        for (const token of user.FcmTokens) {
+        for (const token of tokens) {
             try {
                 const message = {
                     notification: { title, body },
@@ -126,7 +142,7 @@ export async function sendNotificationToUser(userId, title, body, data = {}) {
 
                 const response = await admin.messaging().send(message);
                 results.push({ token, success: true, response });
-                console.log(`✅ Notification sent to ${user.fullName}: ${title}`);
+                console.log(`✅ Notification sent to ${name}: ${title}`);
             } catch (error) {
                 errors.push({ token, error: error.message });
                 console.error(`❌ Failed to send to token: ${error.message}`);

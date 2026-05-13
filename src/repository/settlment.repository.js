@@ -244,14 +244,15 @@ const findEscalatedSettlementsForAdmin = async (filter = "active", page = 1, lim
       $or: [
         { status: "admin_auto_accepted" },
         { status: "admin_resolved" },
+        { status: "tenant_accepted", resolutionSource: "tenant_after_admin" },
       ],
     };
   } else {
     // "all" — everything admin was involved in
     query = {
       $or: [
-        { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant", "admin_auto_accepted", "admin_resolved"] } },
-        { resolutionSource: { $in: ["admin_auto", "admin_manual", "tenant_after_admin"] } },
+        { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant", "admin_auto_accepted", "admin_resolved", "tenant_accepted"] }, resolutionSource: { $exists: true } },
+        { escalatedAt: { $ne: null } },
       ],
     };
   }

@@ -4,10 +4,11 @@ import { ApiError } from "../../utils/ApiError.js";
 import Admin from "../../models/admin/Admin.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import Notification from "../../firebase/notification.model.js";
 
 // ✅ Admin Login Controller
 const adminLogin = asyncHandler(async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, fcmToken } = req.body;
 
   // 1️⃣ Find admin by email
   const admin = await Admin.findOne({ email });
@@ -25,8 +26,11 @@ const adminLogin = asyncHandler(async (req, res) => {
   const accessToken = admin.generateAccessToken();
   const refreshToken = admin.generateRefreshToken();
 
-  // 4️⃣ Save refresh token in DB
+  // 4️⃣ Save refresh token & fcm token in DB
   admin.refreshToken = refreshToken;
+  if (fcmToken) {
+    admin.fcmToken = fcmToken; // ✅ Replace old FCM token with new one
+  }
   await admin.save();
 
   // 5️⃣ Set cookies (optional, safer for JWT handling)
@@ -86,11 +90,12 @@ const adminLogout = asyncHandler(async (req, res) => {
       }
     }
 
-    // 3️⃣ If we have adminId, clear refresh token from DB
+    // 3️⃣ If we have adminId, clear refresh token and fcmToken from DB
     if (adminId) {
       const admin = await Admin.findById(adminId);
       if (admin) {
         admin.refreshToken = null;
+        admin.fcmToken = null; // ✅ Clear FCM token on logout
         await admin.save();
       }
     }
@@ -261,10 +266,75 @@ const adminEditProfile = asyncHandler(async (req, res) => {
   );
 });
 
+/**
+ * 🔔 GET /admin/notifications/my
+ * Get notifications for the logged-in admin
+ */
+const getMyNotifications = asyncHandler(async (req, res) => {
+  const { page = 1, limit = 20 } = req.query;
+  const skip = (Number(page) - 1) * Number(limit);
+
+  // Find notifications where this admin's ID is in the user array
+  const [notifications, total] = await Promise.all([
+    Notification.find({ user: req.user._id })
+      .sort({ NotificationTime: -1 })
+      .skip(skip)
+      .limit(Number(limit))
+      .lean(),
+    Notification.countDocuments({ user: req.user._id }),
+  ]);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      notifications,
+      "Notifications fetched successfully",
+      {
+        page: Number(page),
+        limit: Number(limit),
+        total,
+        totalPages: Math.ceil(total / Number(limit)),
+      }
+    )
+  );
+});
+
+/**
+ * 🗑️ DELETE /admin/notifications
+ * Delete one or multiple notifications
+ */
+const deleteNotifications = asyncHandler(async (req, res) => {
+  const { notificationId, notificationIds } = req.body;
+
+  if (!notificationId && (!notificationIds || !Array.isArray(notificationIds) || notificationIds.length === 0)) {
+    throw new ApiError(400, "Please provide notificationId or notificationIds array");
+  }
+
+  const idsToDelete = notificationId ? [notificationId] : notificationIds;
+
+  // Security: Only delete notifications that belong to this admin
+  const result = await Notification.deleteMany({
+    _id: { $in: idsToDelete },
+    user: req.user._id, // Ensure ownership
+  });
+
+  if (result.deletedCount === 0) {
+    throw new ApiError(404, "No matching notifications found to delete");
+  }
+
+  return res.status(200).json(
+    ApiResponse.success(
+      { deletedCount: result.deletedCount },
+      `${result.deletedCount} notification(s) deleted successfully`
+    )
+  );
+});
+
 export const adminAuthController = {
   adminLogin,
   adminProfile,
   adminEditProfile,
+  getMyNotifications,
+  deleteNotifications,
   adminLogout,
   refreshAdminToken,
 };

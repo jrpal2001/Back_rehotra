@@ -20,6 +20,8 @@ router.get("/onboarding", onboardingController.getAllOnboardingImages);
 router.use(verifyJWT);  // Protect all routes below with JWT verification
 router.get('/profile', adminAuthController.adminProfile);
 router.patch('/profile/:id', adminAuthController.adminEditProfile);
+router.get('/notifications/my', adminAuthController.getMyNotifications);
+router.delete('/notifications', adminAuthController.deleteNotifications);
 
 router.get('/dashboard', adminDashboardController.adminDashboard);
 router.get('/owners', adminDashboardController.getAllOwnersForAdmin);

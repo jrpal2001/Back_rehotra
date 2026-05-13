@@ -8,6 +8,7 @@ const adminSchema = new mongoose.Schema({
   phone: { type: String, required: true, unique: true, trim: true },
   password: { type: String, required: true },
   refreshToken: { type: String, default: null },
+  fcmToken: { type: String, default: null }, // ✅ Added FCM Token field
   createdAt: { type: Date, default: Date.now },
 });
 
