@@ -929,6 +929,7 @@ const getPendingUpdate = asyncHandler(async (req, res) => {
   try {
     const tenantId = req.user._id;
     const { assignmentId } = req.params;
+    const { type } = req.query;
 
     const assignment = await Assignment.findById(assignmentId)
       .select("pendingUpdates tenant flat building conditions rentAmount leaseEnd")
@@ -945,6 +946,10 @@ const getPendingUpdate = asyncHandler(async (req, res) => {
 
     if (!assignment.pendingUpdates || !assignment.pendingUpdates.type) {
       return res.status(200).json(ApiResponse.success(null, "No pending updates."));
+    }
+
+    if (type && assignment.pendingUpdates.type !== type) {
+      return res.status(200).json(ApiResponse.success(null, `No pending ${type} update found.`));
     }
 
     // Build a comparison object for the frontend
@@ -994,6 +999,7 @@ const getOwnerPendingUpdate = asyncHandler(async (req, res) => {
   try {
     const userId = req.user._id;
     const { assignmentId } = req.params;
+    const { type } = req.query;
 
     const assignment = await Assignment.findById(assignmentId)
       .select("pendingUpdates owner manager flat building conditions rentAmount leaseEnd")
@@ -1010,6 +1016,10 @@ const getOwnerPendingUpdate = asyncHandler(async (req, res) => {
 
     if (!assignment.pendingUpdates || !assignment.pendingUpdates.type) {
       return res.status(200).json(ApiResponse.success(null, "No pending updates."));
+    }
+
+    if (type && assignment.pendingUpdates.type !== type) {
+      return res.status(200).json(ApiResponse.success(null, `No pending ${type} update found.`));
     }
 
     // Build a comparison object for the frontend
