@@ -1596,13 +1596,14 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(tenantId);
     if (!tenant) return res.status(404).json(ApiResponse.error("Tenant not found."));
 
-    // ✅ Check if tenant already has an active assignment
-    const existingActiveAssignment = await Assignment.findOne({
+    // ✅ Check if tenant already has an active assignment IN THIS FLAT
+    const existingAssignmentInFlat = await Assignment.findOne({
       tenant: tenantId,
+      flat: flatId,
       status: { $in: ["Active", "Pending Acceptance"] },
     });
-    if (existingActiveAssignment) {
-      return res.status(400).json(ApiResponse.error("Tenant is already assigned to a flat."));
+    if (existingAssignmentInFlat) {
+      return res.status(400).json(ApiResponse.error("Tenant is already assigned to this flat."));
     }
 
     // ✅ Ensure tenant is Bachelor
