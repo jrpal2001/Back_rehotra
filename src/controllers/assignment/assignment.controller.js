@@ -1543,11 +1543,13 @@ const getEligibleTenantsForAssignment = asyncHandler(async (req, res) => {
 
     // Optional Search
     if (search.trim()) {
+      const searchTerm = search.trim();
       tenantQuery.$and = [
         {
           $or: [
-            { fullName: { $regex: search.trim(), $options: "i" } },
-            { phone: { $regex: search.trim(), $options: "i" } },
+            { fullName: { $regex: searchTerm, $options: "i" } },
+            { phone: { $regex: searchTerm, $options: "i" } },
+            { rehotraID: { $regex: searchTerm, $options: "i" } },
           ],
         },
       ];
