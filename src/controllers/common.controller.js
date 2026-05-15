@@ -1657,7 +1657,6 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
 
     const incomingMembers = Number(tenant.totalMembers) || 1;
     const newTotalMembers = currentMembers + incomingMembers;
-
     // ✅ Check capacity
     if (newTotalMembers > flat.membersAllowed) {
       return res.status(400).json(
@@ -1667,6 +1666,7 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       );
     }
 
+    // ✅ Create roommate Assignment
     // ✅ Create roommate Assignment
     const roommateAssignment = await Assignment.create({
       tenant: tenant._id,
@@ -1679,8 +1679,8 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       tenantType: "Roommate",
       isFinancialOwner: false,
       primaryAssignment: primaryAssignment._id,
-      status: "Active",
-      rentAmount: 0, // Roommates don't pay rent directly via their assignment
+      status: "Pending Acceptance", // 🆕 Requires roommate acceptance
+      rentAmount: 0,
       leaseStart: primaryAssignment.leaseStart,
       leaseEnd: primaryAssignment.leaseEnd,
       conditions: primaryAssignment.conditions,
@@ -1689,75 +1689,57 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       foodPreference: tenant.foodPreference || "No Preference",
     });
 
-    // ✅ Assign flat and building to tenant (DEPRECATED fields, updated for backward compatibility)
+    // ✅ Update tenant deprecated fields (but NOT activation)
     tenant.building = building._id;
     tenant.flat = flatId;
     tenant.owner = flat.owner;
     tenant.manager = flat.manager || null;
-    tenant.isActiveTenant = true;
-    tenant.rentStatus = "Pending";
+    tenant.isActiveTenant = false; // 🆕 Wait for acceptance
     tenant.tenantType = "Roommate"; 
     await tenant.save();
 
-    // ✅ Update flat availability based on new capacity
-    // isAvailable stays false (flat is occupied)
-    // hasVacancy = true if more bachelors can be added
+    // ✅ Update flat vacancy based on new capacity (locks the slot)
     flat.isAvailable = false;
-
     if (tenant.maritalStatus === "Bachelor" && flat.membersAllowed > 1) {
       flat.hasVacancy = newTotalMembers < flat.membersAllowed;
     } else {
       flat.hasVacancy = false;
     }
 
-    // 🔥 Clear flatImage when flat becomes unavailable (no vacancy)
     if (!flat.hasVacancy) {
       flat.tolet = false;
       flat.flatImage = [];
       flat.toletSince = null;
     }
-
     await flat.save();
 
     // ✅ Update building stats
     await building.updateFlatStats();
 
-    // ==============================
-    // 📅 Get existing flat rent record (shared by all tenants)
-    // ==============================
-    // New tenant joins the same rent record as existing tenants
-    const existingRent = await Rent.findOne({
-      assignment: primaryAssignment._id,
-      paymentStatus: { $in: ["Pending", "Partially Paid"] }
-    }).sort({ createdAt: -1 });
+    // 📱 Notify roommate for acceptance
+    try {
+      const { Owner } = await import("../models/users/Owner.model.js");
+      const ownerDoc = await Owner.findById(flat.owner).select("fullName").lean();
+      await notifyAssignmentPending(tenant._id, {
+        flatNumber: flat.flatNumber,
+        buildingName: building.buildingName,
+        ownerName: ownerDoc?.fullName || "Owner",
+      });
+    } catch (notifyErr) {
+      console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
+    }
 
-    return res.status(200).json(ApiResponse.success("Bachelor tenant added to shared flat successfully", {
-      assignmentId: roommateAssignment._id,
-      primaryAssignmentId: primaryAssignment._id,
-      billingHandledBy: "Primary Tenant",
-      tenantId: tenant._id,
-      tenantName: tenant.name,
-      flatId: flat._id,
-      buildingId: building._id,
-      totalFlatRent: flat.rent,
-      currentOccupancy: `${newTotalMembers}/${flat.membersAllowed}`,
-      flatStillAvailable: flat.isAvailable,
-      tenantDetails: {
-        totalMembers: tenant.totalMembers,
-        rentAmount: tenant.rentAmount,
-        parking: tenant.parking,
-        foodPreference: tenant.foodPreference
-      },
-      sharedRentRecord: existingRent ? {
-        rentId: existingRent._id,
-        month: existingRent.month,
-        year: existingRent.year,
-        totalRent: existingRent.baseRent,
-        dueDate: existingRent.rentDueDate,
-        paymentStatus: existingRent.paymentStatus
-      } : null,
-      note: "This tenant shares the same rent record with the primary tenant in this flat"
-    }));
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          assignmentId: roommateAssignment._id,
+          status: "Pending Acceptance",
+          tenantName: tenant.fullName,
+          flatNumber: flat.flatNumber
+        },
+        "Roommate invitation sent successfully. Waiting for tenant acceptance."
+      )
+    );
   } catch (error) {
     console.error("❌ Error adding bachelor to shared flat:", error);
     return res.status(500).json(ApiResponse.error("Failed to add bachelor tenant", error.message));

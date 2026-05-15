@@ -765,10 +765,10 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     // ---------------------------------------------------------
     // 🛡️ DETECT CURRENT OCCUPANTS (Assignment-First approach)
     // ---------------------------------------------------------
-    // 1. Find all active assignments for this flat
+    // 1. Find all active and pending assignments for this flat
     const activeAssignments = await Assignment.find({
       flat: flatId,
-      status: "Active",
+      status: { $in: ["Active", "Pending Acceptance"] },
     }).populate("tenant").lean();
 
     // 2. Identify Primary vs Roommates from Assignments
@@ -944,6 +944,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       tenantType: a.tenantType || "Roommate",
       isFinancialOwner: a.isFinancialOwner ?? false,
       assignmentId: a._id,
+      assignmentStatus: a.status || "Active", // ✅ Added status
       primaryAssignmentId: a.primaryAssignment || null,
       moveInDate: formatDateCorrectlyIST(a.conditions?.moveInDate || a.leaseStart)?.format("YYYY-MM-DD") || "",
       // 🚘 Parking Info

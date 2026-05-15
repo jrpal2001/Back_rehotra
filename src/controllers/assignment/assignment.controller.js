@@ -231,7 +231,51 @@ const acceptAssignment = asyncHandler(async (req, res) => {
     }
 
     // ==============================
-    // 📅 Auto-generate first rent record (linked to Assignment)
+    // 📅 Handle Rent Initialization
+    // ==============================
+    if (assignment.tenantType === "Roommate") {
+      // 🤝 Roommates share the same rent record as the primary tenant
+      // Link them to the current month's rent record for this flat if it exists
+      const moment = (await import("moment-timezone")).default;
+      const currentMonth = moment().tz("Asia/Kolkata").month() + 1;
+      const currentYear = moment().tz("Asia/Kolkata").year();
+
+      const existingRent = await Rent.findOne({
+        flat: assignment.flat,
+        month: currentMonth,
+        year: currentYear
+      }).sort({ createdAt: -1 });
+
+      if (existingRent) {
+        assignment.rentHistory.push(existingRent._id);
+        await assignment.save();
+      }
+
+      // 📱 Notify Owner/Manager
+      try {
+        await notifyAssignmentAccepted(assignment.owner, assignment.manager, {
+          tenantName: tenant?.fullName || "Roommate",
+          flatNumber: flat?.flatNumber || "",
+        });
+      } catch (notifyErr) {
+        console.error("⚠️ Notification failed (continuing):", notifyErr.message);
+      }
+
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            assignmentId: assignment._id,
+            status: "Active",
+            tenantType: "Roommate",
+            message: "Roommate invitation accepted. You are now active in this flat."
+          },
+          "Assignment accepted successfully. Roommate is now active."
+        )
+      );
+    }
+
+    // ==============================
+    // 📅 Primary Tenant: Auto-generate first rent record
     // ==============================
     const conditions = assignment.conditions || {};
     const paymentMode = conditions.paymentMode || "Postpaid";
