@@ -932,9 +932,10 @@ const getPendingUpdate = asyncHandler(async (req, res) => {
     const { type } = req.query;
 
     const assignment = await Assignment.findById(assignmentId)
-      .select("pendingUpdates tenant flat building conditions rentAmount leaseEnd")
+      .select("pendingUpdates tenant flat building conditions rentAmount leaseEnd parking totalMembers petsAllowed foodPreference")
       .populate("flat", "flatNumber floorLabel")
-      .populate("building", "buildingName");
+      .populate("building", "buildingName")
+      .lean();
 
     if (!assignment) {
       return res.status(404).json(ApiResponse.error("Assignment not found"));
@@ -972,9 +973,16 @@ const getPendingUpdate = asyncHandler(async (req, res) => {
         }
       },
       proposed: {
-        rentAmount: assignment.pendingUpdates.proposedRentAmount,
-        leaseEnd: assignment.pendingUpdates.proposedLeaseEnd,
-        conditions: assignment.pendingUpdates.proposedConditions,
+        rentAmount: assignment.pendingUpdates.proposedRentAmount ?? assignment.rentAmount,
+        leaseEnd: assignment.pendingUpdates.proposedLeaseEnd ?? assignment.leaseEnd,
+        conditions: { ...assignment.conditions, ...(assignment.pendingUpdates.proposedConditions || {}) },
+        parking: { ...assignment.parking, ...(assignment.pendingUpdates.proposedParking || {}) },
+        stayInfo: {
+          totalMembers: assignment.totalMembers,
+          petsAllowed: assignment.petsAllowed,
+          foodPreference: assignment.foodPreference,
+          ...(assignment.pendingUpdates.proposedStayInfo || {})
+        },
       },
       updateType: assignment.pendingUpdates.type,
       status: assignment.pendingUpdates.status,
@@ -1002,9 +1010,10 @@ const getOwnerPendingUpdate = asyncHandler(async (req, res) => {
     const { type } = req.query;
 
     const assignment = await Assignment.findById(assignmentId)
-      .select("pendingUpdates owner manager flat building conditions rentAmount leaseEnd")
+      .select("pendingUpdates owner manager flat building conditions rentAmount leaseEnd parking totalMembers petsAllowed foodPreference")
       .populate("flat", "flatNumber floorLabel")
-      .populate("building", "buildingName");
+      .populate("building", "buildingName")
+      .lean();
 
     if (!assignment) {
       return res.status(404).json(ApiResponse.error("Assignment not found"));
@@ -1042,9 +1051,16 @@ const getOwnerPendingUpdate = asyncHandler(async (req, res) => {
         }
       },
       proposed: {
-        rentAmount: assignment.pendingUpdates.proposedRentAmount,
-        leaseEnd: assignment.pendingUpdates.proposedLeaseEnd,
-        conditions: assignment.pendingUpdates.proposedConditions,
+        rentAmount: assignment.pendingUpdates.proposedRentAmount ?? assignment.rentAmount,
+        leaseEnd: assignment.pendingUpdates.proposedLeaseEnd ?? assignment.leaseEnd,
+        conditions: { ...assignment.conditions, ...(assignment.pendingUpdates.proposedConditions || {}) },
+        parking: { ...assignment.parking, ...(assignment.pendingUpdates.proposedParking || {}) },
+        stayInfo: {
+          totalMembers: assignment.totalMembers,
+          petsAllowed: assignment.petsAllowed,
+          foodPreference: assignment.foodPreference,
+          ...(assignment.pendingUpdates.proposedStayInfo || {})
+        },
       },
       updateType: assignment.pendingUpdates.type,
       status: assignment.pendingUpdates.status,
