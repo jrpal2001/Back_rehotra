@@ -131,7 +131,7 @@ const getMyAssignments = asyncHandler(async (req, res) => {
     // Build query based on filter
     const query = { tenant: tenantId };
     if (filter === "active") {
-      query.status = { $in: ["Active", "Pending Acceptance"] };
+      query.status = "Active";
     } else if (filter === "completed") {
       query.status = "Completed";
     }
