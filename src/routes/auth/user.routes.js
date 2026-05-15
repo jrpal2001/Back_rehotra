@@ -176,6 +176,10 @@ router.get('/tenant/assignment-requests', assignmentController.getTenantPendingR
 router.get('/owner/assignment-requests', assignmentController.getOwnerManagerAssignmentRequests); // View all pending for owner
 router.get('/manager/assignment-requests', assignmentController.getOwnerManagerAssignmentRequests); // View all pending for manager
 
+// 🆕 Eligible Tenants for Roommate Assignment
+router.get('/owner/assignment/:assignmentId/eligible-tenants', assignmentController.getEligibleTenantsForAssignment);
+router.get('/manager/assignment/:assignmentId/eligible-tenants', assignmentController.getEligibleTenantsForAssignment);
+
 router.get("/tenant/flat/current", tenantAuthController.getTenantCurrentFlat);
 router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndManager);
 router.get("/tenant/:id", commonController.getTenantById);

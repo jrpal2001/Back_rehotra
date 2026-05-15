@@ -1480,6 +1480,115 @@ const uploadAgreement = asyncHandler(async (req, res) => {
   }
 });
 
+// ============================================================
+// 📋 GET /api/v1/owner/assignment/:assignmentId/eligible-tenants
+// Owner/Manager views list of tenants eligible to be added as a roommate
+// Query filters: ?filter=Bachelor | Family | All
+// ============================================================
+const getEligibleTenantsForAssignment = asyncHandler(async (req, res) => {
+  try {
+    const { assignmentId } = req.params;
+    const { filter = "All", search = "" } = req.query; // "Bachelor", "Family", or "All"
+    const userId = req.user._id;
+    const role = req.userType || req.user.role;
+
+    // 1. Get the assignment and flat details
+    const assignment = await Assignment.findById(assignmentId).select("flat building owner manager");
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    // 2. Authorization check
+    if (
+      (role.toLowerCase() === "owner" && assignment.owner.toString() !== userId.toString()) ||
+      (role.toLowerCase() === "manager" && assignment.manager?.toString() !== userId.toString())
+    ) {
+      return res.status(403).json(ApiResponse.error("Access denied."));
+    }
+
+    // 3. Find active/pending tenants currently assigned to this flat (to exclude them)
+    const activeAssignmentsInFlat = await Assignment.find({
+      flat: assignment.flat,
+      status: { $in: ["Active", "Pending Acceptance", "Upcoming"] },
+    }).select("tenant");
+    const excludedTenantIds = activeAssignmentsInFlat.map((a) => a.tenant.toString());
+
+    // 4. Build query for eligible tenants
+    const tenantQuery = {
+      _id: { $nin: excludedTenantIds },
+    };
+
+    // Filter by maritalStatus if not 'All'
+    if (filter === "Bachelor" || filter === "Family") {
+      tenantQuery.maritalStatus = filter;
+    }
+
+    // Scope tenants to the owner or manager
+    if (role.toLowerCase() === "owner") {
+      const ownerManagers = await Manager.find({ owner: userId }).select("_id");
+      const managerIds = ownerManagers.map(m => m._id);
+      tenantQuery.$or = [
+        { createdBy: userId },
+        { createdBy: { $in: managerIds } },
+        { owner: userId }, // Fallback for legacy tenants
+      ];
+    } else if (role.toLowerCase() === "manager") {
+      const managerRecord = await Manager.findById(userId).select("owner");
+      const ownerId = managerRecord?.owner;
+      tenantQuery.$or = [
+        { createdBy: userId },
+        ...(ownerId ? [{ createdBy: ownerId }, { owner: ownerId }] : []),
+      ];
+    }
+
+    // Optional Search
+    if (search.trim()) {
+      tenantQuery.$and = [
+        {
+          $or: [
+            { fullName: { $regex: search.trim(), $options: "i" } },
+            { phone: { $regex: search.trim(), $options: "i" } },
+          ],
+        },
+      ];
+    }
+
+    // 📌 Pagination
+    let page = parseInt(req.query.page) || 1;
+    let limit = parseInt(req.query.limit) || 10;
+    let skip = (page - 1) * limit;
+
+    // 5. Get total count
+    const totalCount = await Tenant.countDocuments(tenantQuery);
+
+    // 6. Fetch tenants
+    const tenants = await Tenant.find(tenantQuery)
+      .select("_id fullName phone religion rehotraID profilePhoto isActiveTenant maritalStatus tenantType flat building createdBy createdByRole")
+      .populate("flat", "flatNumber")
+      .populate("building", "buildingName")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    return res.status(200).json(
+      ApiResponse.success(
+        tenants,
+        "Eligible tenants fetched successfully.",
+        {
+          page,
+          limit,
+          total: totalCount,
+          totalPages: Math.ceil(totalCount / limit)
+        }
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching eligible tenants:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch eligible tenants", error.message));
+  }
+});
+
 export const assignmentController = {
   getMyAssignments,
   getAssignmentById,
@@ -1497,5 +1606,6 @@ export const assignmentController = {
   getTenantPendingRequests,
   getOwnerManagerAssignmentRequests,
   uploadAgreement,
+  getEligibleTenantsForAssignment,
 };
 
