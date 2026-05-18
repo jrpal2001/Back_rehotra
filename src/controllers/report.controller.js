@@ -4195,9 +4195,14 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
 
     // 4️⃣ Fetch Rent for this assignment
     const rentQuery = {
-      assignment: assignmentId,
       reportYear: requestedYear
     };
+
+    if (assignment.tenantType === "Roommate") {
+      rentQuery._id = { $in: assignment.rentHistory || [] };
+    } else {
+      rentQuery.assignment = assignmentId;
+    }
 
     if (requestedMonth) rentQuery.reportMonth = requestedMonth;
 
@@ -4224,8 +4229,7 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
     const activeRentIds = rentRecords.map(r => r._id);
 
     const payments = await Payment.find({
-      assignment: assignmentId,
-      rent: { $in: activeRentIds }
+      rent: { $in: activeRentIds } // Shared payments for both Primary and Roommates
     })
       .populate("rent", "month year baseRent maintenanceCharges expenses discountAmount totalPayable totalPaid remainingBalance paymentStatus status")
       .populate("flat", "flatNumber floorLabel")

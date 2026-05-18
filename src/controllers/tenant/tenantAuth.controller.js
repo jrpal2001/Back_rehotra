@@ -87,10 +87,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Tenant not found."));
     }
 
+    let assignmentDoc = null;
     // 🆕 If an assignmentId is provided, overlay the specific flat's details onto the tenant object
     if (assignmentId) {
       const Assignment = mongoose.model("Assignment");
-      const assignment = await Assignment.findOne({ _id: assignmentId, tenant: user._id })
+      assignmentDoc = await Assignment.findOne({ _id: assignmentId, tenant: user._id })
         .populate("owner", "_id fullName phone email role profilePhoto")
         .populate("manager", "_id fullName phone email role profilePhoto")
         .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
@@ -98,22 +99,23 @@ const tenantProfile = asyncHandler(async (req, res) => {
         .populate("securityDeposit.payments")
         .lean();
 
-      if (assignment) {
-        tenant.flat = assignment.flat || tenant.flat;
-        tenant.building = assignment.building || tenant.building;
-        tenant.owner = assignment.owner || tenant.owner;
-        tenant.manager = assignment.manager || tenant.manager;
-        tenant.conditions = assignment.conditions || tenant.conditions;
-        tenant.rentAmount = assignment.rentAmount || tenant.rentAmount;
-        tenant.securityDeposit = assignment.securityDeposit || tenant.securityDeposit;
-        tenant.leaseStart = assignment.leaseStart || tenant.leaseStart;
-        tenant.leaseEnd = assignment.leaseEnd || tenant.leaseEnd;
-        tenant.rentStatus = assignment.rentStatus || tenant.rentStatus;
-        tenant.rentDueDay = assignment.rentDueDay || tenant.rentDueDay;
-        tenant.parking = assignment.parking || tenant.parking;
-        tenant.totalMembers = assignment.totalMembers || tenant.totalMembers;
-        tenant.petsAllowed = assignment.petsAllowed !== undefined ? assignment.petsAllowed : tenant.petsAllowed;
-        tenant.foodPreference = assignment.foodPreference || tenant.foodPreference;
+      if (assignmentDoc) {
+        tenant.flat = assignmentDoc.flat || tenant.flat;
+        tenant.building = assignmentDoc.building || tenant.building;
+        tenant.owner = assignmentDoc.owner || tenant.owner;
+        tenant.manager = assignmentDoc.manager || tenant.manager;
+        tenant.conditions = assignmentDoc.conditions || tenant.conditions;
+        tenant.rentAmount = assignmentDoc.rentAmount || tenant.rentAmount;
+        tenant.securityDeposit = assignmentDoc.securityDeposit || tenant.securityDeposit;
+        tenant.leaseStart = assignmentDoc.leaseStart || tenant.leaseStart;
+        tenant.leaseEnd = assignmentDoc.leaseEnd || tenant.leaseEnd;
+        tenant.rentStatus = assignmentDoc.rentStatus || tenant.rentStatus;
+        tenant.rentDueDay = assignmentDoc.rentDueDay || tenant.rentDueDay;
+        tenant.parking = assignmentDoc.parking || tenant.parking;
+        tenant.totalMembers = assignmentDoc.totalMembers || tenant.totalMembers;
+        tenant.petsAllowed = assignmentDoc.petsAllowed !== undefined ? assignmentDoc.petsAllowed : tenant.petsAllowed;
+        tenant.foodPreference = assignmentDoc.foodPreference || tenant.foodPreference;
+        tenant.tenantType = assignmentDoc.tenantType || tenant.tenantType;
       }
     }
 
@@ -128,13 +130,21 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     const totalLeaseMonths = calculateLeaseMonths(tenant.leaseStart, tenant.leaseEnd);
 
-    // Fetch all rent records for this tenant
-    // Fetch all rent records for this tenant
-    const rentQuery = { tenant: tenant._id };
-    // 🆕 If assignmentId provided, scope rent records to this specific assignment
-    if (assignmentId) {
-      rentQuery.assignment = new mongoose.Types.ObjectId(assignmentId);
+    // Fetch all rent records for this tenant/assignment
+    const rentQuery = {};
+    if (assignmentId && assignmentDoc) {
+      if (assignmentDoc.tenantType === "Roommate") {
+        // 🤝 Roommates don't own the rent records directly, they are linked in rentHistory
+        rentQuery._id = { $in: assignmentDoc.rentHistory || [] };
+      } else {
+        // 🏠 Primary tenant's assignment
+        rentQuery.assignment = new mongoose.Types.ObjectId(assignmentId);
+      }
+    } else {
+      // Legacy fallback
+      rentQuery.tenant = tenant._id;
     }
+
     const rentRecords = await Rent.find(rentQuery)
       .populate("flat", "flatNumber floorLabel flatType")
       .populate("building", "buildingName buildingAddress")
