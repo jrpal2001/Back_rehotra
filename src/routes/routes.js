@@ -9,6 +9,7 @@ import notification from '../firebase/notification.rouat.js';
 import feedbackRoutes from './feedback.routes.js';
 import settlementRoutes from './settlement/settlement.routes.js';
 import visitRequestRoutes from './visitRequest.routes.js';
+import leaseRoutes from '../lease/lease.routes.js';
 
 const router = express.Router();
 
@@ -23,5 +24,6 @@ router.use('/notifications', notification);
 router.use('/feedback', feedbackRoutes);
 router.use('/settlement', settlementRoutes);
 router.use('/visit-request', visitRequestRoutes);
+router.use('/lease', leaseRoutes);
 
 export default router;

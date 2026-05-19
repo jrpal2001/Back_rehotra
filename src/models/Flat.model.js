@@ -127,6 +127,13 @@ const flatSchema = new Schema(
     areaInSqFt: { type: Number, required: true },
     isAvailable: { type: Boolean, default: true },
 
+    // 🏷️ Usage Type (Rent or Lease — determines which system handles this flat)
+    usageType: {
+      type: String,
+      enum: ["Rent", "Lease"],
+      default: "Rent",
+    },
+
     // 🛏️ Bachelor vacancy - tracks if more bachelors can join (separate from isAvailable)
     hasVacancy: { type: Boolean, default: false },
 
@@ -135,12 +142,16 @@ const flatSchema = new Schema(
 
     flatImage: [{ type: String, default: null }],
 
-    // 💰 Rent & Deposit
-    rent: { type: Number, required: true },
-    securityDeposit: { type: Number, required: true },
+    // 💰 Rent & Deposit (Used ONLY when usageType = "Rent")
+    rent: { type: Number, default: 0 },
+    securityDeposit: { type: Number, default: 0 },
     rentNegotiable: { type: Boolean, default: false },
     maintenanceCharges: { type: Number, default: 0 },
-    membersAllowed: { type: Number, required: true, default: 1 },
+    membersAllowed: { type: Number, default: 1 },
+
+    // 💰 Lease Fields (Used ONLY when usageType = "Lease")
+    leaseAmount: { type: Number, default: 0 },
+    leaseMaintenanceAmount: { type: Number, default: 0 },
 
     // 🧘 Tenant Preferences
     preferences: {

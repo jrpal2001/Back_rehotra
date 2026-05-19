@@ -1747,7 +1747,7 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       })
       .populate("owner", "fullName phone email rehotraID profilePhoto")
       .populate("manager", "fullName phone email rehotraID profilePhoto")
-      .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable updatedAt manager")
+      .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable updatedAt manager leaseAmount leaseMaintenanceAmount usageType")
       .sort(toletSortOptions)
       .skip(skip)
       .limit(limit)
@@ -1786,6 +1786,10 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       floorLabel: flat.floorLabel,
       floorNumber: flat.floorNumber,
       rent: flat.rent,
+      leaseAmount: flat.leaseAmount || 0,
+      leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+      usageType: flat.usageType || "Rent",
+      isLease: flat.usageType === "Lease",
       securityDeposit: flat.securityDeposit,
       maintenanceCharges: flat.maintenanceCharges || 0,
       totalMonthlyAmount: (flat.rent || 0) + (flat.maintenanceCharges || 0),

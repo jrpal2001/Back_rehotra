@@ -3,6 +3,7 @@ import connectDB from './src/config/db.js';
 import app from './src/app.js';
 import { startRentCron } from './src/utils/cron/rentCron.js';
 import { startAssignmentCrons } from './src/utils/cron/assignmentCron.js';
+import { startLeaseMaintenanceCron } from './src/utils/cron/leaseMaintenanceCron.js';
 
 dotenv.config();
 
@@ -17,6 +18,10 @@ const startServer = async () => {
     // ✅ 3. Start assignment cron jobs (auto-unassign, condition updates)
     startAssignmentCrons();
     console.log("🕒 Assignment crons initialized successfully.");
+
+    // ✅ 4. Start lease maintenance cron (periodic maintenance + late fees)
+    startLeaseMaintenanceCron();
+    console.log("🕒 Lease maintenance cron initialized successfully.");
 
     const port = process.env.PORT || 5000;
 

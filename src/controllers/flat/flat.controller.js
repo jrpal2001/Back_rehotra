@@ -650,9 +650,14 @@ const getFlatById = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Flat not found"));
     }
 
+    const flatObj = {
+      ...flat.toObject(),
+      isLease: flat.usageType === "Lease"
+    };
+
     return res
       .status(200)
-      .json(ApiResponse.success(flat, "Flat details fetched successfully"));
+      .json(ApiResponse.success(flatObj, "Flat details fetched successfully"));
 
   } catch (error) {
     console.error("❌ Error fetching flat by ID:", error);
@@ -1279,6 +1284,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           name: activeTenant.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
+          leaseAmount: flat.leaseAmount || 0,
+          leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+          usageType: flat.usageType || "Rent",
+          isLease: flat.usageType === "Lease",
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
@@ -1311,6 +1320,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             lastTenant: lastTenant.tenant?.fullName ?? "",
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
+            leaseAmount: flat.leaseAmount || 0,
+            leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+            usageType: flat.usageType || "Rent",
+            isLease: flat.usageType === "Lease",
             roomType: flat.flatType || "",
             ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
             manager: flat.manager ? {
@@ -1329,6 +1342,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             lastTenant: "",
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
+            leaseAmount: flat.leaseAmount || 0,
+            leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+            usageType: flat.usageType || "Rent",
+            isLease: flat.usageType === "Lease",
             roomType: flat.flatType || "",
             ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
             manager: flat.manager ? {
@@ -1649,6 +1666,10 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           name: flat.tenant.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
+          leaseAmount: flat.leaseAmount || 0,
+          leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+          usageType: flat.usageType || "Rent",
+          isLease: flat.usageType === "Lease",
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
@@ -1674,6 +1695,10 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
             lastTenant: lastTenant.tenant?.fullName ?? "",
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
+            leaseAmount: flat.leaseAmount || 0,
+            leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+            usageType: flat.usageType || "Rent",
+            isLease: flat.usageType === "Lease",
             roomType: flat.flatType || "",
             ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           });
@@ -1685,6 +1710,10 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
             lastTenant: "",
             floor: flat.floorLabel || "",
             rent: flat.rent || "",
+            leaseAmount: flat.leaseAmount || 0,
+            leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+            usageType: flat.usageType || "Rent",
+            isLease: flat.usageType === "Lease",
             roomType: flat.flatType || "",
             ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           });
@@ -2063,7 +2092,7 @@ const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
         })
         .populate("owner", "fullName phone email rehotraID profilePhoto")
         .populate("manager", "fullName phone email rehotraID profilePhoto")
-        .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable updatedAt manager")
+        .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable updatedAt manager leaseAmount leaseMaintenanceAmount usageType")
         .sort(sortOptions)
         .skip((currentPage - 1) * perPage)
         .limit(perPage)
@@ -2080,6 +2109,10 @@ const getAllToletFlatsForTenant = asyncHandler(async (req, res) => {
       floorLabel: flat.floorLabel,
       floorNumber: flat.floorNumber,
       rent: flat.rent,
+      leaseAmount: flat.leaseAmount || 0,
+      leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+      usageType: flat.usageType || "Rent",
+      isLease: flat.usageType === "Lease",
       securityDeposit: flat.securityDeposit,
       maintenanceCharges: flat.maintenanceCharges || 0,
       totalMonthlyAmount: (flat.rent || 0) + (flat.maintenanceCharges || 0),

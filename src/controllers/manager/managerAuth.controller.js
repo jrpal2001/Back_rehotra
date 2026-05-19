@@ -133,7 +133,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
   const allRents = await Rent.find(query)
     .populate({
       path: "flat",
-      select: "_id flatNumber flatType floorNumber floorLabel layoutDetails",
+      select: "_id flatNumber flatType floorNumber floorLabel layoutDetails leaseAmount leaseMaintenanceAmount usageType",
       populate: {
         path: "building",
         select: "_id buildingName floors owner",
@@ -141,6 +141,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
       },
     })
     .populate("tenant", "fullName phone conditions leaseStart")
+    .populate("assignment", "conditions")
     .lean();
 
   // Filter Logic Helper (Same as Owner)
@@ -157,10 +158,10 @@ const fetchManagerDashboardRents = async (req, res, type) => {
   // Type Filter
   switch (type) {
     case "received":
-      filteredRents = filteredRents.filter(r => (r.totalPaid || 0) > 0);
+      filteredRents = filteredRents.filter(r => (r.totalPaid || 0) > 0 && r.flat?.usageType !== "Lease");
       break;
     case "pending":
-      filteredRents = filteredRents.filter(r => (r.remainingBalance || 0) > 0);
+      filteredRents = filteredRents.filter(r => (r.remainingBalance || 0) > 0 && r.flat?.usageType !== "Lease");
       break;
   }
 
@@ -209,6 +210,10 @@ const fetchManagerDashboardRents = async (req, res, type) => {
       flatId: flat?._id || "",
       flatNumber: safe(flat?.flatNumber),
       flatType: safe(flat?.flatType), // ✅ Added flatType
+      leaseAmount: flat?.leaseAmount || 0,
+      leaseMaintenanceAmount: flat?.leaseMaintenanceAmount || 0,
+      usageType: flat?.usageType || "Rent",
+      isLease: flat?.usageType === "Lease",
       roomType: getBhkLabel(flat),
       ...(flat?.flatType === "BHK" && { layoutDetails: flat?.layoutDetails || null }),
       floorNumber: safe(flat?.floorNumber, 0),
@@ -562,7 +567,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   ];
 
   // Fetch ALL rents for these 3 months
-  const allRents = await Rent.find({
+  let allRents = await Rent.find({
     owner: ownerId,
     flat: { $in: allManagedFlatIds },
     $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
@@ -572,7 +577,13 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
     ],
   }).select(
     "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate status expenses discountAmount tenant month year baseRent maintenanceCharges"
-  ).populate("tenant", "conditions");
+  ).populate("tenant", "conditions")
+   .populate("assignment", "conditions")
+   .populate("flat", "usageType")
+   .lean();
+
+  // Filter out Lease flats for Rent/Payments/Discount metrics
+  allRents = allRents.filter(r => r.flat?.usageType !== "Lease");
 
 
   // --- Helper to check if rent belongs to the Dashboard Month ---
@@ -694,7 +705,7 @@ const getManagerDashboard = asyncHandler(async (req, res) => {
   // Iterate currentMonthRents
   currentMonthRents.forEach((r) => {
     const flatIdStr = r.flat?.toString();
-    const paymentMode = r.tenant?.conditions?.paymentMode || "Postpaid";
+    const paymentMode = r.assignment?.conditions?.paymentMode || r.tenant?.conditions?.paymentMode || "Postpaid";
 
     if (r.totalPaid > 0) {
       if (isPaymentOnTime(r, paymentMode)) {
@@ -978,6 +989,10 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        leaseAmount: flat.leaseAmount || 0,
+        leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+        usageType: flat.usageType || "Rent",
+        isLease: flat.usageType === "Lease",
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         status: isOccupied ? "Occupied" : "Vacant",
         floorNumber: safe(flat.floorNumber, 0),
@@ -1146,6 +1161,10 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: safe(flat.flatType),
+        leaseAmount: flat.leaseAmount || 0,
+        leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+        usageType: flat.usageType || "Rent",
+        isLease: flat.usageType === "Lease",
         flatStatus: "Occupied",
         paymentMode: assignment?.conditions?.paymentMode || safe(flat.tenant?.conditions?.paymentMode, "Postpaid"), // ✅ Prepaid/Postpaid
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
@@ -1337,6 +1356,10 @@ const getManagerEmptyflats = asyncHandler(async (req, res) => {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
         roomType: getBhkLabel(flat),
+        leaseAmount: flat.leaseAmount || 0,
+        leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+        usageType: flat.usageType || "Rent",
+        isLease: flat.usageType === "Lease",
         ...(flat.flatType === "BHK" && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
@@ -1352,6 +1375,10 @@ const getManagerEmptyflats = asyncHandler(async (req, res) => {
         status: "Vacant",
         tolet: Boolean(flat.tolet),
         rent: safe(flat.rent, 0),
+        leaseAmount: flat.leaseAmount || 0,
+        leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+        usageType: flat.usageType || "Rent",
+        isLease: flat.usageType === "Lease",
         createdAt: flat.createdAt,
         updatedAt: flat.updatedAt,
       };

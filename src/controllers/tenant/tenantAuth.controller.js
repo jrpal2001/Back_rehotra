@@ -16,6 +16,10 @@ import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
 import { Rehotraid } from "../../models/users/Rehotraid.model.js";
 import { User } from "../../models/users/User.model.js";
 import { createOrGetRehotraIdByPhone, normalizePhone } from "../../utils/rehotraId.util.js";
+import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
+import { LeaseAmountPayment } from "../../lease/LeaseAmountPayment.model.js";
+import { MaintenancePayment } from "../../lease/LeasePayment.model.js";
+import { LeaseExpense } from "../../lease/LeaseExpense.model.js";
 
 const calculateTotalPayable = ({
   baseRent = 0,
@@ -88,6 +92,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
     }
 
     let assignmentDoc = null;
+    let leaseDoc = null;
+    let isLeaseSystem = false;
+
     // 🆕 If an assignmentId is provided, overlay the specific flat's details onto the tenant object
     if (assignmentId) {
       const Assignment = mongoose.model("Assignment");
@@ -116,6 +123,26 @@ const tenantProfile = asyncHandler(async (req, res) => {
         tenant.petsAllowed = assignmentDoc.petsAllowed !== undefined ? assignmentDoc.petsAllowed : tenant.petsAllowed;
         tenant.foodPreference = assignmentDoc.foodPreference || tenant.foodPreference;
         tenant.tenantType = assignmentDoc.tenantType || tenant.tenantType;
+      } else {
+        // Not found in Assignment, maybe it's a LeaseAgreement?
+        leaseDoc = await LeaseAgreement.findOne({ _id: assignmentId, tenant: user._id })
+          .populate("owner", "_id fullName phone email role profilePhoto")
+          .populate("manager", "_id fullName phone email role profilePhoto")
+          .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
+          .populate("flat")
+          .lean();
+
+        if (leaseDoc) {
+          isLeaseSystem = true;
+          tenant.flat = leaseDoc.flat || tenant.flat;
+          tenant.building = leaseDoc.building || tenant.building;
+          tenant.owner = leaseDoc.owner || tenant.owner;
+          tenant.manager = leaseDoc.manager || tenant.manager;
+          
+          // Set rent specific fields to 0 or null
+          tenant.rentAmount = 0;
+          tenant.securityDeposit = { remainingDeposit: 0 };
+        }
       }
     }
 
@@ -433,6 +460,16 @@ const tenantProfile = asyncHandler(async (req, res) => {
         };
       });
 
+    let leaseAmountPayments = [];
+    let leaseMaintenancePayments = [];
+    let leaseExpensesList = [];
+
+    if (isLeaseSystem && leaseDoc) {
+      leaseAmountPayments = await LeaseAmountPayment.find({ leaseAgreement: leaseDoc._id }).lean();
+      leaseMaintenancePayments = await MaintenancePayment.find({ leaseAgreement: leaseDoc._id }).lean();
+      leaseExpensesList = await LeaseExpense.find({ leaseAgreement: leaseDoc._id }).lean();
+    }
+
     // Structure the response
     const profileData = {
       assignmentId: req.params.assignmentId || "",
@@ -571,7 +608,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       })() : {},
 
       // Rent Details - Enhanced with totalLeaseMonths and full rent history
-      rentDetails: !tenant.isActiveTenant ? {
+      rentDetails: (!tenant.isActiveTenant || isLeaseSystem) ? {
         rentAmount: 0,
         maintenanceCharges: 0,
         totalAmount: 0,
@@ -981,6 +1018,57 @@ const tenantProfile = asyncHandler(async (req, res) => {
           auto: tenant.parking?.auto || null,
         },
       },
+      
+      // Lease Details - ONLY populated if isLeaseSystem is true
+      leaseDetails: isLeaseSystem && leaseDoc ? {
+        leaseAmount: leaseDoc.leaseAmount || 0,
+        leaseMaintenanceAmount: leaseDoc.terms?.maintenanceCharges || 0,
+        leaseStart: leaseDoc.leaseStartDate || "",
+        leaseEnd: leaseDoc.leaseEndDate || "",
+        status: leaseDoc.status || "Inactive",
+        terms: leaseDoc.terms || {},
+        agreementDocument: leaseDoc.agreementDocument || "",
+        
+        leaseAmountPayments: leaseAmountPayments.map(p => ({
+          paymentId: p._id || "",
+          amount: p.amount || 0,
+          paymentDate: p.paymentDate || "",
+          paymentMethod: p.paymentMethod || "",
+          transactionId: p.transactionId || "",
+          remarks: p.remarks || ""
+        })),
+        
+        maintenancePayments: leaseMaintenancePayments.map(p => ({
+          paymentId: p._id || "",
+          month: p.month || "",
+          year: p.year || 0,
+          baseMaintenanceCharges: p.baseMaintenanceCharges || 0,
+          lateFeeAmount: p.lateFeeAmount || 0,
+          totalPayable: p.totalPayable || 0,
+          totalPaid: p.totalPaid || 0,
+          remainingBalance: p.remainingBalance || 0,
+          dueDate: p.dueDate || "",
+          status: p.status || "Pending",
+          paymentDate: p.paymentDate || "",
+          paymentMethod: p.paymentMethod || "",
+          transactionId: p.transactionId || ""
+        })),
+        
+        leaseExpenses: leaseExpensesList.map(e => ({
+          expenseId: e._id || "",
+          serviceType: e.serviceType || "",
+          amount: e.amount || 0,
+          expenseDate: e.expenseDate || "",
+          remark: e.remark || ""
+        })),
+        
+        summary: {
+          totalLeaseAmountPaid: leaseAmountPayments.reduce((sum, p) => sum + (p.amount || 0), 0),
+          remainingLeaseAmount: Math.max(0, (leaseDoc.leaseAmount || 0) - leaseAmountPayments.reduce((sum, p) => sum + (p.amount || 0), 0)),
+          totalMaintenancePaid: leaseMaintenancePayments.reduce((sum, p) => sum + (p.totalPaid || 0), 0),
+          totalExpensesCharged: leaseExpensesList.reduce((sum, e) => sum + (e.amount || 0), 0)
+        }
+      } : null,
 
       createdAt: tenant.createdAt || "",
       updatedAt: tenant.updatedAt || "",

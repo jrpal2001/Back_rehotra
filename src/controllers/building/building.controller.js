@@ -845,7 +845,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           path: "previousTenants.tenant",
           select: "fullName phone"
         })
-        .select("_id flatNumber flatType floorLabel rent isAvailable hasVacancy tenant flatImage previousTenants createdAt")
+        .select("_id flatNumber flatType floorLabel rent usageType leaseAmount leaseMaintenanceAmount isAvailable hasVacancy tenant flatImage previousTenants createdAt")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
@@ -878,6 +878,10 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           flatType: flat.flatType,
           floorLabel: flat.floorLabel,
           rent: flat.rent,
+          leaseAmount: flat.leaseAmount || 0,
+          leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+          usageType: flat.usageType || "Rent",
+          isLease: flat.usageType === "Lease",
           isAvailable: flat.isAvailable,
           hasVacancy: flat.hasVacancy,
           flatImage: flat.flatImage || [],
@@ -947,7 +951,7 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
       const total = await Tenant.countDocuments(tenantQuery);
 
       const tenants = await Tenant.find(tenantQuery)
-        .populate("flat", "flatNumber flatType floorLabel rent flatImage")
+        .populate("flat", "flatNumber flatType floorLabel rent usageType leaseAmount leaseMaintenanceAmount flatImage")
         .populate("building", "buildingName buildingImage buildingAddress buildingCity propertyDirection")
         .select("_id fullName phone rehotraID profilePhoto maritalStatus rentAmount flat building createdAt")
         .sort({ createdAt: -1 })
@@ -995,6 +999,10 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
             flatType: tenant.flat.flatType,
             floorLabel: tenant.flat.floorLabel,
             rent: tenant.flat.rent || 0,
+            leaseAmount: tenant.flat.leaseAmount || 0,
+            leaseMaintenanceAmount: tenant.flat.leaseMaintenanceAmount || 0,
+            usageType: tenant.flat.usageType || "Rent",
+            isLease: tenant.flat.usageType === "Lease",
             flatImage: tenant.flat.flatImage || [],
           } : null,
           building: tenant.building ? {
@@ -1592,7 +1600,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
         const flats = await FlatModel.find(flatQuery)
           .select(
-            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt"
+            "_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt leaseAmount leaseMaintenanceAmount usageType"
           )
           .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
           .lean();
@@ -1623,6 +1631,10 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
             stats,
             ...f,
+            leaseAmount: f.leaseAmount || 0,
+            leaseMaintenanceAmount: f.leaseMaintenanceAmount || 0,
+            usageType: f.usageType || "Rent",
+            isLease: f.usageType === "Lease",
           });
         });
       }
@@ -1650,7 +1662,7 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
           select:
             "buildingOwnerName buildingName buildingImage buildingAddress buildingCity buildingState propertyDirection createdAt updatedAt",
         })
-        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt")
+        .select("_id flatNumber flatType floorLabel isAvailable tolet toletSince rent flatImage createdAt updatedAt leaseAmount leaseMaintenanceAmount usageType")
         .sort({ updatedAt: -1 }) // 🔥 Sort by RECENT UPDATE
         .lean();
 
@@ -1681,6 +1693,10 @@ const getAvailableFlatsTolet = asyncHandler(async (req, res) => {
 
           stats,
           ...f,
+          leaseAmount: f.leaseAmount || 0,
+          leaseMaintenanceAmount: f.leaseMaintenanceAmount || 0,
+          usageType: f.usageType || "Rent",
+          isLease: f.usageType === "Lease",
         });
       }
     }
@@ -2123,6 +2139,10 @@ const getOwnerEmptyflats = asyncHandler(async (req, res) => {
         status: "Vacant",
         tolet: Boolean(flat.tolet),
         rent: safe(flat.rent, 0),
+        leaseAmount: flat.leaseAmount || 0,
+        leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+        usageType: flat.usageType || "Rent",
+        isLease: flat.usageType === "Lease",
         createdAt: flat.createdAt,
         updatedAt: flat.updatedAt,
       };

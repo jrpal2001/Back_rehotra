@@ -103,6 +103,13 @@ const buildingSchema = new Schema(
       ],
     },
 
+    // 🏷️ Property Mode (Rent, Lease, or Both)
+    propertyMode: {
+      type: String,
+      enum: ["Rent", "Lease", "Both"],
+      default: "Both",
+    },
+
     // 🔗 Linked Collections
     flats: [{ type: Schema.Types.ObjectId, ref: "Flat" }],
     tenants: [{ type: Schema.Types.ObjectId, ref: "Tenant" }],

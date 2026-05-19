@@ -1,6 +1,7 @@
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import Assignment from "../../models/Assignment.model.js";
+import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
 import { Manager } from "../../models/users/Manager.model.js";
 import { Owner } from "../../models/users/Owner.model.js";
 import { Tenant } from "../../models/users/Tenant.model.js";
@@ -42,6 +43,7 @@ const formatAssignmentResponse = (assignment) => {
       flatNumber: data.flat?.flatNumber,
       floorLabel: data.flat?.floorLabel,
       flatType: data.flat?.flatType,
+      usageType: data.flat?.usageType, // Rent or Lease
       areaInSqFt: data.flat?.areaInSqFt,
     },
 
@@ -138,7 +140,7 @@ const getMyAssignments = asyncHandler(async (req, res) => {
     // "all" = no status filter
 
     const assignments = await Assignment.find(query)
-      .populate("flat", "flatNumber floorNumber floorLabel flatType areaInSqFt rent securityDeposit maintenanceCharges")
+      .populate("flat", "flatNumber floorNumber floorLabel flatType usageType areaInSqFt rent securityDeposit maintenanceCharges")
       .populate("building", "buildingName address city state pinCode")
       .populate("owner", "_id fullName phone")
       .populate("manager", "_id fullName phone")
@@ -146,8 +148,27 @@ const getMyAssignments = asyncHandler(async (req, res) => {
 
     const formattedAssignments = assignments.map(formatAssignmentResponse);
 
+    // 📄 Fetch Lease Flats
+    const leaseQuery = { tenant: tenantId };
+    if (filter === "active") {
+      leaseQuery.status = "Active";
+    } else if (filter === "completed") {
+      leaseQuery.status = { $in: ["Completed", "Terminated", "Cancelled"] };
+    }
+    
+    const leases = await LeaseAgreement.find(leaseQuery)
+      .populate("flat", "flatNumber floorNumber floorLabel flatType usageType areaInSqFt leaseAmount leaseMaintenanceAmount")
+      .populate("building", "buildingName address city state pinCode")
+      .populate("owner", "_id fullName phone")
+      .populate("manager", "_id fullName phone")
+      .sort({ createdAt: -1 })
+      .lean();
+
     return res.status(200).json(
-      ApiResponse.success(formattedAssignments, "Assignments fetched successfully")
+      ApiResponse.success(
+        { assignments: formattedAssignments, leases },
+        "Assignments and leases fetched successfully"
+      )
     );
   } catch (error) {
     console.error("❌ Error fetching assignments:", error);
@@ -1163,9 +1184,25 @@ const getTenantPendingRequests = asyncHandler(async (req, res) => {
       }
     });
 
+    // 📄 Fetch lease agreement requests pending acceptance by this tenant
+    const pendingLeases = await LeaseAgreement.find({
+      tenant: tenantId,
+      status: "Pending Acceptance"
+    })
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .populate("owner", "fullName phone")
+      .populate("manager", "fullName phone")
+      .sort({ updatedAt: -1 })
+      .lean();
+
     return res.status(200).json(
       ApiResponse.success(
-        { all: pendingRequests, grouped: result },
+        {
+          all: pendingRequests,
+          grouped: result,
+          leaseRequests: pendingLeases
+        },
         "Tenant pending assignment requests fetched successfully"
       )
     );
