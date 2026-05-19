@@ -13,6 +13,7 @@ import { Owner } from "../../models/users/Owner.model.js";
 import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import Assignment from "../../models/Assignment.model.js";
 import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
+import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
 
 // 🧹 Helper: Remove empty string fields recursively
 const sanitizePayload = (obj) => {
@@ -1162,11 +1163,22 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         select: "fullName phone address rehotraID profilePhoto rentAmount conditions",
       }).lean();
 
+      let lease = null;
+      if (flat.usageType === "Lease") {
+        lease = await LeaseAgreement.findOne({
+          flat: flat._id,
+          status: { $in: ["Active", "Pending Acceptance"] },
+        }).populate({
+          path: "tenant",
+          select: "fullName phone address rehotraID profilePhoto rentAmount conditions",
+        }).lean();
+      }
+
       // ---------------- OCCUPIED FLATS ----------------
-      if (flat.tenant || assignment) {
-        const activeTenant = assignment?.tenant || flat.tenant;
-        const paymentMode = assignment?.conditions?.paymentMode || activeTenant?.conditions?.paymentMode || "Prepaid";
-        const assignmentStatus = assignment?.status || (flat.tenant ? "Active" : "Unknown");
+      if (flat.tenant || assignment || lease) {
+        const activeTenant = assignment?.tenant || lease?.tenant || flat.tenant;
+        const paymentMode = assignment?.conditions?.paymentMode || lease?.terms?.maintenancePaymentMode || activeTenant?.conditions?.paymentMode || "Prepaid";
+        const assignmentStatus = lease ? lease.status : (assignment?.status || (flat.tenant ? "Active" : "Unknown"));
 
         // ---------------------------------------------------------
         // ✅ FIX: Improved Status Calculation & Postpaid Handling
@@ -1278,10 +1290,10 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
-          tenantId: activeTenant._id || "",
-          assignmentId: assignment?._id || null, // 🆕 Assignment ID
+          tenantId: activeTenant?._id || "",
+          assignmentId: lease ? lease._id : (assignment?._id || null), // 🆕 Assignment ID / Lease ID
           assignmentStatus: assignmentStatus, // 🆕 Active | Pending Acceptance
-          name: activeTenant.fullName || "",
+          name: activeTenant?.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
           leaseAmount: flat.leaseAmount || 0,
@@ -1295,7 +1307,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
-          rentAmount: assignment?.rentAmount || activeTenant.rentAmount || flat.rent || "",
+          rentAmount: assignment?.rentAmount || activeTenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
           manager: flat.manager ? {
             managerId: flat.manager._id || "",
@@ -1558,8 +1570,17 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           status: "Active",
         }).select("_id rentAmount rentDueDay totalMembers conditions").lean();
 
-        // ✅ Use Assignment data instead of Tenant data
-        const paymentMode = activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "Prepaid";
+        let lease = null;
+        if (flat.usageType === "Lease") {
+          lease = await LeaseAgreement.findOne({
+            tenant: flat.tenant._id,
+            flat: flat._id,
+            status: "Active",
+          }).select("_id terms status").lean();
+        }
+
+        // ✅ Use Assignment or Lease data instead of Tenant data
+        const paymentMode = activeAssignment?.conditions?.paymentMode || lease?.terms?.maintenancePaymentMode || flat.tenant?.conditions?.paymentMode || "Prepaid";
 
 
         // ✅ FIX: Prioritize the OLDEST Pending/Partially Paid rent to show the immediate due date
@@ -1661,9 +1682,10 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
-          tenantId: flat.tenant._id || "",
-          assignmentId: activeAssignment?._id || null, // 🆕 Assignment ID
-          name: flat.tenant.fullName || "",
+          tenantId: flat.tenant?._id || "",
+          assignmentId: lease ? lease._id : (activeAssignment?._id || null), // 🆕 Assignment ID / Lease ID
+          assignmentStatus: lease ? lease.status : (activeAssignment ? "Active" : "Active"),
+          name: flat.tenant?.fullName || "",
           floor: flat.floorLabel || "",
           rent: flat.rent || "",
           leaseAmount: flat.leaseAmount || 0,
@@ -1677,8 +1699,8 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           dueDateIST: finalDueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: finalDueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
-          rentAmount: activeAssignment?.rentAmount || flat.tenant.rentAmount || flat.rent || "",
-          paymentMode: activeAssignment?.conditions?.paymentMode || flat.tenant?.conditions?.paymentMode || "",
+          rentAmount: activeAssignment?.rentAmount || flat.tenant?.rentAmount || flat.rent || "",
+          paymentMode: paymentMode,
         });
       }
 
