@@ -23,6 +23,7 @@ import { notifyNewTenantAdded, notifyAssignmentPending } from "../services/notif
 import { authService } from "../services/auth.service.js";
 import { makePeriod } from "./rent.controller.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
+import { LeaseAgreement } from "../lease/LeaseAgreement.model.js";
 import { LandSell } from "../models/landsell.model.js";
 import { createOrGetRehotraIdByPhone, normalizePhone } from "../utils/rehotraId.util.js";
 
@@ -2245,6 +2246,7 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
     let searchFlatId = flatId;
     let activeTenantId = null;
     let currentAssignmentStart = new Date(0);
+    let activeTenant = null;
 
     // ✅ Use Assignment primarily if provided
     if (assignmentId) {
@@ -2256,33 +2258,57 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       searchFlatId = assignment.flat;
       currentAssignmentStart = assignment.createdAt;
     } else {
-      // ✅ Fallback to Legacy Flow
-      const flat = await FlatModel.findById(flatId);
+      // ✅ Fallback to Legacy Flow (but check if flatId is actually an assignmentId)
+      let flat = await FlatModel.findById(flatId);
+      let assignment = null;
+
+      if (!flat) {
+        assignment = await Assignment.findById(flatId);
+        if (assignment) {
+          flat = await FlatModel.findById(assignment.flat);
+          searchFlatId = assignment.flat;
+          activeTenantId = assignment.tenant;
+          currentAssignmentStart = assignment.createdAt;
+        }
+      }
+
       if (!flat) {
         return res.status(404).json(ApiResponse.error("Flat not found"));
       }
-      activeTenantId = flat.tenant;
 
-      if (!activeTenantId) {
-        return res.status(200).json(
-          ApiResponse.success([], "No active tenant in this flat.")
-        );
+      if (flat.usageType === "Lease") {
+         return res.status(200).json(ApiResponse.success({
+            expenses: [],
+            targetPeriod: { label: "Lease Period", message: "Lease flats do not have rent expenses." },
+            showingNextMonth: false,
+            summary: { totalExpenses: 0, includedInRent: 0, excludedFromRent: 0, recurringCount: 0, oneTimeCount: 0, totalCount: 0, hiddenPaidExpenses: 0 }
+         }, "Lease flats do not have rent expenses."));
       }
 
-      const activeTenant = await Tenant.findById(activeTenantId)
-        .select("conditions.moveInDate conditions.paymentMode leaseStart createdAt")
-        .lean();
+      if (!assignment) {
+        activeTenantId = flat.tenant;
 
-      const oldestActiveRent = await Rent.findOne({
-        flat: flatId,
-        tenant: activeTenantId,
-        status: "Active"
-      })
-        .sort({ createdAt: 1 }) // Oldest first
-        .select("createdAt")
-        .lean();
+        if (!activeTenantId) {
+          return res.status(200).json(
+            ApiResponse.success([], "No active tenant in this flat.")
+          );
+        }
 
-      currentAssignmentStart = oldestActiveRent?.createdAt || activeTenant?.createdAt || new Date(0);
+        activeTenant = await Tenant.findById(activeTenantId)
+          .select("conditions.moveInDate conditions.paymentMode leaseStart createdAt")
+          .lean();
+
+        const oldestActiveRent = await Rent.findOne({
+          flat: flatId,
+          tenant: activeTenantId,
+          status: "Active"
+        })
+          .sort({ createdAt: 1 }) // Oldest first
+          .select("createdAt")
+          .lean();
+
+        currentAssignmentStart = oldestActiveRent?.createdAt || activeTenant?.createdAt || new Date(0);
+      }
     }
 
     // ✅ Filter expenses by CURRENT active tenant AND created during THIS assignment
@@ -2309,8 +2335,20 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       .populate("building", "buildingName buildingAddress")
       .sort({ createdAt: -1 });
 
-    // Already fetched, use the same rent for period calculations
-    const currentRent = latestActiveRent;
+    // Fetch the latest active rent for period calculations
+    const currentRentQuery = { status: "Active" };
+    if (assignmentId) {
+      currentRentQuery.assignment = assignmentId;
+    } else {
+      currentRentQuery.flat = searchFlatId;
+      currentRentQuery.tenant = activeTenantId;
+    }
+    const currentRent = await Rent.findOne(currentRentQuery).sort({ rentStartDate: -1 }).lean();
+
+    // If assignmentId path was used, activeTenant is still null — fetch it now
+    if (!activeTenant && activeTenantId) {
+      activeTenant = await Tenant.findById(activeTenantId).select("conditions.paymentMode").lean();
+    }
 
     // ✅ Determine target periods for expenses
     // Prepaid: single period (current or next if paid)
