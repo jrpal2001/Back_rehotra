@@ -13,6 +13,7 @@ import { Owner } from "../../models/users/Owner.model.js";
 import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import Assignment from "../../models/Assignment.model.js";
 import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
+import { leaseService } from "../../lease/lease.service.js";
 import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
 
 // 🧹 Helper: Remove empty string fields recursively
@@ -1287,6 +1288,19 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           ? formatDateCorrectlyIST(dueDateSource.rentDueDate)
           : null;
 
+        let leaseAmountPaymentStatus = null;
+        let maintenancePaymentStatus = null;
+
+        if (lease) {
+          leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
+          try {
+            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+            maintenancePaymentStatus = maintObj?.status || "Pending";
+          } catch (error) {
+            maintenancePaymentStatus = "Error";
+          }
+        }
+
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
@@ -1300,6 +1314,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
           usageType: flat.usageType || "Rent",
           isLease: flat.usageType === "Lease",
+          maintenanceIncluded: lease?.terms?.maintenanceIncluded || false,
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
@@ -1307,6 +1322,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
+          leaseAmountPaymentStatus,
+          maintenancePaymentStatus,
           rentAmount: assignment?.rentAmount || activeTenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
           manager: flat.manager ? {
@@ -1679,6 +1696,19 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
         }
 
 
+        let leaseAmountPaymentStatus = null;
+        let maintenancePaymentStatus = null;
+
+        if (lease) {
+          leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
+          try {
+            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+            maintenancePaymentStatus = maintObj?.status || "Pending";
+          } catch (error) {
+            maintenancePaymentStatus = "Error";
+          }
+        }
+
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
@@ -1692,6 +1722,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
           usageType: flat.usageType || "Rent",
           isLease: flat.usageType === "Lease",
+          maintenanceIncluded: lease?.terms?.maintenanceIncluded || false,
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
           dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
@@ -1699,6 +1730,8 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           dueDateIST: finalDueDateISTMoment?.format("YYYY-MM-DD") || null,
           dueDateFormatted: finalDueDateISTMoment?.format("D MMM YYYY") || null,
           paymentStatus: paymentStatus,
+          leaseAmountPaymentStatus,
+          maintenancePaymentStatus,
           rentAmount: activeAssignment?.rentAmount || flat.tenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
         });

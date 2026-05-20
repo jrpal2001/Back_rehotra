@@ -36,7 +36,8 @@ const maintenancePaymentSchema = new Schema(
     lateFeeAmount: { type: Number, default: 0 }, // calculated late fee (only for maintenanceAmount)
     expensesTotal: { type: Number, default: 0 }, // sum of all merged LeaseExpenses for this period
     previousBalance: { type: Number, default: 0 }, // unpaid balance carried over from prior month
-    totalPayable: { type: Number, required: true }, // maintenanceAmount + lateFeeAmount + expensesTotal + previousBalance
+    discountAmount: { type: Number, default: 0, min: 0 }, // Manual discount applied by Owner/Manager
+    totalPayable: { type: Number, required: true }, // maintenanceAmount + lateFeeAmount + expensesTotal + previousBalance - discountAmount
     totalPaid: { type: Number, default: 0 },
     remainingBalance: { type: Number, default: 0 },
 
@@ -79,8 +80,9 @@ maintenancePaymentSchema.index({ dueDate: 1, status: 1 });
 
 // 🧠 Pre-save: auto-calculate totalPayable, remainingBalance and status
 maintenancePaymentSchema.pre("save", function (next) {
-  // totalPayable = maintenanceAmount + lateFeeAmount (on maintenance only) + expensesTotal + previousBalance
-  this.totalPayable = (this.maintenanceAmount || 0) + (this.lateFeeAmount || 0) + (this.expensesTotal || 0) + (this.previousBalance || 0);
+  // totalPayable = maintenanceAmount + lateFeeAmount + expensesTotal + previousBalance - discountAmount
+  const rawTotal = (this.maintenanceAmount || 0) + (this.lateFeeAmount || 0) + (this.expensesTotal || 0) + (this.previousBalance || 0) - (this.discountAmount || 0);
+  this.totalPayable = Math.max(0, rawTotal);
   this.remainingBalance = Math.max(0, this.totalPayable - (this.totalPaid || 0));
 
   if (this.totalPaid >= this.totalPayable && this.totalPayable > 0) {

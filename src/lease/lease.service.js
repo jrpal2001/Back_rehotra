@@ -10,6 +10,8 @@
 import ApiError from "../utils/ApiError.js";
 import { leaseRepository } from "./lease.repository.js";
 import { CLOSED_LEASE_STATUSES } from "./LeaseAgreement.model.js";
+import MaintenancePayment from "./LeasePayment.model.js";
+import LeaseExpense from "./LeaseExpense.model.js";
 import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 import moment from "moment-timezone";
 import { flatRepository } from "./lease.repository.js";
@@ -34,6 +36,33 @@ const toStrId = (value) => {
 };
 
 const isSameId = (left, right) => toStrId(left) && toStrId(left) === toStrId(right);
+
+const cleanFlatDetails = (flat) => {
+  if (!flat) return null;
+  const f = typeof flat.toObject === "function" ? flat.toObject() : flat;
+  return {
+    _id: f._id,
+    building: f.building,
+    owner: f.owner,
+    manager: f.manager,
+    tenant: f.tenant,
+    floorNumber: f.floorNumber,
+    flatNumber: f.flatNumber,
+    flatType: f.flatType,
+    layoutDetails: f.layoutDetails,
+    areaInSqFt: f.areaInSqFt,
+    isAvailable: f.isAvailable,
+    usageType: f.usageType,
+    rent: f.rent,
+    securityDeposit: f.securityDeposit,
+    maintenanceCharges: f.maintenanceCharges,
+    leaseAmount: f.leaseAmount,
+    leaseMaintenanceAmount: f.leaseMaintenanceAmount,
+    petsAllowed: f.petsAllowed,
+    membersAllowed: f.membersAllowed,
+    floorLabel: f.floorLabel,
+  };
+};
 
 const ensureOwnerOrManagerAccess = async ({ flat, user, roleKey }) => {
   if (!flat) throw new ApiError(404, "Flat not found.");
@@ -690,8 +719,316 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
 };
 
 /**
- * 📊 Get full financial summary for a lease
+ * 🎯 Apply Discount on a Maintenance Payment
+ * Mirrors the rent applyDiscount logic, including cascade to subsequent installments.
  */
+const applyMaintenanceDiscount = async ({ paymentId, user, userType, body }) => {
+  const roleKey = String(userType || user?.role || "").toLowerCase();
+  const { discountAmount, remarks } = body;
+
+  const parsedDiscount = Number(discountAmount);
+  if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
+    throw new ApiError(400, "discountAmount must be a valid non-negative number.");
+  }
+
+  const payment = await leaseRepository.findMaintenancePaymentById(paymentId);
+  if (!payment) throw new ApiError(404, "Maintenance payment not found.");
+
+  const lease = await leaseRepository.findLeaseById(payment.leaseAgreement);
+  if (!lease) throw new ApiError(404, "Lease agreement not found.");
+
+  if (CLOSED_LEASE_STATUSES.includes(lease.status)) {
+    throw new ApiError(400, "Cannot apply discount on a completed or terminated lease.");
+  }
+
+  // Auth check
+  const flat = await leaseRepository.findFlatById(lease.flat);
+  await ensureOwnerOrManagerAccess({ flat, user, roleKey });
+
+  // Validate discount does not exceed gross charge (before discount)
+  const grossPayable =
+    (payment.maintenanceAmount || 0) +
+    (payment.lateFeeAmount || 0) +
+    (payment.expensesTotal || 0) +
+    (payment.previousBalance || 0);
+
+  if (parsedDiscount > grossPayable) {
+    throw new ApiError(400, "discountAmount cannot exceed total charge before discount.");
+  }
+
+  // Apply discount
+  payment.discountAmount = parsedDiscount;
+  if (typeof remarks === "string" && remarks.trim()) {
+    payment.paymentNote = remarks.trim();
+  }
+
+  // pre-save hook auto-recalculates totalPayable, remainingBalance, status
+  await leaseRepository.saveMaintenancePayment(payment);
+
+  // CASCADE: Recalculate previousBalance on all subsequent installments
+  const subsequentPayments = await MaintenancePayment.find({
+    leaseAgreement: payment.leaseAgreement,
+    installmentNumber: { $gt: payment.installmentNumber },
+  }).sort({ installmentNumber: 1 });
+
+  let prevRemaining = payment.remainingBalance || 0;
+  for (const future of subsequentPayments) {
+    const oldPrev = future.previousBalance || 0;
+    if (Math.abs(oldPrev - prevRemaining) > 0.01) {
+      future.previousBalance = prevRemaining;
+      // pre-save hook handles totalPayable/remainingBalance/status
+      await future.save();
+      console.log(`🔄 [Discount Cascade] Installment #${future.installmentNumber}: previousBalance ${oldPrev} → ${prevRemaining}`);
+    }
+    prevRemaining = future.remainingBalance || 0;
+  }
+
+  return payment;
+};
+
+/**
+ * 📅 Get Current Maintenance — mirrors getCurrentRent response shape
+ * If maintenanceIncluded: true  → returns current month's MaintenancePayment installment
+ * If maintenanceIncluded: false → returns only expenses for the current month (amounts zeroed)
+ */
+const getCurrentMaintenance = async ({ leaseId }) => {
+  const lease = await leaseRepository.findLeaseByIdPopulated(leaseId);
+  if (!lease) throw new ApiError(404, "Lease agreement not found.");
+
+  if (CLOSED_LEASE_STATUSES.includes(lease.status)) {
+    throw new ApiError(400, "Lease is completed or terminated.");
+  }
+
+  const now = moment.tz(IST);
+  const currentMonth = now.format("MMM"); // "May"
+  const currentYear = now.year();
+  const currentMonthFull = now.format("MMMM"); // "May" → we'll use short for matching
+
+  const maintenanceIncluded = lease.terms?.maintenanceIncluded === true;
+  const paymentMode = lease.terms?.maintenancePaymentMode || "Prepaid";
+
+  // -----------------------------------------------
+  // Fetch current month's expenses for this lease
+  // -----------------------------------------------
+  const currentExpenses = await LeaseExpense.find({
+    leaseAgreement: lease._id,
+    $or: [
+      { addEveryMonth: true },
+      {
+        expenseDate: {
+          $gte: now.clone().startOf("month").toDate(),
+          $lte: now.clone().endOf("month").toDate(),
+        },
+      },
+    ],
+  })
+    .select("serviceType amount expenseDate addEveryMonth remark status")
+    .lean();
+
+  const expensesTotal = currentExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+
+  // -----------------------------------------------
+  // CASE A: maintenanceIncluded = true → find installment
+  // -----------------------------------------------
+  if (maintenanceIncluded) {
+    // Find installment for current month (or oldest unpaid if postpaid logic)
+    let payment = null;
+
+    if (paymentMode === "Postpaid") {
+      // Show oldest pending/partially paid whose period has ended
+      payment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        status: { $in: ["Pending", "Partially Paid", "Overdue"] },
+        dueDate: { $lte: now.toDate() },
+      }).sort({ installmentNumber: 1 });
+    }
+
+    if (!payment) {
+      // Prepaid or fallback: find the installment matching current month/year
+      payment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        month: currentMonth,
+        year: currentYear,
+      });
+    }
+
+    if (!payment) {
+      // Absolute fallback: find the next upcoming pending installment
+      payment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        status: { $in: ["Pending", "Partially Paid"] },
+      }).sort({ installmentNumber: 1 });
+    }
+
+    if (!payment) {
+      // No installments at all
+      return buildEmptyResponse(lease, currentExpenses, expensesTotal);
+    }
+
+    // Find previous installment for previousBalance context
+    let previousBalance = 0;
+    if (payment.installmentNumber > 1) {
+      const prevPayment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        installmentNumber: payment.installmentNumber - 1,
+      }).select("remainingBalance").lean();
+      if (prevPayment) {
+        previousBalance = prevPayment.remainingBalance || 0;
+      }
+    }
+
+    // IST date formatting
+    const dueDateIST = moment.tz(payment.dueDate, IST);
+    const leaseStartIST = moment.tz(lease.leaseStartDate, IST);
+    const leaseEndIST = moment.tz(lease.leaseEndDate, IST);
+
+    // Check Overdue status dynamically
+    let paymentStatus = payment.status;
+    if (paymentStatus === "Pending" && now.isAfter(dueDateIST.clone().endOf("day"))) {
+      paymentStatus = "Overdue";
+    }
+
+    // Build getCurrentRent-shaped response
+    const cleanedFlat = cleanFlatDetails(lease.flat);
+    const responseData = {
+      _id: payment._id,
+      leaseAgreement: lease._id,
+
+      // Period info
+      month: payment.month || currentMonth,
+      year: payment.year || currentYear,
+      periodLabel: payment.periodLabel || `${currentMonth} ${currentYear}`,
+      installmentNumber: payment.installmentNumber,
+
+      // Original fields
+      maintenanceAmount: payment.maintenanceAmount || 0,
+      lateFeeAmount: payment.lateFeeAmount || 0,
+      expensesTotal: payment.expensesTotal || 0,
+      previousBalance: payment.previousBalance || 0,
+      discountAmount: payment.discountAmount || 0,
+      totalPayable: payment.totalPayable || 0,
+      totalPaid: payment.totalPaid || 0,
+      remainingBalance: payment.remainingBalance || 0,
+
+      // Status & tracking
+      status: paymentStatus,
+      paymentDate: payment.paymentDate || null,
+      paymentMode: payment.paymentMode || null,
+      transactionId: payment.transactionId || null,
+      delayDays: payment.delayDays || 0,
+      lateFeeApplied: payment.lateFeeApplied || false,
+
+      // Dates
+      leaseStartDate: lease.leaseStartDate,
+      leaseEndDate: lease.leaseEndDate,
+      dueDate: payment.dueDate,
+
+      // IST formatted dates
+      leaseStartDateIST: leaseStartIST.format("YYYY-MM-DD"),
+      leaseEndDateIST: leaseEndIST.format("YYYY-MM-DD"),
+      dueDateIST: dueDateIST.format("YYYY-MM-DD"),
+      leaseStartDateFormatted: leaseStartIST.format("D MMM YYYY"),
+      leaseEndDateFormatted: leaseEndIST.format("D MMM YYYY"),
+      dueDateFormatted: dueDateIST.format("D MMM YYYY"),
+
+      // Expenses
+      currentExpenses: currentExpenses,
+      nextMonthExpenses: [],
+      displayExpenses: currentExpenses,
+
+      // Lease-specific
+      isLeaseSystem: true,
+      maintenanceIncluded: true,
+      maintenancePaymentMode: paymentMode,
+
+      paymentStatusMessage: "Current maintenance installment.",
+
+      // Denormalized
+      flatNumber: cleanedFlat?.flatNumber || null,
+      buildingName: cleanedFlat?.building?.buildingName || null,
+      managerInfo: lease.manager ? {
+        id: lease.manager._id,
+        name: lease.manager.fullName,
+        phone: lease.manager.phone,
+        rehotraID: lease.manager.rehotraID,
+      } : null,
+    };
+
+    return responseData;
+  }
+
+  // -----------------------------------------------
+  // CASE B: maintenanceIncluded = false → expenses only
+  // -----------------------------------------------
+  return buildEmptyResponse(lease, currentExpenses, expensesTotal);
+};
+
+/**
+ * Helper: Build a zero-charge response (no maintenance) with only expenses
+ */
+const buildEmptyResponse = (lease, currentExpenses, expensesTotal) => {
+  const now = moment.tz(IST);
+  const leaseStartIST = moment.tz(lease.leaseStartDate, IST);
+  const leaseEndIST = moment.tz(lease.leaseEndDate, IST);
+  const cleanedFlat = cleanFlatDetails(lease.flat);
+
+  return {
+    _id: null,
+    leaseAgreement: lease._id,
+
+    month: now.format("MMM"),
+    year: now.year(),
+    periodLabel: `${now.format("MMM")} ${now.year()}`,
+    installmentNumber: null,
+
+    maintenanceAmount: 0,
+    lateFeeAmount: 0,
+    expensesTotal: expensesTotal,
+    previousBalance: 0,
+    discountAmount: 0,
+    totalPayable: expensesTotal,
+    totalPaid: 0,
+    remainingBalance: expensesTotal,
+
+    status: expensesTotal > 0 ? "Pending" : "Paid",
+    paymentDate: null,
+    paymentMode: null,
+    transactionId: null,
+    delayDays: 0,
+    lateFeeApplied: false,
+
+    leaseStartDate: lease.leaseStartDate,
+    leaseEndDate: lease.leaseEndDate,
+    dueDate: null,
+
+    leaseStartDateIST: leaseStartIST.format("YYYY-MM-DD"),
+    leaseEndDateIST: leaseEndIST.format("YYYY-MM-DD"),
+    dueDateIST: null,
+    leaseStartDateFormatted: leaseStartIST.format("D MMM YYYY"),
+    leaseEndDateFormatted: leaseEndIST.format("D MMM YYYY"),
+    dueDateFormatted: null,
+
+    currentExpenses: currentExpenses,
+    nextMonthExpenses: [],
+    displayExpenses: currentExpenses,
+
+    isLeaseSystem: true,
+    maintenanceIncluded: false,
+    maintenancePaymentMode: lease.terms?.maintenancePaymentMode || "Postpaid",
+
+    paymentStatusMessage: "No maintenance charges. Showing only expenses.",
+
+    flatNumber: cleanedFlat?.flatNumber || null,
+    buildingName: cleanedFlat?.building?.buildingName || null,
+    managerInfo: lease.manager ? {
+      id: lease.manager._id,
+      name: lease.manager.fullName,
+      phone: lease.manager.phone,
+      rehotraID: lease.manager.rehotraID,
+    } : null,
+  };
+};
+
 const getPaymentSummary = async ({ leaseId }) => {
   const lease = await leaseRepository.findLeaseById(leaseId);
   if (!lease) throw new ApiError(404, "Lease agreement not found.");
@@ -880,6 +1217,8 @@ export const leaseService = {
   // Maintenance (scheduled)
   getMaintenancePayments,
   processMaintenancePayment,
+  applyMaintenanceDiscount,
+  getCurrentMaintenance,
   // Summary
   getPaymentSummary,
   acceptLease,

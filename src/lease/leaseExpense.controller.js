@@ -42,11 +42,11 @@ const ensureActiveLeaseAccess = async (leaseId, user, roleKey) => {
 /**
  * POST /lease/expense/add
  * Add a new expense to a lease.
- * Body: { leaseId, serviceType, amount, remark, addEveryMonth }
+ * Body: { leaseId, serviceType, amount, remark, addEveryMonth, expenseDate }
  */
 export const addLeaseExpense = asyncHandler(async (req, res) => {
   const roleKey = String(req.userType || req.user?.role || "").toLowerCase();
-  const { leaseId, serviceType, amount, remark, addEveryMonth = false } = req.body;
+  const { leaseId, serviceType, amount, remark, addEveryMonth = false, expenseDate } = req.body;
 
   if (!leaseId) throw new ApiError(400, "leaseId is required.");
   if (!serviceType) throw new ApiError(400, "serviceType is required.");
@@ -55,6 +55,33 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
   const lease = await ensureActiveLeaseAccess(leaseId, req.user, roleKey);
   const now = moment.tz(IST);
   const startDay = moment.tz(lease.leaseStartDate, IST).date();
+
+  // -----------------------------------------------
+  // Parse expenseDate (supports ISO, YYYY-MM-DD, DD-MM-YYYY)
+  // -----------------------------------------------
+  let parsedDate = now.clone();
+  if (expenseDate) {
+    let validDate = moment.tz(expenseDate, IST);
+
+    // If invalid, try DD-MM-YYYY
+    if (!validDate.isValid()) {
+      const parts = String(expenseDate).split(/[-/]/);
+      if (parts.length === 3) {
+        const day = parseInt(parts[0], 10);
+        const month = parseInt(parts[1], 10) - 1;
+        const year = parseInt(parts[2], 10);
+        validDate = moment.tz(new Date(year, month, day), IST);
+      }
+    }
+
+    if (!validDate.isValid()) {
+      throw new ApiError(400, "Invalid expenseDate format. Use YYYY-MM-DD or DD-MM-YYYY.");
+    }
+    parsedDate = validDate;
+  }
+
+  const expenseMonth = parsedDate.format("MMM");
+  const expenseYear = parsedDate.year();
 
   // Create the expense record
   const expense = await LeaseExpense.create({
@@ -67,23 +94,20 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
     amount,
     remark: remark || "",
     addEveryMonth: !!addEveryMonth,
-    // Recurring day follows the lease start date's day-of-month
     recurringDay: addEveryMonth ? startDay : null,
-    month: now.format("MMM"),
-    year: now.year(),
-    expenseDate: now.toDate(),
+    month: expenseMonth,
+    year: expenseYear,
+    expenseDate: parsedDate.toDate(),
     status: lease.terms?.maintenanceIncluded ? "Merged" : "Pending",
     createdBy: roleKey === "owner" ? "Owner" : "Manager",
   });
 
-  // If maintenanceIncluded: true → merge into current month's MaintenancePayment
+  // If maintenanceIncluded: true → merge into the target month's MaintenancePayment
   if (lease.terms?.maintenanceIncluded) {
-    const startOfMonth = now.clone().startOf("month").toDate();
-    const endOfMonth = now.clone().endOf("month").toDate();
-
     const maintenancePayment = await MaintenancePayment.findOne({
       leaseAgreement: lease._id,
-      dueDate: { $gte: startOfMonth, $lte: endOfMonth },
+      month: expenseMonth,
+      year: expenseYear,
       status: { $nin: ["Paid", "Late Paid"] },
     });
 
@@ -186,6 +210,23 @@ export const deleteLeaseExpense = asyncHandler(async (req, res) => {
       mp.expenses = mp.expenses.filter((id) => id.toString() !== expense._id.toString());
       mp.expensesTotal = Math.max(0, (mp.expensesTotal || 0) - expense.amount);
       await mp.save();
+
+      // CASCADE: Recalculate previousBalance on all subsequent installments
+      const subsequentPayments = await MaintenancePayment.find({
+        leaseAgreement: mp.leaseAgreement,
+        installmentNumber: { $gt: mp.installmentNumber },
+      }).sort({ installmentNumber: 1 });
+
+      let prevRemaining = mp.remainingBalance || 0;
+      for (const future of subsequentPayments) {
+        const oldPrev = future.previousBalance || 0;
+        if (Math.abs(oldPrev - prevRemaining) > 0.01) {
+          future.previousBalance = prevRemaining;
+          await future.save();
+          console.log(`🔄 [Expense Delete Cascade] Installment #${future.installmentNumber}: previousBalance ${oldPrev} → ${prevRemaining}`);
+        }
+        prevRemaining = future.remainingBalance || 0;
+      }
     }
   }
 

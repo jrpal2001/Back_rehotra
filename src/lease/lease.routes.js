@@ -21,6 +21,8 @@ import {
   getLeaseAmountPayments,
   getMaintenancePayments,
   processMaintenancePayment,
+  applyMaintenanceDiscount,
+  getCurrentMaintenance,
   getLeasePaymentSummary,
   createLeaseFlat,
   updateLeaseAgreementDocument
@@ -92,6 +94,12 @@ router.get("/:id/maintenance-payments", getMaintenancePayments);
 
 // Process a maintenance payment
 router.post("/maintenance/:paymentId/process", processMaintenancePayment);
+
+// Apply or remove discount on a maintenance installment
+router.post("/maintenance/:paymentId/apply-discount", applyMaintenanceDiscount);
+
+// Get current month's maintenance (mirrors getCurrentRent response)
+router.get("/:id/current-maintenance", getCurrentMaintenance);
 
 // =============================================
 //  SUMMARY

@@ -346,6 +346,41 @@ export const processMaintenancePayment = asyncHandler(async (req, res) => {
   );
 });
 
+/**
+ * 🎯 POST /lease/maintenance/:paymentId/apply-discount
+ * Apply or remove a discount on a specific maintenance installment.
+ */
+export const applyMaintenanceDiscount = asyncHandler(async (req, res) => {
+  const payment = await leaseService.applyMaintenanceDiscount({
+    paymentId: req.params.paymentId,
+    user: req.user,
+    userType: req.userType,
+    body: req.body,
+  });
+
+  const message = (Number(req.body.discountAmount) || 0) === 0
+    ? "Discount removed successfully."
+    : "Discount applied successfully.";
+
+  return res.status(200).json(
+    ApiResponse.success(payment, message)
+  );
+});
+
+/**
+ * 📅 GET /lease/:id/current-maintenance
+ * Get current month's maintenance payment (mirrors getCurrentRent response shape).
+ */
+export const getCurrentMaintenance = asyncHandler(async (req, res) => {
+  const data = await leaseService.getCurrentMaintenance({
+    leaseId: req.params.id,
+  });
+
+  return res.status(200).json(
+    ApiResponse.success(data, "Current maintenance fetched successfully.")
+  );
+});
+
 // =============================================
 //  SUMMARY
 // =============================================
