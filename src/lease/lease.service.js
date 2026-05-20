@@ -101,14 +101,14 @@ const generateMaintenanceSchedule = (lease) => {
 
   const addMonths = 1; // Always monthly
   const installments = [];
-  
+
   let currentPeriodStart = start.clone();
   let num = 1;
 
   // Generate until we reach the lease end date
   while (currentPeriodStart.isBefore(end)) {
     let cycleDueDate = currentPeriodStart.clone();
-    
+
     // Adjust due date for Postpaid (paid at the start of the NEXT cycle)
     if (paymentMode === "Postpaid") {
       cycleDueDate.add(addMonths, "months");
@@ -138,7 +138,7 @@ const generateMaintenanceSchedule = (lease) => {
 
     num++;
     currentPeriodStart.add(addMonths, "months");
-    
+
     // Safety cap just in case of unbounded dates (e.g., 20 years = 240 months max)
     if (num > 240) break;
   }
@@ -827,6 +827,8 @@ const getCurrentMaintenance = async ({ leaseId }) => {
 
   const expensesTotal = currentExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
 
+
+
   // -----------------------------------------------
   // CASE A: maintenanceIncluded = true → find installment
   // -----------------------------------------------
@@ -862,7 +864,7 @@ const getCurrentMaintenance = async ({ leaseId }) => {
 
     if (!payment) {
       // No installments at all
-      return buildEmptyResponse(lease, currentExpenses, expensesTotal);
+      return buildEmptyResponse(lease, currentExpenses, expensesTotal, currentExpenses);
     }
 
     // Find previous installment for previousBalance context
@@ -887,6 +889,12 @@ const getCurrentMaintenance = async ({ leaseId }) => {
     if (paymentStatus === "Pending" && now.isAfter(dueDateIST.clone().endOf("day"))) {
       paymentStatus = "Overdue";
     }
+
+    // Fetch only the expenses linked to this specific installment
+    const installmentExpenses = await LeaseExpense.find({
+      leaseAgreement: lease._id,
+      linkedMaintenancePayment: payment._id
+    }).lean();
 
     // Build getCurrentRent-shaped response
     const cleanedFlat = cleanFlatDetails(lease.flat);
@@ -932,9 +940,8 @@ const getCurrentMaintenance = async ({ leaseId }) => {
       dueDateFormatted: dueDateIST.format("D MMM YYYY"),
 
       // Expenses
-      currentExpenses: currentExpenses,
+      currentExpenses: installmentExpenses,
       nextMonthExpenses: [],
-      displayExpenses: currentExpenses,
 
       // Lease-specific
       isLeaseSystem: true,
@@ -960,13 +967,13 @@ const getCurrentMaintenance = async ({ leaseId }) => {
   // -----------------------------------------------
   // CASE B: maintenanceIncluded = false → expenses only
   // -----------------------------------------------
-  return buildEmptyResponse(lease, currentExpenses, expensesTotal);
+  return buildEmptyResponse(lease, currentExpenses, expensesTotal, currentExpenses);
 };
 
 /**
  * Helper: Build a zero-charge response (no maintenance) with only expenses
  */
-const buildEmptyResponse = (lease, currentExpenses, expensesTotal) => {
+const buildEmptyResponse = (lease, currentExpenses, expensesTotal, expenses = []) => {
   const now = moment.tz(IST);
   const leaseStartIST = moment.tz(lease.leaseStartDate, IST);
   const leaseEndIST = moment.tz(lease.leaseEndDate, IST);
@@ -1010,7 +1017,6 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal) => {
 
     currentExpenses: currentExpenses,
     nextMonthExpenses: [],
-    displayExpenses: currentExpenses,
 
     isLeaseSystem: true,
     maintenanceIncluded: false,
