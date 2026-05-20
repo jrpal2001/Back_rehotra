@@ -3294,6 +3294,8 @@ const getVacantFlats = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
+    const type = String(req.query.type || req.query.usageType || "").toLowerCase();
+
     let flatFilter = {
       building: buildingId,
       isAvailable: true, // ✅ Exclude flats with Pending Acceptance assignments
@@ -3302,6 +3304,12 @@ const getVacantFlats = asyncHandler(async (req, res) => {
         { tenant: { $exists: false } }
       ]
     };
+
+    if (type === "lease") {
+      flatFilter.usageType = "Lease";
+    } else if (type === "rent") {
+      flatFilter.usageType = "Rent";
+    }
 
     // If Manager, filter only assigned flats for this building
     if (user.role === "Manager") {
@@ -3351,7 +3359,7 @@ const getVacantFlats = asyncHandler(async (req, res) => {
     }
 
     const vacantFlats = await FlatModel.find(flatFilter)
-      .select("_id flatNumber floorNumber floorLabel flatType isAvailable rent securityDeposit rentNegotiable maintenanceCharges")
+      .select("_id flatNumber floorNumber floorLabel flatType isAvailable rent securityDeposit rentNegotiable maintenanceCharges leaseAmount leaseMaintenanceAmount usageType")
       .sort({ floorNumber: 1, flatNumber: 1 });
 
     // Group by floor
@@ -3366,10 +3374,13 @@ const getVacantFlats = asyncHandler(async (req, res) => {
             flatNumber: f.flatNumber,
             flatType: f.flatType,
             isAvailable: f.isAvailable,
+            usageType: f.usageType || "Rent",
             rent: f.rent,
             securityDeposit: f.securityDeposit,
             rentNegotiable: f.rentNegotiable || false,
             maintenanceCharges: f.maintenanceCharges || 0,
+            leaseAmount: f.leaseAmount || 0,
+            leaseMaintenanceAmount: f.leaseMaintenanceAmount || 0,
           })),
       };
     }).filter(floor => floor.flats.length > 0); // Only show floors with vacant flats

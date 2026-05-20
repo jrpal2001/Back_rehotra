@@ -138,17 +138,87 @@ export const getLeaseExpenses = asyncHandler(async (req, res) => {
   const { id: leaseId } = req.params;
   const { month, year, status } = req.query;
 
-  const filter = { leaseAgreement: leaseId };
-  if (month) filter.month = month;
-  if (year) filter.year = Number(year);
+  const SHORT_MONTHS = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+  const FULL_MONTHS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+
+  // Parse month: accept number (1-12) or name ("May", "Jun", "June", etc.)
+  let shortMonth = null;
+  let fullMonth = null;
+  if (month) {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      shortMonth = SHORT_MONTHS[monthNum - 1];
+      fullMonth = FULL_MONTHS[monthNum - 1];
+    } else {
+      // Try matching as short name first, then full name
+      const idx = SHORT_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
+      if (idx !== -1) {
+        shortMonth = SHORT_MONTHS[idx];
+        fullMonth = FULL_MONTHS[idx];
+      } else {
+        const idx2 = FULL_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
+        if (idx2 !== -1) {
+          shortMonth = SHORT_MONTHS[idx2];
+          fullMonth = FULL_MONTHS[idx2];
+        } else {
+          // Fallback: use as-is
+          shortMonth = month;
+          fullMonth = month;
+        }
+      }
+    }
+  }
+
+  const yearNum = year ? Number(year) : null;
+
+  let filter = { leaseAgreement: leaseId };
+
+  if (shortMonth && yearNum) {
+    // Fetch expenses for the target month (short or full name) OR recurring expenses
+    filter.$or = [
+      { month: { $in: [shortMonth, fullMonth] }, year: yearNum },
+      { addEveryMonth: true },
+    ];
+  } else if (shortMonth) {
+    filter.$or = [
+      { month: { $in: [shortMonth, fullMonth] } },
+      { addEveryMonth: true },
+    ];
+  } else if (yearNum) {
+    filter.$or = [
+      { year: yearNum },
+      { addEveryMonth: true },
+    ];
+  }
+
   if (status) filter.status = status;
 
   const expenses = await LeaseExpense.find(filter).sort({ expenseDate: -1 }).lean();
 
-  const total = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+  const totalExpenses = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+  const totalPaid = expenses
+    .filter(e => e.status === "Paid")
+    .reduce((sum, e) => sum + (e.amount || 0), 0);
+  const totalRemaining = expenses
+    .filter(e => e.status !== "Paid")
+    .reduce((sum, e) => sum + (e.amount || 0), 0);
 
   return res.status(200).json(
-    ApiResponse.success({ expenses, total }, "Expenses fetched successfully.")
+    ApiResponse.success(
+      {
+        expenses,
+        total: totalExpenses,
+        totalPaid,
+        totalRemaining,
+      },
+      "Expenses fetched successfully."
+    )
   );
 });
 
