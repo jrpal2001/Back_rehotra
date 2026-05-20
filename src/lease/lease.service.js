@@ -211,9 +211,24 @@ const createLease = async ({ user, userType, body }) => {
     isActiveTenant: false, // Remains false until acceptance
   });
 
-  // 11. Mark flat as reserved (double-booking protection)
+  // 11. Mark flat as reserved (double-booking protection) and update lease/terms details
   flat.isAvailable = false;
   flat.tolet = false;
+  flat.leaseAmount = leaseAmount || 0;
+  flat.leaseMaintenanceAmount = terms?.maintenanceCharges || 0;
+  if (terms?.parking) {
+    flat.parking = {
+      car: String(terms.parking.car ?? flat.parking?.car ?? "0"),
+      bike: String(terms.parking.bike ?? flat.parking?.bike ?? "0"),
+      auto: String(terms.parking.auto ?? flat.parking?.auto ?? "0"),
+    };
+  }
+  if (terms?.petsAllowed !== undefined) {
+    flat.petsAllowed = terms.petsAllowed;
+  }
+  if (terms?.totalMembers !== undefined) {
+    flat.membersAllowed = Number(terms.totalMembers);
+  }
   await flat.save();
 
   // 12. Send notification to tenant
@@ -262,10 +277,25 @@ const acceptLease = async ({ leaseId, user }) => {
   // 3. Activate tenant
   await leaseRepository.updateTenantProfile(lease.tenant, { isActiveTenant: true });
 
-  // 4. Update flat confirmed occupant
+  // 4. Update flat confirmed occupant and sync lease details
   const flat = await leaseRepository.findFlatById(lease.flat);
   if (flat) {
     flat.tenant = lease.tenant;
+    flat.leaseAmount = lease.leaseAmount || 0;
+    flat.leaseMaintenanceAmount = lease.terms?.maintenanceCharges || 0;
+    if (lease.terms?.parking) {
+      flat.parking = {
+        car: String(lease.terms.parking.car ?? flat.parking?.car ?? "0"),
+        bike: String(lease.terms.parking.bike ?? flat.parking?.bike ?? "0"),
+        auto: String(lease.terms.parking.auto ?? flat.parking?.auto ?? "0"),
+      };
+    }
+    if (lease.terms?.petsAllowed !== undefined) {
+      flat.petsAllowed = lease.terms.petsAllowed;
+    }
+    if (lease.terms?.totalMembers !== undefined) {
+      flat.membersAllowed = Number(lease.terms.totalMembers);
+    }
     await flat.save();
   }
 
@@ -430,6 +460,27 @@ const updateLeaseTerms = async ({ leaseId, user, userType, body }) => {
   });
 
   await leaseRepository.saveLease(lease);
+
+  // Sync updated lease terms to flat
+  if (flat) {
+    flat.leaseAmount = lease.leaseAmount || 0;
+    flat.leaseMaintenanceAmount = lease.terms?.maintenanceCharges || 0;
+    if (lease.terms?.parking) {
+      flat.parking = {
+        car: String(lease.terms.parking.car ?? flat.parking?.car ?? "0"),
+        bike: String(lease.terms.parking.bike ?? flat.parking?.bike ?? "0"),
+        auto: String(lease.terms.parking.auto ?? flat.parking?.auto ?? "0"),
+      };
+    }
+    if (lease.terms?.petsAllowed !== undefined) {
+      flat.petsAllowed = lease.terms.petsAllowed;
+    }
+    if (lease.terms?.totalMembers !== undefined) {
+      flat.membersAllowed = Number(lease.terms.totalMembers);
+    }
+    await flat.save();
+  }
+
   return lease;
 };
 
