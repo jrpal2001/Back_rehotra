@@ -12,6 +12,8 @@ import { Tenant } from "../../models/users/Tenant.model.js";
 import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
 import Assignment from "../../models/Assignment.model.js";
+import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
+import { leaseService } from "../../lease/lease.service.js";
 import {
   calculatePaymentDeadline,
   isPaymentLate,
@@ -885,6 +887,14 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
       assignmentMap.set(a.flat.toString(), a);
     });
 
+    // 🆕 Fetch active LeaseAgreements for these flats
+    const leaseFlats = flats.filter(f => f.usageType === "Lease");
+    const activeLeases = leaseFlats.length
+      ? await LeaseAgreement.find({ flat: { $in: leaseFlats.map(f => f._id) }, status: "Active" }).lean()
+      : [];
+    const leaseMap = new Map();
+    activeLeases.forEach(l => leaseMap.set(l.flat.toString(), l));
+
     // ✅ Parse Month/Year properly for filtering
     let filterMonthName = null;
     let filterYear = null;
@@ -923,7 +933,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
 
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
-    const list = flats.map((flat) => {
+    const list = await Promise.all(flats.map(async (flat) => {
       const assignment = assignmentMap.get(flat._id.toString());
       const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
       const rentInfo = rentMap.get(flat.tenant?._id?.toString() || "");
@@ -985,6 +995,24 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           buildingName: "",
         };
 
+      let leaseAmountPaymentStatus = null;
+      let maintenancePaymentStatus = null;
+      let maintenanceIncluded = false;
+
+      if (flat.usageType === "Lease") {
+        const lease = leaseMap.get(flat._id.toString());
+        if (lease) {
+          maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
+          leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
+          try {
+            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+            maintenancePaymentStatus = maintObj?.status || "Pending";
+          } catch (error) {
+            maintenancePaymentStatus = "Error";
+          }
+        }
+      }
+
       return {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
@@ -993,6 +1021,9 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
         usageType: flat.usageType || "Rent",
         isLease: flat.usageType === "Lease",
+        maintenanceIncluded,
+        leaseAmountPaymentStatus,
+        maintenancePaymentStatus,
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         status: isOccupied ? "Occupied" : "Vacant",
         floorNumber: safe(flat.floorNumber, 0),
@@ -1001,7 +1032,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         tenant: tenantInfo,
         rent: rentDetails,  // ✅ Added rent details
       };
-    });
+    }));
 
     return res.status(200).json(
       ApiResponse.success(list, "Assigned flats fetched successfully", {
@@ -1148,14 +1179,40 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
       }
     });
 
+    // 🆕 Fetch active LeaseAgreements for these flats
+    const leaseFlats = flats.filter(f => f.usageType === "Lease");
+    const activeLeases = leaseFlats.length
+      ? await LeaseAgreement.find({ flat: { $in: leaseFlats.map(f => f._id) }, status: "Active" }).lean()
+      : [];
+    const leaseMap = new Map();
+    activeLeases.forEach(l => leaseMap.set(l.flat.toString(), l));
+
     const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
-    const list = flats.map((flat) => {
+    const list = await Promise.all(flats.map(async (flat) => {
       const assignment = assignmentMap.get(flat._id.toString());
       const rentInfo = rentMap.get(flat._id.toString());
       const floorMeta = flat.building?.floors?.find(
         (floor) => floor.floorNumber === flat.floorNumber
       );
+
+      let leaseAmountPaymentStatus = null;
+      let maintenancePaymentStatus = null;
+      let maintenanceIncluded = false;
+
+      if (flat.usageType === "Lease") {
+        const lease = leaseMap.get(flat._id.toString());
+        if (lease) {
+          maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
+          leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
+          try {
+            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+            maintenancePaymentStatus = maintObj?.status || "Pending";
+          } catch (error) {
+            maintenancePaymentStatus = "Error";
+          }
+        }
+      }
 
       return {
         flatId: flat._id,
@@ -1165,6 +1222,9 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
         usageType: flat.usageType || "Rent",
         isLease: flat.usageType === "Lease",
+        maintenanceIncluded,
+        leaseAmountPaymentStatus,
+        maintenancePaymentStatus,
         flatStatus: "Occupied",
         paymentMode: assignment?.conditions?.paymentMode || safe(flat.tenant?.conditions?.paymentMode, "Postpaid"), // ✅ Prepaid/Postpaid
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
@@ -1215,7 +1275,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         unassignedDate: null, // Occupied flats don't have unassigned date
         status: "Active"
       };
-    });
+    }));
 
     return res.status(200).json(
       ApiResponse.success(list, "Manager occupied flats fetched successfully", {
