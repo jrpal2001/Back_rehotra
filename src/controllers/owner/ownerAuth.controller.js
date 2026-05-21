@@ -2434,7 +2434,11 @@ const gettotalflats = asyncHandler(async (req, res) => {
           maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
           try {
-            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+            const maintObj = await leaseService.getCurrentMaintenance({
+              leaseId: lease._id,
+              month,
+              year
+            });
             maintenancePaymentStatus = maintObj?.status || "Pending";
           } catch (error) {
             maintenancePaymentStatus = "Error";
@@ -2630,7 +2634,11 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
           try {
-            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+            const maintObj = await leaseService.getCurrentMaintenance({
+              leaseId: lease._id,
+              month,
+              year
+            });
             maintenancePaymentStatus = maintObj?.status || "Pending";
           } catch (error) {
             maintenancePaymentStatus = "Error";

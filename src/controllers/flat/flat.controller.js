@@ -307,7 +307,7 @@ const updateFlat = asyncHandler(async (req, res) => {
           ? req.body.flatImage.filter(img => img && img.trim())
           : (req.body.flatImage ? [req.body.flatImage] : []);
         flatImage = [...keptImages, ...uploadedImages];
-        
+
         // Delete removed images
         const keptImagesSet = new Set(keptImages);
         for (const imgUrl of flat.flatImage || []) {
