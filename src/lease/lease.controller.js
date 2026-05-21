@@ -372,8 +372,11 @@ export const applyMaintenanceDiscount = asyncHandler(async (req, res) => {
  * Get current month's maintenance payment (mirrors getCurrentRent response shape).
  */
 export const getCurrentMaintenance = asyncHandler(async (req, res) => {
+  const { month, year } = req.query;
   const data = await leaseService.getCurrentMaintenance({
     leaseId: req.params.id,
+    month,
+    year,
   });
 
   return res.status(200).json(

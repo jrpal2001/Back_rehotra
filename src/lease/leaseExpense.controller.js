@@ -14,6 +14,7 @@ import moment from "moment-timezone";
 import { LeaseExpense } from "./LeaseExpense.model.js";
 import { MaintenancePayment } from "./LeasePayment.model.js";
 import { LeaseAgreement } from "./LeaseAgreement.model.js";
+import { LeaseExpensePayment } from "./LeaseExpensePayment.model.js";
 
 const IST = "Asia/Kolkata";
 
@@ -132,7 +133,7 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
 
 /**
  * GET /lease/:id/expenses
- * Get all expenses for a lease (supports ?month=May&year=2026 filters)
+ * Get all expenses for a lease (supports ?month=May&year=2026&status=pending|clear filters)
  */
 export const getLeaseExpenses = asyncHandler(async (req, res) => {
   const { id: leaseId } = req.params;
@@ -197,17 +198,26 @@ export const getLeaseExpenses = asyncHandler(async (req, res) => {
     ];
   }
 
-  if (status) filter.status = status;
+  // Status filter: "clear" → Paid, "pending" → Pending + Partially Paid
+  if (status) {
+    const statusLower = status.toLowerCase();
+    if (statusLower === "clear" || statusLower === "paid") {
+      filter.status = "Paid";
+    } else if (statusLower === "pending") {
+      filter.status = { $in: ["Pending", "Partially Paid"] };
+    } else {
+      filter.status = status;
+    }
+  }
 
   const expenses = await LeaseExpense.find(filter).sort({ expenseDate: -1 }).lean();
 
   const totalExpenses = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-  const totalPaid = expenses
-    .filter(e => e.status === "Paid")
-    .reduce((sum, e) => sum + (e.amount || 0), 0);
-  const totalRemaining = expenses
-    .filter(e => e.status !== "Paid")
-    .reduce((sum, e) => sum + (e.amount || 0), 0);
+  const totalPaid = expenses.reduce((sum, e) => sum + (e.amountPaid || 0), 0);
+  const totalRemaining = expenses.reduce((sum, e) => {
+    const remaining = (e.amount || 0) - (e.amountPaid || 0);
+    return sum + Math.max(0, remaining);
+  }, 0);
 
   return res.status(200).json(
     ApiResponse.success(
@@ -222,38 +232,123 @@ export const getLeaseExpenses = asyncHandler(async (req, res) => {
   );
 });
 
-// =============================================
-//  PAY A STANDALONE EXPENSE
-// =============================================
-
 /**
- * PATCH /lease/expense/:expenseId/pay
- * Mark a standalone expense (maintenanceIncluded: false) as Paid.
- * Body: { paymentMode, transactionId }
+ * POST /lease/:id/expenses/pay
+ * Pay a bulk amount toward standalone expenses (maintenanceIncluded: false).
+ * Distributes payment across unpaid expenses in FIFO order (oldest first).
+ * Body: { amount, paymentMode, transactionId, paymentNote }
  */
-export const payLeaseExpense = asyncHandler(async (req, res) => {
+export const payStandaloneExpenses = asyncHandler(async (req, res) => {
   const roleKey = String(req.userType || req.user?.role || "").toLowerCase();
-  const expense = await LeaseExpense.findById(req.params.expenseId);
-  if (!expense) throw new ApiError(404, "Expense not found.");
-  if (expense.status === "Paid") throw new ApiError(400, "Expense is already paid.");
-  if (expense.status === "Merged") {
-    throw new ApiError(400, "This expense is part of a maintenance bill. Pay via maintenance payment.");
-  }
+  const { id: leaseId } = req.params;
+  const { amount, paymentMode, transactionId, paymentNote } = req.body;
 
-  const { paymentMode, transactionId } = req.body;
+  if (!amount || amount <= 0) throw new ApiError(400, "Payment amount must be greater than 0.");
   if (!paymentMode) throw new ApiError(400, "paymentMode is required.");
 
-  // Verify access
-  await ensureActiveLeaseAccess(expense.leaseAgreement, req.user, roleKey);
+  // Verify lease exists and is active
+  const lease = await ensureActiveLeaseAccess(leaseId, req.user, roleKey);
 
-  expense.status = "Paid";
-  expense.paidDate = new Date();
-  expense.paymentMode = paymentMode;
-  expense.transactionId = transactionId || null;
-  await expense.save();
+  if (lease.terms?.maintenanceIncluded === true) {
+    throw new ApiError(400, "This lease uses maintenance billing. Use maintenance payment API instead.");
+  }
+
+  // Fetch all Pending and Partially Paid expenses, sorted by expenseDate ASC (FIFO)
+  const unpaidExpenses = await LeaseExpense.find({
+    leaseAgreement: leaseId,
+    status: { $in: ["Pending", "Partially Paid"] },
+  }).sort({ expenseDate: 1 });
+
+  if (unpaidExpenses.length === 0) {
+    throw new ApiError(400, "No pending expenses to pay.");
+  }
+
+  // Calculate total pending before payment
+  const totalExpensesBefore = unpaidExpenses.reduce((sum, e) => {
+    return sum + Math.max(0, (e.amount || 0) - (e.amountPaid || 0));
+  }, 0);
+
+  if (amount > totalExpensesBefore) {
+    throw new ApiError(400, `Payment amount (${amount}) exceeds total pending (${totalExpensesBefore}).`);
+  }
+
+  // Distribute payment across expenses (FIFO)
+  let remainingPayment = amount;
+  const distributions = [];
+  const updatedExpenses = [];
+
+  for (const expense of unpaidExpenses) {
+    if (remainingPayment <= 0) break;
+
+    const expenseRemaining = (expense.amount || 0) - (expense.amountPaid || 0);
+    if (expenseRemaining <= 0) continue;
+
+    const amountApplied = Math.min(remainingPayment, expenseRemaining);
+    expense.amountPaid = (expense.amountPaid || 0) + amountApplied;
+    remainingPayment -= amountApplied;
+
+    const fullyPaid = expense.amountPaid >= expense.amount;
+    if (fullyPaid) {
+      expense.status = "Paid";
+      expense.paidDate = new Date();
+      expense.paymentMode = paymentMode;
+      expense.transactionId = transactionId || null;
+    } else {
+      expense.status = "Partially Paid";
+    }
+
+    distributions.push({
+      expense: expense._id,
+      serviceType: expense.serviceType,
+      expenseAmount: expense.amount,
+      amountApplied,
+      expenseFullyPaid: fullyPaid,
+    });
+
+    updatedExpenses.push(expense);
+  }
+
+  // Save all updated expenses
+  await Promise.all(updatedExpenses.map(e => e.save()));
+
+  // Calculate total pending after payment
+  const totalExpensesAfter = totalExpensesBefore - amount;
+
+  // Create the payment history record
+  const paymentRecord = await LeaseExpensePayment.create({
+    leaseAgreement: lease._id,
+    tenant: lease.tenant,
+    flat: lease.flat,
+    owner: lease.owner,
+    manager: lease.manager || null,
+    amount,
+    paymentDate: new Date(),
+    paymentMode,
+    transactionId: transactionId || null,
+    paymentNote: paymentNote || null,
+    receivedBy: roleKey === "owner" ? "Owner" : "Manager",
+    distributions,
+    totalExpensesBefore,
+    totalExpensesAfter,
+  });
 
   return res.status(200).json(
-    ApiResponse.success(expense, "Expense marked as paid.")
+    ApiResponse.success(
+      {
+        payment: paymentRecord,
+        updatedExpenses: updatedExpenses.map(e => ({
+          _id: e._id,
+          serviceType: e.serviceType,
+          amount: e.amount,
+          amountPaid: e.amountPaid,
+          remaining: Math.max(0, e.amount - e.amountPaid),
+          status: e.status,
+        })),
+        totalPendingBefore: totalExpensesBefore,
+        totalPendingAfter: totalExpensesAfter,
+      },
+      "Expense payment processed successfully."
+    )
   );
 });
 
@@ -304,5 +399,45 @@ export const deleteLeaseExpense = asyncHandler(async (req, res) => {
 
   return res.status(200).json(
     ApiResponse.success(null, "Expense deleted successfully.")
+  );
+});
+
+// =============================================
+//  EXPENSE PAYMENT HISTORY
+// =============================================
+
+/**
+ * GET /lease/:id/expense-payments
+ * Get all expense payment records for a lease (for reports).
+ * Supports ?page=1&limit=20 pagination.
+ */
+export const getExpensePaymentHistory = asyncHandler(async (req, res) => {
+  const { id: leaseId } = req.params;
+  const { page = 1, limit = 20 } = req.query;
+
+  const pageNum = Math.max(1, Number(page));
+  const limitNum = Math.max(1, Math.min(100, Number(limit)));
+  const skip = (pageNum - 1) * limitNum;
+
+  const [payments, total] = await Promise.all([
+    LeaseExpensePayment.find({ leaseAgreement: leaseId })
+      .sort({ paymentDate: -1 })
+      .skip(skip)
+      .limit(limitNum)
+      .lean(),
+    LeaseExpensePayment.countDocuments({ leaseAgreement: leaseId }),
+  ]);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        payments,
+        page: pageNum,
+        limit: limitNum,
+        total,
+        totalPages: Math.ceil(total / limitNum),
+      },
+      "Expense payment history fetched successfully."
+    )
   );
 });

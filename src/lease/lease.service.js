@@ -791,7 +791,7 @@ const applyMaintenanceDiscount = async ({ paymentId, user, userType, body }) => 
  * If maintenanceIncluded: true  → returns current month's MaintenancePayment installment
  * If maintenanceIncluded: false → returns only expenses for the current month (amounts zeroed)
  */
-const getCurrentMaintenance = async ({ leaseId }) => {
+const getCurrentMaintenance = async ({ leaseId, month, year }) => {
   const lease = await leaseRepository.findLeaseByIdPopulated(leaseId);
   if (!lease) throw new ApiError(404, "Lease agreement not found.");
 
@@ -800,9 +800,33 @@ const getCurrentMaintenance = async ({ leaseId }) => {
   }
 
   const now = moment.tz(IST);
-  const currentMonth = now.format("MMM"); // "May"
-  const currentYear = now.year();
-  const currentMonthFull = now.format("MMMM"); // "May" → we'll use short for matching
+  let targetMonth = now.format("MMM"); // Default: "May"
+  let targetYear = now.year();
+  let isTargetSpecific = false;
+
+  const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+  if (month) {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      targetMonth = SHORT_MONTHS[monthNum - 1];
+    } else {
+      const idx = SHORT_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
+      if (idx !== -1) targetMonth = SHORT_MONTHS[idx];
+      else {
+        const idx2 = FULL_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
+        if (idx2 !== -1) targetMonth = SHORT_MONTHS[idx2];
+        else targetMonth = month; // fallback
+      }
+    }
+    isTargetSpecific = true;
+  }
+
+  if (year) {
+    targetYear = Number(year);
+    isTargetSpecific = true;
+  }
 
   const maintenanceIncluded = lease.terms?.maintenanceIncluded === true;
   const paymentMode = lease.terms?.maintenancePaymentMode || "Prepaid";
@@ -814,12 +838,7 @@ const getCurrentMaintenance = async ({ leaseId }) => {
     leaseAgreement: lease._id,
     $or: [
       { addEveryMonth: true },
-      {
-        expenseDate: {
-          $gte: now.clone().startOf("month").toDate(),
-          $lte: now.clone().endOf("month").toDate(),
-        },
-      },
+      { month: targetMonth, year: targetYear },
     ],
   })
     .select("serviceType amount expenseDate addEveryMonth remark status")
@@ -827,16 +846,13 @@ const getCurrentMaintenance = async ({ leaseId }) => {
 
   const expensesTotal = currentExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
 
-
-
   // -----------------------------------------------
   // CASE A: maintenanceIncluded = true → find installment
   // -----------------------------------------------
   if (maintenanceIncluded) {
-    // Find installment for current month (or oldest unpaid if postpaid logic)
     let payment = null;
 
-    if (paymentMode === "Postpaid") {
+    if (paymentMode === "Postpaid" && !isTargetSpecific) {
       // Show oldest pending/partially paid whose period has ended
       payment = await MaintenancePayment.findOne({
         leaseAgreement: lease._id,
@@ -846,15 +862,15 @@ const getCurrentMaintenance = async ({ leaseId }) => {
     }
 
     if (!payment) {
-      // Prepaid or fallback: find the installment matching current month/year
+      // Prepaid or fallback or specific target: find the installment matching target month/year
       payment = await MaintenancePayment.findOne({
         leaseAgreement: lease._id,
-        month: currentMonth,
-        year: currentYear,
+        month: targetMonth,
+        year: targetYear,
       });
     }
 
-    if (!payment) {
+    if (!payment && !isTargetSpecific) {
       // Absolute fallback: find the next upcoming pending installment
       payment = await MaintenancePayment.findOne({
         leaseAgreement: lease._id,
@@ -864,7 +880,7 @@ const getCurrentMaintenance = async ({ leaseId }) => {
 
     if (!payment) {
       // No installments at all
-      return buildEmptyResponse(lease, currentExpenses, expensesTotal, currentExpenses);
+      return buildEmptyResponse(lease, currentExpenses, expensesTotal, targetMonth, targetYear);
     }
 
     // Find previous installment for previousBalance context
@@ -967,13 +983,13 @@ const getCurrentMaintenance = async ({ leaseId }) => {
   // -----------------------------------------------
   // CASE B: maintenanceIncluded = false → expenses only
   // -----------------------------------------------
-  return buildEmptyResponse(lease, currentExpenses, expensesTotal, currentExpenses);
+  return buildEmptyResponse(lease, currentExpenses, expensesTotal, targetMonth, targetYear);
 };
 
 /**
  * Helper: Build a zero-charge response (no maintenance) with only expenses
  */
-const buildEmptyResponse = (lease, currentExpenses, expensesTotal, expenses = []) => {
+const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, targetYear) => {
   const now = moment.tz(IST);
   const leaseStartIST = moment.tz(lease.leaseStartDate, IST);
   const leaseEndIST = moment.tz(lease.leaseEndDate, IST);
@@ -983,9 +999,9 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, expenses = []
     _id: null,
     leaseAgreement: lease._id,
 
-    month: now.format("MMM"),
-    year: now.year(),
-    periodLabel: `${now.format("MMM")} ${now.year()}`,
+    month: targetMonth || now.format("MMM"),
+    year: targetYear || now.year(),
+    periodLabel: `${targetMonth || now.format("MMM")} ${targetYear || now.year()}`,
     installmentNumber: null,
 
     maintenanceAmount: 0,

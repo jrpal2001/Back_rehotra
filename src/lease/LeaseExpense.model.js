@@ -12,9 +12,10 @@ const { Schema } = mongoose;
  */
 
 export const LEASE_EXPENSE_STATUSES = Object.freeze([
-  "Pending",  // Not yet paid (standalone mode)
-  "Paid",     // Paid (standalone mode)
-  "Merged",   // Merged into a MaintenancePayment (maintenanceIncluded mode)
+  "Pending",        // Not yet paid (standalone mode)
+  "Partially Paid", // Partially paid (standalone mode)
+  "Paid",           // Fully paid (standalone mode)
+  "Merged",         // Merged into a MaintenancePayment (maintenanceIncluded mode)
 ]);
 
 const EXPENSE_SERVICE_TYPES = [
@@ -98,6 +99,7 @@ const leaseExpenseSchema = new Schema(
     expenseDate: { type: Date, default: Date.now },
 
     // 💳 Payment tracking (standalone mode only)
+    amountPaid: { type: Number, default: 0, min: 0 }, // cumulative amount paid toward this expense
     paidDate: { type: Date, default: null },
     paymentMode: {
       type: String,

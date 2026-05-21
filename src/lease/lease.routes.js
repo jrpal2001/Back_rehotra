@@ -30,8 +30,9 @@ import {
 import {
   addLeaseExpense,
   getLeaseExpenses,
-  payLeaseExpense,
+  payStandaloneExpenses,
   deleteLeaseExpense,
+  getExpensePaymentHistory,
 } from "./leaseExpense.controller.js";
 
 import { uploadManagerDocsToS3 } from "../Middlewares/s3UploadMiddleware.js";
@@ -115,14 +116,17 @@ router.get("/:id/payment-summary", getLeasePaymentSummary);
 // Add a new expense to a lease
 router.post("/expense/add", addLeaseExpense);
 
-// Pay a standalone expense
-router.patch("/expense/:expenseId/pay", payLeaseExpense);
+// Pay standalone expenses in bulk (FIFO distribution)
+router.post("/:id/expenses/pay", payStandaloneExpenses);
 
 // Delete an expense
 router.delete("/expense/:expenseId", deleteLeaseExpense);
 
 // Get all expenses for a lease
 router.get("/:id/expenses", getLeaseExpenses);
+
+// Get expense payment history (for reports)
+router.get("/:id/expense-payments", getExpensePaymentHistory);
 
 // Get lease details (must be LAST among /:id routes)
 router.get("/:id", getLeaseDetails);
