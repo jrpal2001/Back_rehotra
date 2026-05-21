@@ -17,6 +17,7 @@ import Rent from "../../models/rent.model.js";
 import Payment from "../../models/payment.model.js";
 import Assignment from "../../models/Assignment.model.js";
 import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
+import { MaintenancePayment } from "../../lease/LeasePayment.model.js";
 import { leaseService } from "../../lease/lease.service.js";
 import { NotificationSetting, NOTIFICATION_KEYS } from "../../models/notification.model.js";
 import { Rehotraid } from "../../models/users/Rehotraid.model.js";
@@ -519,6 +520,80 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
       : 0;
 
   // =========================
+  // 4️⃣ Lease Maintenance Stats (Current Month)
+  // =========================
+  const maintenanceMonthsToFetch = [
+    { month: currentMoment.format("MMM"), year: currentMoment.year() },
+    { month: prevMoment.format("MMM"), year: prevMoment.year() },
+  ];
+
+  const allLeaseMaintenance = await MaintenancePayment.find({
+    $or: maintenanceMonthsToFetch.map(m => ({ month: m.month, year: m.year })),
+  }).populate({
+    path: "flat",
+    select: "usageType building",
+    populate: { path: "building", select: "owner" }
+  }).lean();
+
+  const ownerLeaseMaintenance = allLeaseMaintenance.filter(m => m.flat?.building?.owner?.toString() === ownerId.toString());
+
+  const targetMonthShortFormat = currentMoment.format("MMM");
+  const lastMonthShortFormat = prevMoment.format("MMM");
+
+  const currentMonthLeases = ownerLeaseMaintenance.filter(m => m.month === targetMonthShortFormat && m.year === yearInt);
+  const lastMonthLeases = ownerLeaseMaintenance.filter(m => m.month === lastMonthShortFormat && m.year === prevMoment.year());
+
+  const currentMonthTotalLeaseMaintenance = currentMonthLeases.reduce((sum, m) => sum + (m.totalPayable || 0), 0);
+  const currentMonthReceivedLeaseMaintenance = currentMonthLeases.reduce((sum, m) => sum + (m.totalPaid || 0), 0);
+  const currentMonthRemainingLeaseMaintenance = currentMonthLeases.reduce((sum, m) => sum + (m.remainingBalance || 0), 0);
+  const lastMonthRemainingLeaseMaintenance = lastMonthLeases.reduce((sum, m) => sum + (m.remainingBalance || 0), 0);
+  const lastMonthTotalLeaseMaintenance = lastMonthLeases.reduce((sum, m) => sum + (m.totalPayable || 0), 0);
+
+  const totalLeaseFlats = new Set(currentMonthLeases.map(m => m.flat?._id?.toString())).size;
+  const receivedLeaseFlats = new Set(currentMonthLeases.filter(m => (m.totalPaid || 0) > 0).map(m => m.flat?._id?.toString())).size;
+  const remainingLeaseFlats = new Set(currentMonthLeases.filter(m => (m.remainingBalance || 0) > 0).map(m => m.flat?._id?.toString())).size;
+  const lastMonthRemainingLeaseFlats = new Set(lastMonthLeases.filter(m => (m.remainingBalance || 0) > 0).map(m => m.flat?._id?.toString())).size;
+
+  const receivedLeasePercent = currentMonthTotalLeaseMaintenance > 0 ? Math.min(100, Math.round((currentMonthReceivedLeaseMaintenance / currentMonthTotalLeaseMaintenance) * 100)) : 0;
+  const remainingLeasePercent = currentMonthTotalLeaseMaintenance > 0 ? Math.round((currentMonthRemainingLeaseMaintenance / currentMonthTotalLeaseMaintenance) * 100) : 0;
+  const lastMonthLeasePercent = lastMonthTotalLeaseMaintenance > 0 ? Math.round((lastMonthRemainingLeaseMaintenance / lastMonthTotalLeaseMaintenance) * 100) : 0;
+
+  const isLeasePaymentOnTime = (m) => {
+    if (!m.paymentDate || !m.dueDate) return false;
+    const payDateIST = moment(m.paymentDate).tz("Asia/Kolkata").startOf("day");
+    const dueDateIST = moment(m.dueDate).tz("Asia/Kolkata").startOf("day");
+    return payDateIST.isSameOrBefore(dueDateIST);
+  };
+
+  const onTimeLeaseFlats = new Set();
+  const lateLeaseFlats = new Set();
+  let onTimeLeaseAmount = 0;
+  let lateLeaseAmount = 0;
+
+  currentMonthLeases.forEach((m) => {
+    const flatIdStr = m.flat?._id?.toString();
+    if ((m.totalPaid || 0) > 0) {
+      if (isLeasePaymentOnTime(m)) {
+        onTimeLeaseFlats.add(flatIdStr);
+        onTimeLeaseAmount += m.totalPaid;
+      } else {
+        lateLeaseFlats.add(flatIdStr);
+        lateLeaseAmount += m.totalPaid;
+      }
+    }
+  });
+
+  const onTimeLeaseCount = onTimeLeaseFlats.size;
+  const lateLeaseCount = lateLeaseFlats.size;
+  const totalPaidLeasesCount = onTimeLeaseCount + lateLeaseCount;
+
+  const onTimeLeasePercent = totalPaidLeasesCount > 0 ? Math.round((onTimeLeaseCount / totalPaidLeasesCount) * 100) : 0;
+  const lateLeasePercent = totalPaidLeasesCount > 0 ? Math.round((lateLeaseCount / totalPaidLeasesCount) * 100) : 0;
+
+  const totalLeaseDiscountGivenMonthly = currentMonthLeases.reduce((sum, m) => sum + (m.discountAmount || 0), 0);
+  const leaseDiscountFlats = new Set(currentMonthLeases.filter(m => (m.discountAmount || 0) > 0).map(m => m.flat?._id?.toString())).size;
+
+  // =========================
   // 5️⃣ Final Dashboard Response
   // =========================
   const dashboard = {
@@ -562,23 +637,15 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
         count: onTimeCount,
         amount: onTimeAmount,
         percent: onTimePercent,
-        flats: onTimeCount, // Same as count since each rent entry is for one flat
+        flats: onTimeCount,
       },
       late: {
         count: lateCount,
         amount: lateAmount,
         percent: latePercent,
-        flats: lateCount, // Same as count since each rent entry is for one flat
+        flats: lateCount,
       },
     },
-    // discount: {
-    //   amount: totalDiscountGivenMonthly,
-    //   count: discountFlats,
-    //   percent: currentMonthTotalRent > 0 
-    //     ? parseFloat(((totalDiscountGivenMonthly / currentMonthTotalRent) * 100).toFixed(3))
-    //     : 0,
-    //   flats: discountFlats, // Legacy field
-    // },
 
     discount: {
       amount: totalDiscountGivenMonthly,
@@ -587,6 +654,49 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
         ? Math.round(((totalDiscountGivenMonthly / currentMonthTotalRent) * 100) * 1000) / 1000
         : 0,
       flats: discountFlats,
+    },
+
+    lease: {
+      currentMonthTotalLeaseMaintenance: {
+        amount: currentMonthTotalLeaseMaintenance,
+        percent: currentMonthTotalLeaseMaintenance > 0 ? 100 : 0,
+        flats: totalLeaseFlats,
+      },
+      currentMonthReceivedLeaseMaintenance: {
+        amount: currentMonthReceivedLeaseMaintenance,
+        percent: receivedLeasePercent,
+        flats: receivedLeaseFlats,
+      },
+      currentMonthRemainingLeaseMaintenance: {
+        amount: currentMonthRemainingLeaseMaintenance,
+        percent: remainingLeasePercent,
+        flats: remainingLeaseFlats,
+      },
+      lastMonthRemainingLeaseMaintenance: {
+        amount: lastMonthRemainingLeaseMaintenance,
+        percent: lastMonthLeasePercent,
+        flats: lastMonthRemainingLeaseFlats,
+      },
+      leaseOnTime: {
+        count: onTimeLeaseCount,
+        amount: onTimeLeaseAmount,
+        percent: onTimeLeasePercent,
+        flats: onTimeLeaseCount,
+      },
+      leaseLate: {
+        count: lateLeaseCount,
+        amount: lateLeaseAmount,
+        percent: lateLeasePercent,
+        flats: lateLeaseCount,
+      },
+      leaseDiscount: {
+        amount: totalLeaseDiscountGivenMonthly,
+        count: leaseDiscountFlats,
+        percent: currentMonthTotalLeaseMaintenance > 0
+          ? Math.round(((totalLeaseDiscountGivenMonthly / currentMonthTotalLeaseMaintenance) * 100) * 1000) / 1000
+          : 0,
+        flats: leaseDiscountFlats,
+      },
     },
   };
 
@@ -2253,6 +2363,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
 
     const list = await Promise.all(flats.map(async (flat) => {
       const assignment = assignmentMap.get(flat._id.toString());
+      const lease = leaseMap.get(flat._id.toString());
       const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
 
       // ✅ Agreement must come from THIS flat's tenant only (not shared)
@@ -2260,8 +2371,8 @@ const gettotalflats = asyncHandler(async (req, res) => {
         ? {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
-          assignmentId: assignment ? assignment._id.toString() : "",
-          agreement: assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null,
+          assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
+          agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null),
           rentDueDate: rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate
             ? moment(rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format()
             : "",
@@ -2319,7 +2430,6 @@ const gettotalflats = asyncHandler(async (req, res) => {
       let maintenanceIncluded = false;
 
       if (flat.usageType === "Lease") {
-        const lease = leaseMap.get(flat._id.toString());
         if (lease) {
           maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
@@ -2505,6 +2615,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
 
     const list = await Promise.all(flats.map(async (flat) => {
       const assignment = assignmentMap.get(flat._id.toString());
+      const lease = leaseMap.get(flat._id.toString());
       const rentInfo = rentMap.get(flat._id.toString());
       const floorMeta = flat.building?.floors?.find(
         (floor) => floor.floorNumber === flat.floorNumber
@@ -2515,7 +2626,6 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
       let maintenanceIncluded = false;
 
       if (flat.usageType === "Lease") {
-        const lease = leaseMap.get(flat._id.toString());
         if (lease) {
           maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
@@ -2550,8 +2660,8 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
         tenant: {
           tenantId: flat.tenant?._id || "",
           tenantName: safe(flat.tenant?.fullName),
-          assignmentId: assignment ? assignment._id.toString() : "",
-          agreement: assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null,
+          assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
+          agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null),
         },
         manager: {
           managerId: flat.manager?._id || "",
