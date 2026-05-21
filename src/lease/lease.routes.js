@@ -129,27 +129,18 @@ router.get("/:id/expenses", getLeaseExpenses);
 // Get expense payment history (for reports)
 router.get("/:id/expense-payments", getExpensePaymentHistory);
 
-// Get lease details (must be LAST among /:id routes)
-router.get("/:id", getLeaseDetails);
-
 // =============================================
 //  LEASE DASHBOARD ROUTES
 // =============================================
 
-// Owner Dashboard Routes
-router.get('/owner/dashboard/flats/leases/received', leaseDashboardController.getOwnerReceivedFlatLeases);
-router.get('/owner/dashboard/flats/leases/pending', leaseDashboardController.getOwnerNotPaidFlatLeases);
-router.get('/owner/dashboard/discount-leases', leaseDashboardController.getDiscountLeases);
-router.get('/owner/dashboard/last-month-pending-leases', leaseDashboardController.getLastMonthBalanceLeases);
-router.get('/owner/dashboard/on-time-leases', leaseDashboardController.getOnTimeLeases);
-router.get('/owner/dashboard/late-leases', leaseDashboardController.getLateLeases);
+router.get("/dashboard/flats/received", leaseDashboardController.getOwnerReceivedFlatLeases);
+router.get("/dashboard/flats/pending", leaseDashboardController.getOwnerNotPaidFlatLeases);
+router.get("/dashboard/discount-leases", leaseDashboardController.getDiscountLeases);
+router.get("/dashboard/last-month-pending-leases", leaseDashboardController.getLastMonthBalanceLeases);
+router.get("/dashboard/on-time-leases", leaseDashboardController.getOnTimeLeases);
+router.get("/dashboard/late-leases", leaseDashboardController.getLateLeases);
 
-// Manager Dashboard Routes
-router.get('/manager/dashboard/flats/leases/received', leaseDashboardController.getOwnerReceivedFlatLeases);
-router.get('/manager/dashboard/flats/leases/pending', leaseDashboardController.getOwnerNotPaidFlatLeases);
-router.get('/manager/dashboard/discount-leases', leaseDashboardController.getDiscountLeases);
-router.get('/manager/dashboard/last-month-pending-leases', leaseDashboardController.getLastMonthBalanceLeases);
-router.get('/manager/dashboard/on-time-leases', leaseDashboardController.getOnTimeLeases);
-router.get('/manager/dashboard/late-leases', leaseDashboardController.getLateLeases);
+// Get lease details (must be LAST among /:id routes)
+router.get("/:id", getLeaseDetails);
 
 export default router;
