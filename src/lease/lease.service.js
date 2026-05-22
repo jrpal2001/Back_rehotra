@@ -516,7 +516,7 @@ const updateLeaseTerms = async ({ leaseId, user, userType, body }) => {
 /**
  * ❌ Terminate a lease agreement
  */
-const terminateLease = async ({ leaseId, user, userType, body }) => {
+const terminateLease = async ({ leaseId, user, userType, body = {} }) => {
   const roleKey = String(userType || user?.role || "").toLowerCase();
   const lease = await leaseRepository.findLeaseById(leaseId);
   if (!lease) throw new ApiError(404, "Lease agreement not found.");
@@ -538,7 +538,7 @@ const terminateLease = async ({ leaseId, user, userType, body }) => {
     terminatedBy: user._id,
     terminatedByRole: roleKey === "owner" ? "Owner" : "Manager",
     terminatedAt: new Date(),
-    reason: body.reason || "Terminated by owner/manager",
+    reason: body?.reason || "Terminated by owner/manager",
     penaltyApplied,
   };
 
@@ -549,6 +549,14 @@ const terminateLease = async ({ leaseId, user, userType, body }) => {
   flat.tenant = null;
   flat.tolet = true;
   await flat.save();
+
+  // Reset tenant profile to unassign the tenant from this flat/building
+  await leaseRepository.updateTenantProfile(lease.tenant, {
+    building: null,
+    flat: null,
+    manager: null,
+    isActiveTenant: false,
+  });
 
   return {
     lease,
