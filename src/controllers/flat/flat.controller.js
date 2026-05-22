@@ -2283,9 +2283,15 @@ const getToletFlatDetailsForTenant = asyncHandler(async (req, res) => {
         floorLabel: flat.floorLabel,
         areaInSqFt: flat.areaInSqFt,
         rent: flat.rent,
+        leaseAmount: flat.leaseAmount || 0,
+        leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
+        usageType: flat.usageType || "Rent",
+        isLease: flat.usageType === "Lease",
         securityDeposit: flat.securityDeposit,
         maintenanceCharges: flat.maintenanceCharges || 0,
-        totalMonthlyAmount: (flat.rent || 0) + (flat.maintenanceCharges || 0),
+        totalMonthlyAmount: flat.usageType === "Lease"
+          ? (flat.leaseMaintenanceAmount || 0)
+          : (flat.rent || 0) + (flat.maintenanceCharges || 0),
         rentNegotiable: flat.rentNegotiable || false,
         membersAllowed: flat.membersAllowed || 1,
         isAvailable: flat.isAvailable,
