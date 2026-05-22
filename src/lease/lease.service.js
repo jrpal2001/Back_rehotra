@@ -635,11 +635,18 @@ const recordLeaseAmountPayment = async ({ user, userType, body }) => {
   };
 };
 
-/**
- * 📋 Get all lease amount payments for a lease
- */
 const getLeaseAmountPayments = async ({ leaseId, page, limit }) => {
-  return leaseRepository.findLeaseAmountPaymentsByLease(leaseId, page, limit);
+  const lease = await leaseRepository.findLeaseById(leaseId);
+  if (!lease) throw new ApiError(404, "Lease agreement not found.");
+
+  const paymentsResult = await leaseRepository.findLeaseAmountPaymentsByLease(leaseId, page, limit);
+
+  return {
+    ...paymentsResult,
+    leaseAmount: lease.leaseAmount || 0,
+    leaseAmountPaid: lease.leaseAmountPaid || 0,
+    leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+  };
 };
 
 // =============================================

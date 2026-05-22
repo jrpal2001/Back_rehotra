@@ -301,7 +301,13 @@ export const getLeaseAmountPayments = asyncHandler(async (req, res) => {
 
   return res.status(200).json(
     ApiResponse.success(result.docs, "Lease amount payments fetched successfully.", {
-      page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages,
+      page: result.page,
+      limit: result.limit,
+      total: result.total,
+      totalPages: result.totalPages,
+      leaseAmount: result.leaseAmount,
+      leaseAmountPaid: result.leaseAmountPaid,
+      leaseAmountRemaining: result.leaseAmountRemaining,
     })
   );
 });
