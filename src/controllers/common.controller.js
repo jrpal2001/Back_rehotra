@@ -1914,8 +1914,8 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.success({}, "Tenant not found."));
     }
 
-    // Verify tenant is assigned to this flat
-    if (tenant.flat?.toString() !== flatId) {
+    // Verify tenant is assigned to this flat (skip if assignmentId was provided — Assignment is source of truth)
+    if (!assignmentId && tenant.flat?.toString() !== flatId) {
       return res
         .status(400)
         .json(ApiResponse.success({}, "Tenant is not assigned to this flat."));

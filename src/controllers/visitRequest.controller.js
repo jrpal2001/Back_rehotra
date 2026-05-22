@@ -4,6 +4,7 @@ import { ApiResponse } from "../utils/ApiResponse.js";
 import { ApiError } from "../utils/ApiError.js";
 import { VisitRequest } from "../models/VisitRequest.model.js";
 import { Assignment } from "../models/Assignment.model.js";
+import { LeaseAgreement } from "../lease/LeaseAgreement.model.js";
 import { notificationService } from "../services/notification.service.js";
 
 /**
@@ -17,12 +18,23 @@ const initiateVisitRequest = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Assignment ID is required");
   }
 
-  const assignment = await Assignment.findById(assignmentId)
+  let assignment = await Assignment.findById(assignmentId)
     .populate("tenant flat building")
     .lean();
 
+  let assignmentModel = "Assignment";
+
   if (!assignment) {
-    throw new ApiError(404, "Assignment not found");
+    assignment = await LeaseAgreement.findById(assignmentId)
+      .populate("tenant flat building")
+      .lean();
+    if (assignment) {
+      assignmentModel = "LeaseAgreement";
+    }
+  }
+
+  if (!assignment) {
+    throw new ApiError(404, "Assignment or Lease Agreement not found");
   }
 
   // Permission check: only owner or manager of this assignment
@@ -35,6 +47,7 @@ const initiateVisitRequest = asyncHandler(async (req, res) => {
 
   const visitRequest = await VisitRequest.create({
     assignmentId,
+    assignmentModel,
     tenant: assignment.tenant._id,
     flat: assignment.flat._id,
     building: assignment.building._id,
@@ -105,7 +118,7 @@ const tenantAcceptVisitRequest = asyncHandler(async (req, res) => {
     { 
       tenantName: visitRequest.tenant.fullName,
       flatNumber: visitRequest.flat.flatNumber,
-      buildingName: visitRequest.building.name,
+      buildingName: visitRequest.building.buildingName || visitRequest.building.name,
       visitDate: formattedDate,
       visitTime: formattedTime,
       requestId: visitRequest._id
@@ -243,7 +256,7 @@ const getVisitDetails = asyncHandler(async (req, res) => {
       populate: { path: "manager owner", select: "fullName" }
     })
     .populate("tenant", "fullName")
-    .populate("building", "name")
+    .populate("building", "buildingName name")
     .populate("flat", "floorNumber floorLabel")
     .lean();
 
@@ -255,7 +268,7 @@ const getVisitDetails = asyncHandler(async (req, res) => {
     ...visitRequest,
     building: {
       id: visitRequest.building?._id,
-      name: visitRequest.building?.name,
+      name: visitRequest.building?.buildingName || visitRequest.building?.name,
     },
     floor: {
       id: visitRequest.flat?.floorNumber,

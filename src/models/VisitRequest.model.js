@@ -3,7 +3,8 @@ const { Schema } = mongoose;
 
 const visitRequestSchema = new Schema(
   {
-    assignmentId: { type: Schema.Types.ObjectId, ref: "Assignment", required: true },
+    assignmentId: { type: Schema.Types.ObjectId, refPath: "assignmentModel", required: true },
+    assignmentModel: { type: String, enum: ["Assignment", "LeaseAgreement"], default: "Assignment", required: true },
     tenant: { type: Schema.Types.ObjectId, ref: "Tenant", required: true },
     flat: { type: Schema.Types.ObjectId, ref: "Flat", required: true },
     building: { type: Schema.Types.ObjectId, ref: "Building", required: true },
