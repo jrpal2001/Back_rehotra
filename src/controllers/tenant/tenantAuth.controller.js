@@ -547,6 +547,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
             delayDays: payment.delayDays || 0,
             lateFeeApplied: payment.lateFeeApplied || false,
             dueDate: payment.dueDate || null,
+            startDate: payment.startDate || null,
+            endDate: payment.endDate || null,
             currentExpenses: installmentExpenses.map(e => ({
               expenseId: e._id,
               serviceType: e.serviceType || "",
@@ -579,6 +581,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
             delayDays: 0,
             lateFeeApplied: false,
             dueDate: null,
+            startDate: null,
+            endDate: null,
             currentExpenses: [],
             maintenanceIncluded: true,
           };
@@ -617,6 +621,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
           delayDays: 0,
           lateFeeApplied: false,
           dueDate: null,
+          startDate: null,
+          endDate: null,
           currentExpenses: monthExpenses.map(e => ({
             expenseId: e._id,
             serviceType: e.serviceType || "",

@@ -115,7 +115,12 @@ const generateMaintenanceSchedule = (lease) => {
     }
 
     const dueDateDay = Math.min(dueDay, cycleDueDate.daysInMonth());
-    const dueDate = cycleDueDate.clone().date(dueDateDay);
+    let dueDate = cycleDueDate.clone().date(dueDateDay);
+    if (dueDate.isBefore(currentPeriodStart)) {
+      dueDate.add(1, "month");
+      const adjustedDay = Math.min(dueDay, dueDate.daysInMonth());
+      dueDate.date(adjustedDay);
+    }
 
     let periodEnd = currentPeriodStart.clone().add(addMonths, "months").subtract(1, "days");
     if (periodEnd.isAfter(end)) periodEnd = end.clone();
@@ -133,6 +138,8 @@ const generateMaintenanceSchedule = (lease) => {
       periodLabel,
       month: currentPeriodStart.format("MMM"),
       year: currentPeriodStart.year(),
+      startDate: currentPeriodStart.toDate(),
+      endDate: periodEnd.toDate(),
       status: "Pending",
     });
 
@@ -1000,6 +1007,8 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       leaseStartDate: lease.leaseStartDate,
       leaseEndDate: lease.leaseEndDate,
       dueDate: payment.dueDate,
+      startDate: payment.startDate || null,
+      endDate: payment.endDate || null,
 
       // IST formatted dates
       leaseStartDateIST: leaseStartIST.format("YYYY-MM-DD"),
@@ -1008,6 +1017,10 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       leaseStartDateFormatted: leaseStartIST.format("D MMM YYYY"),
       leaseEndDateFormatted: leaseEndIST.format("D MMM YYYY"),
       dueDateFormatted: dueDateIST.format("D MMM YYYY"),
+      startDateIST: payment.startDate ? moment.tz(payment.startDate, IST).format("YYYY-MM-DD") : null,
+      endDateIST: payment.endDate ? moment.tz(payment.endDate, IST).format("YYYY-MM-DD") : null,
+      startDateFormatted: payment.startDate ? moment.tz(payment.startDate, IST).format("D MMM YYYY") : null,
+      endDateFormatted: payment.endDate ? moment.tz(payment.endDate, IST).format("D MMM YYYY") : null,
 
       // Expenses
       currentExpenses: installmentExpenses,
@@ -1077,6 +1090,8 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
     leaseStartDate: lease.leaseStartDate,
     leaseEndDate: lease.leaseEndDate,
     dueDate: null,
+    startDate: null,
+    endDate: null,
 
     leaseStartDateIST: leaseStartIST.format("YYYY-MM-DD"),
     leaseEndDateIST: leaseEndIST.format("YYYY-MM-DD"),
@@ -1084,6 +1099,10 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
     leaseStartDateFormatted: leaseStartIST.format("D MMM YYYY"),
     leaseEndDateFormatted: leaseEndIST.format("D MMM YYYY"),
     dueDateFormatted: null,
+    startDateIST: null,
+    endDateIST: null,
+    startDateFormatted: null,
+    endDateFormatted: null,
 
     currentExpenses: currentExpenses,
     nextMonthExpenses: [],

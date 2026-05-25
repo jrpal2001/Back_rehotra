@@ -69,6 +69,8 @@ const maintenancePaymentSchema = new Schema(
     periodLabel: { type: String }, // e.g., "Jan 2026", "Q1 2026", "2026"
     month: { type: String },
     year: { type: Number },
+    startDate: { type: Date },
+    endDate: { type: Date },
   },
   { timestamps: true }
 );
