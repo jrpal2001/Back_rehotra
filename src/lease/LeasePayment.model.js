@@ -81,14 +81,26 @@ maintenancePaymentSchema.index({ dueDate: 1, status: 1 });
 // 🧠 Pre-save: auto-calculate totalPayable, remainingBalance and status
 maintenancePaymentSchema.pre("save", function (next) {
   // totalPayable = maintenanceAmount + lateFeeAmount + expensesTotal + previousBalance - discountAmount
+  // previousBalance can be negative (credit from overpayment carry-forward)
   const rawTotal = (this.maintenanceAmount || 0) + (this.lateFeeAmount || 0) + (this.expensesTotal || 0) + (this.previousBalance || 0) - (this.discountAmount || 0);
   this.totalPayable = Math.max(0, rawTotal);
   this.remainingBalance = Math.max(0, this.totalPayable - (this.totalPaid || 0));
 
-  if (this.totalPaid >= this.totalPayable && this.totalPayable > 0) {
+  if (this.totalPayable === 0 && rawTotal <= 0) {
+    // Fully covered by carry-forward credit — mark as Paid
+    this.status = this.delayDays > 0 ? "Late Paid" : "Paid";
+  } else if (this.totalPaid >= this.totalPayable && this.totalPayable > 0) {
     this.status = this.delayDays > 0 ? "Late Paid" : "Paid";
   } else if (this.totalPaid > 0 && this.totalPaid < this.totalPayable) {
     this.status = "Partially Paid";
+  } else {
+    // totalPaid === 0 && totalPayable > 0
+    const now = new Date();
+    if (this.dueDate && now > this.dueDate) {
+      this.status = "Overdue";
+    } else {
+      this.status = "Pending";
+    }
   }
 
   next();

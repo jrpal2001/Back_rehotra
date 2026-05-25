@@ -15,6 +15,7 @@ import { LeaseExpense } from "./LeaseExpense.model.js";
 import { MaintenancePayment } from "./LeasePayment.model.js";
 import { LeaseAgreement } from "./LeaseAgreement.model.js";
 import { LeaseExpensePayment } from "./LeaseExpensePayment.model.js";
+import { leaseService } from "./lease.service.js";
 
 const IST = "Asia/Kolkata";
 
@@ -119,6 +120,9 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
       expense.linkedMaintenancePayment = maintenancePayment._id;
       await maintenancePayment.save();
       await expense.save();
+
+      // 🔄 Recalculate and cascade all balances/credits starting from the next installment
+      await leaseService.cascadeMaintenancePayments(maintenancePayment.leaseAgreement, maintenancePayment.installmentNumber + 1);
     }
   }
 
@@ -376,22 +380,8 @@ export const deleteLeaseExpense = asyncHandler(async (req, res) => {
       mp.expensesTotal = Math.max(0, (mp.expensesTotal || 0) - expense.amount);
       await mp.save();
 
-      // CASCADE: Recalculate previousBalance on all subsequent installments
-      const subsequentPayments = await MaintenancePayment.find({
-        leaseAgreement: mp.leaseAgreement,
-        installmentNumber: { $gt: mp.installmentNumber },
-      }).sort({ installmentNumber: 1 });
-
-      let prevRemaining = mp.remainingBalance || 0;
-      for (const future of subsequentPayments) {
-        const oldPrev = future.previousBalance || 0;
-        if (Math.abs(oldPrev - prevRemaining) > 0.01) {
-          future.previousBalance = prevRemaining;
-          await future.save();
-          console.log(`🔄 [Expense Delete Cascade] Installment #${future.installmentNumber}: previousBalance ${oldPrev} → ${prevRemaining}`);
-        }
-        prevRemaining = future.remainingBalance || 0;
-      }
+      // 🔄 Recalculate and cascade all balances/credits starting from the next installment
+      await leaseService.cascadeMaintenancePayments(mp.leaseAgreement, mp.installmentNumber + 1);
     }
   }
 

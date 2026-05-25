@@ -25,7 +25,8 @@ import {
   getCurrentMaintenance,
   getLeasePaymentSummary,
   createLeaseFlat,
-  updateLeaseAgreementDocument
+  updateLeaseAgreementDocument,
+  recalculateLeaseMaintenance
 } from "./lease.controller.js";
 import {
   addLeaseExpense,
@@ -102,6 +103,9 @@ router.post("/maintenance/:paymentId/apply-discount", applyMaintenanceDiscount);
 
 // Get current month's maintenance (mirrors getCurrentRent response)
 router.get("/:id/current-maintenance", getCurrentMaintenance);
+
+// Recalculate all maintenance payments/balances for a lease
+router.post("/:id/maintenance/recalculate", recalculateLeaseMaintenance);
 
 // =============================================
 //  SUMMARY

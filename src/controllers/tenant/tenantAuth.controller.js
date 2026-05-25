@@ -77,6 +77,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
     }
 
     const { assignmentId } = req.params;
+    const { month: queryMonth, year: queryYear } = req.query;
 
     const tenant = await Tenant.findById(user._id)
       .populate("owner", "_id fullName phone email role profilePhoto")
@@ -463,11 +464,188 @@ const tenantProfile = asyncHandler(async (req, res) => {
     let leaseAmountPayments = [];
     let leaseMaintenancePayments = [];
     let leaseExpensesList = [];
+    let currentMonthMaintenance = null;
 
     if (isLeaseSystem && leaseDoc) {
       leaseAmountPayments = await LeaseAmountPayment.find({ leaseAgreement: leaseDoc._id }).lean();
       leaseMaintenancePayments = await MaintenancePayment.find({ leaseAgreement: leaseDoc._id }).lean();
       leaseExpensesList = await LeaseExpense.find({ leaseAgreement: leaseDoc._id }).lean();
+
+      // 🔄 Build currentMonthMaintenance based on month/year query params
+      const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+      const nowIST = moment.tz("Asia/Kolkata");
+
+      let targetMonth = nowIST.format("MMM");
+      let targetYear = nowIST.year();
+
+      if (queryMonth) {
+        const monthNum = parseInt(queryMonth, 10);
+        if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+          targetMonth = SHORT_MONTHS[monthNum - 1];
+        } else {
+          const idx = SHORT_MONTHS.findIndex(m => m.toLowerCase() === queryMonth.toLowerCase());
+          if (idx !== -1) targetMonth = SHORT_MONTHS[idx];
+          else {
+            const idx2 = FULL_MONTHS.findIndex(m => m.toLowerCase() === queryMonth.toLowerCase());
+            if (idx2 !== -1) targetMonth = SHORT_MONTHS[idx2];
+            else targetMonth = queryMonth;
+          }
+        }
+      }
+      if (queryYear) targetYear = Number(queryYear);
+
+      const maintenanceIncluded = leaseDoc.terms?.maintenanceIncluded === true;
+
+      if (maintenanceIncluded) {
+        // 📊 Maintenance ON → Find the specific month's installment
+        let payment = await MaintenancePayment.findOne({
+          leaseAgreement: leaseDoc._id,
+          month: targetMonth,
+          year: targetYear,
+        }).lean();
+
+        // Fallback: find next pending installment
+        if (!payment) {
+          payment = await MaintenancePayment.findOne({
+            leaseAgreement: leaseDoc._id,
+            status: { $in: ["Pending", "Partially Paid", "Overdue"] },
+          }).sort({ installmentNumber: 1 }).lean();
+        }
+
+        if (payment) {
+          // Fetch expenses linked to this installment
+          const installmentExpenses = await LeaseExpense.find({
+            leaseAgreement: leaseDoc._id,
+            linkedMaintenancePayment: payment._id,
+          }).lean();
+
+          // Check Overdue status dynamically
+          let paymentStatus = payment.status;
+          if (paymentStatus === "Pending" && payment.dueDate && nowIST.isAfter(moment.tz(payment.dueDate, "Asia/Kolkata").endOf("day"))) {
+            paymentStatus = "Overdue";
+          }
+
+          currentMonthMaintenance = {
+            _id: payment._id,
+            month: payment.month || targetMonth,
+            year: payment.year || targetYear,
+            periodLabel: payment.periodLabel || `${payment.month || targetMonth} ${payment.year || targetYear}`,
+            installmentNumber: payment.installmentNumber,
+            maintenanceAmount: payment.maintenanceAmount || 0,
+            lateFeeAmount: payment.lateFeeAmount || 0,
+            expensesTotal: payment.expensesTotal || 0,
+            previousBalance: payment.previousBalance || 0,
+            discountAmount: payment.discountAmount || 0,
+            totalPayable: payment.totalPayable || 0,
+            totalPaid: payment.totalPaid || 0,
+            remainingBalance: payment.remainingBalance || 0,
+            status: paymentStatus,
+            paymentDate: payment.paymentDate || null,
+            paymentMode: payment.paymentMode || null,
+            transactionId: payment.transactionId || null,
+            delayDays: payment.delayDays || 0,
+            lateFeeApplied: payment.lateFeeApplied || false,
+            dueDate: payment.dueDate || null,
+            currentExpenses: installmentExpenses.map(e => ({
+              expenseId: e._id,
+              serviceType: e.serviceType || "",
+              amount: e.amount || 0,
+              expenseDate: e.expenseDate || "",
+              remark: e.remark || "",
+              status: e.status || "Merged",
+            })),
+            maintenanceIncluded: true,
+          };
+        } else {
+          currentMonthMaintenance = {
+            _id: null,
+            month: targetMonth,
+            year: targetYear,
+            periodLabel: `${targetMonth} ${targetYear}`,
+            installmentNumber: null,
+            maintenanceAmount: 0,
+            lateFeeAmount: 0,
+            expensesTotal: 0,
+            previousBalance: 0,
+            discountAmount: 0,
+            totalPayable: 0,
+            totalPaid: 0,
+            remainingBalance: 0,
+            status: "No Installment",
+            paymentDate: null,
+            paymentMode: null,
+            transactionId: null,
+            delayDays: 0,
+            lateFeeApplied: false,
+            dueDate: null,
+            currentExpenses: [],
+            maintenanceIncluded: true,
+          };
+        }
+      } else {
+        // 📊 Maintenance OFF → Show all pending or partially paid expenses
+        const monthExpenses = await LeaseExpense.find({
+          leaseAgreement: leaseDoc._id,
+          status: { $in: ["Pending", "Partially Paid"] },
+        }).lean();
+
+        const totalExpenses = monthExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+        const totalPaid = monthExpenses.reduce((sum, e) => sum + (e.amountPaid || 0), 0);
+        const totalRemaining = monthExpenses.reduce((sum, e) => {
+          return sum + Math.max(0, (e.amount || 0) - (e.amountPaid || 0));
+        }, 0);
+
+        currentMonthMaintenance = {
+          _id: null,
+          month: targetMonth,
+          year: targetYear,
+          periodLabel: `${targetMonth} ${targetYear}`,
+          installmentNumber: null,
+          maintenanceAmount: 0,
+          lateFeeAmount: 0,
+          expensesTotal: totalExpenses,
+          previousBalance: 0,
+          discountAmount: 0,
+          totalPayable: totalRemaining,
+          totalPaid: totalPaid,
+          remainingBalance: totalRemaining,
+          status: totalRemaining > 0 ? "Pending" : (totalExpenses > 0 ? "Paid" : "No Expenses"),
+          paymentDate: null,
+          paymentMode: null,
+          transactionId: null,
+          delayDays: 0,
+          lateFeeApplied: false,
+          dueDate: null,
+          currentExpenses: monthExpenses.map(e => ({
+            expenseId: e._id,
+            serviceType: e.serviceType || "",
+            amount: e.amount || 0,
+            amountPaid: e.amountPaid || 0,
+            remaining: Math.max(0, (e.amount || 0) - (e.amountPaid || 0)),
+            expenseDate: e.expenseDate || "",
+            remark: e.remark || "",
+            status: e.status || "Pending",
+            addEveryMonth: e.addEveryMonth || false,
+          })),
+          maintenanceIncluded: false,
+        };
+      }
+    }
+
+    // Filter leaseExpensesList if maintenance is OFF and calculate totals
+    let finalLeaseExpenses = leaseExpensesList;
+    let expenseTotals = null;
+    if (isLeaseSystem && leaseDoc && !leaseDoc.terms?.maintenanceIncluded) {
+      finalLeaseExpenses = leaseExpensesList.filter(e => ["Pending", "Partially Paid"].includes(e.status));
+      const totalExpenses = leaseExpensesList.reduce((sum, e) => sum + (e.amount || 0), 0);
+      const totalPaid = leaseExpensesList.reduce((sum, e) => sum + (e.amountPaid || 0), 0);
+      const totalRemaining = leaseExpensesList.reduce((sum, e) => sum + Math.max(0, (e.amount || 0) - (e.amountPaid || 0)), 0);
+      expenseTotals = {
+        totalExpenses,
+        totalExpensesPaid: totalPaid,
+        totalExpensesRemaining: totalRemaining
+      };
     }
 
     // Structure the response
@@ -1038,30 +1216,26 @@ const tenantProfile = asyncHandler(async (req, res) => {
           remarks: p.remarks || ""
         })),
         
-        maintenancePayments: leaseMaintenancePayments.map(p => ({
-          paymentId: p._id || "",
-          month: p.month || "",
-          year: p.year || 0,
-          baseMaintenanceCharges: p.baseMaintenanceCharges || 0,
-          lateFeeAmount: p.lateFeeAmount || 0,
-          totalPayable: p.totalPayable || 0,
-          totalPaid: p.totalPaid || 0,
-          remainingBalance: p.remainingBalance || 0,
-          dueDate: p.dueDate || "",
-          status: p.status || "Pending",
-          paymentDate: p.paymentDate || "",
-          paymentMethod: p.paymentMethod || "",
-          transactionId: p.transactionId || ""
-        })),
-        
-        leaseExpenses: leaseExpensesList.map(e => ({
+        leaseExpenses: finalLeaseExpenses.map(e => ({
           expenseId: e._id || "",
           serviceType: e.serviceType || "",
           amount: e.amount || 0,
+          amountPaid: e.amountPaid || 0,
+          remaining: Math.max(0, (e.amount || 0) - (e.amountPaid || 0)),
           expenseDate: e.expenseDate || "",
-          remark: e.remark || ""
+          remark: e.remark || "",
+          status: e.status || ""
         })),
         
+        ...(expenseTotals ? {
+          totalExpenses: expenseTotals.totalExpenses,
+          totalExpensesPaid: expenseTotals.totalExpensesPaid,
+          totalExpensesRemaining: expenseTotals.totalExpensesRemaining
+        } : {}),
+
+        // 📊 Current month maintenance / expenses (based on month/year query)
+        currentMonthMaintenance: currentMonthMaintenance,
+
         summary: {
           totalLeaseAmountPaid: leaseAmountPayments.reduce((sum, p) => sum + (p.amount || 0), 0),
           remainingLeaseAmount: Math.max(0, (leaseDoc.leaseAmount || 0) - leaseAmountPayments.reduce((sum, p) => sum + (p.amount || 0), 0)),

@@ -661,6 +661,57 @@ const getMaintenancePayments = async ({ leaseId, page, limit }) => {
 };
 
 /**
+ * 🔄 Unified cascade helper to recalculate previousBalance and status for subsequent installments.
+ * This correctly handles both unpaid balance carry-forwards (positive values) and overpayment credits (negative values).
+ */
+const cascadeMaintenancePayments = async (leaseAgreementId, startInstallmentNumber) => {
+  const subsequentPayments = await MaintenancePayment.find({
+    leaseAgreement: leaseAgreementId,
+    installmentNumber: { $gte: startInstallmentNumber },
+  }).sort({ installmentNumber: 1 });
+
+  if (subsequentPayments.length === 0) return;
+
+  // We need to calculate what the starting previousBalance should be.
+  // It is based on the installment just BEFORE the first one in subsequentPayments.
+  let currentCarryOver = 0;
+  const firstPayment = subsequentPayments[0];
+  if (firstPayment.installmentNumber > 1) {
+    const prevPayment = await MaintenancePayment.findOne({
+      leaseAgreement: leaseAgreementId,
+      installmentNumber: firstPayment.installmentNumber - 1,
+    });
+    if (prevPayment) {
+      const grossCharge =
+        (prevPayment.maintenanceAmount || 0) +
+        (prevPayment.lateFeeAmount || 0) +
+        (prevPayment.expensesTotal || 0) -
+        (prevPayment.discountAmount || 0);
+
+      currentCarryOver = (prevPayment.previousBalance || 0) + grossCharge - (prevPayment.totalPaid || 0);
+    }
+  }
+
+  for (const payment of subsequentPayments) {
+    const oldPrev = payment.previousBalance || 0;
+    payment.previousBalance = currentCarryOver;
+
+    // Trigger pre-save hook to recalculate totalPayable, remainingBalance, status
+    await payment.save();
+
+    const grossCharge =
+      (payment.maintenanceAmount || 0) +
+      (payment.lateFeeAmount || 0) +
+      (payment.expensesTotal || 0) -
+      (payment.discountAmount || 0);
+
+    // Calculate the carryOver to the next installment
+    currentCarryOver = (payment.previousBalance || 0) + grossCharge - (payment.totalPaid || 0);
+    console.log(`🔄 [Cascade] Installment #${payment.installmentNumber}: previousBalance ${oldPrev} → ${payment.previousBalance}, next carryOver → ${currentCarryOver}`);
+  }
+};
+
+/**
  * 💳 Process a maintenance payment (with late fee calculation)
  */
 const processMaintenancePayment = async ({ paymentId, user, userType, body }) => {
@@ -730,6 +781,9 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
   // Status is auto-updated by the pre-save hook
   await leaseRepository.saveMaintenancePayment(payment);
 
+  // 🔄 Recalculate and cascade all balances/credits starting from the next installment
+  await cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
+
   return payment;
 };
 
@@ -780,23 +834,8 @@ const applyMaintenanceDiscount = async ({ paymentId, user, userType, body }) => 
   // pre-save hook auto-recalculates totalPayable, remainingBalance, status
   await leaseRepository.saveMaintenancePayment(payment);
 
-  // CASCADE: Recalculate previousBalance on all subsequent installments
-  const subsequentPayments = await MaintenancePayment.find({
-    leaseAgreement: payment.leaseAgreement,
-    installmentNumber: { $gt: payment.installmentNumber },
-  }).sort({ installmentNumber: 1 });
-
-  let prevRemaining = payment.remainingBalance || 0;
-  for (const future of subsequentPayments) {
-    const oldPrev = future.previousBalance || 0;
-    if (Math.abs(oldPrev - prevRemaining) > 0.01) {
-      future.previousBalance = prevRemaining;
-      // pre-save hook handles totalPayable/remainingBalance/status
-      await future.save();
-      console.log(`🔄 [Discount Cascade] Installment #${future.installmentNumber}: previousBalance ${oldPrev} → ${prevRemaining}`);
-    }
-    prevRemaining = future.remainingBalance || 0;
-  }
+  // 🔄 Recalculate and cascade all balances/credits starting from the next installment
+  await cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
 
   return payment;
 };
@@ -1234,6 +1273,18 @@ const createLeaseFlat = async ({ user, body = {} }) => {
   return flat;
 };
 
+/**
+ * 🔄 Recalculate all maintenance payments for a lease agreement.
+ * This runs the unified cascade from installment #1 all the way to the end.
+ */
+const recalculateLeaseMaintenance = async ({ leaseId }) => {
+  const lease = await leaseRepository.findLeaseById(leaseId);
+  if (!lease) throw new ApiError(404, "Lease agreement not found.");
+
+  await cascadeMaintenancePayments(lease._id, 1);
+  return { success: true, message: "Lease maintenance payments recalculated successfully." };
+};
+
 // =============================================
 //  EXPORT
 // =============================================
@@ -1256,6 +1307,8 @@ export const leaseService = {
   processMaintenancePayment,
   applyMaintenanceDiscount,
   getCurrentMaintenance,
+  recalculateLeaseMaintenance,
+  cascadeMaintenancePayments,
   // Summary
   getPaymentSummary,
   acceptLease,

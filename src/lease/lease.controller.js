@@ -407,3 +407,16 @@ export const getLeasePaymentSummary = asyncHandler(async (req, res) => {
     ApiResponse.success(summary, "Payment summary fetched successfully.")
   );
 });
+
+/**
+ * 🔄 POST /lease/:id/maintenance/recalculate
+ * Recalculate all maintenance payments for a lease agreement.
+ */
+export const recalculateLeaseMaintenance = asyncHandler(async (req, res) => {
+  const result = await leaseService.recalculateLeaseMaintenance({
+    leaseId: req.params.id,
+  });
+  return res.status(200).json(
+    ApiResponse.success({}, result.message)
+  );
+});
