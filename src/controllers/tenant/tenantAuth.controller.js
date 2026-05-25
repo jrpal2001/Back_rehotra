@@ -676,6 +676,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
       isBlocked: tenant.isBlocked || false,
       isActiveTenant: tenant.isActiveTenant || false,
       tenantType: tenant.tenantType || "Primary",  // Primary or Roommate
+      isLease: isLeaseSystem || (tenant.flat?.usageType === "Lease"),
+      usageType: tenant.flat?.usageType || (isLeaseSystem ? "Lease" : "Rent"),
 
       // Documents
       documents: {
