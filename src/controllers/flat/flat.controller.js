@@ -375,6 +375,12 @@ const updateFlat = asyncHandler(async (req, res) => {
     if (parsedBody.petsAllowed !== undefined) {
       parsedBody.petsAllowed = parsedBody.petsAllowed === 'true' || parsedBody.petsAllowed === true;
     }
+    if (parsedBody.leaseAmount !== undefined) {
+      parsedBody.leaseAmount = Number(parsedBody.leaseAmount) || 0;
+    }
+    if (parsedBody.leaseMaintenanceAmount !== undefined) {
+      parsedBody.leaseMaintenanceAmount = Number(parsedBody.leaseMaintenanceAmount) || 0;
+    }
 
     // ✅ Restrict fields based on tenant assignment
     // Fields that can ALWAYS be updated (even with tenant)
@@ -1329,15 +1335,26 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           : null;
 
         let leaseAmountPaymentStatus = null;
-        let maintenancePaymentStatus = null;
+        let maintenancePaymentStatus = undefined;
+        let finalDueDate = dueDateSource ? dueDateSource.rentDueDate : "";
+        let finalDueDateIST = dueDateISTMoment?.format("YYYY-MM-DD") || null;
+        let finalDueDateFormatted = dueDateISTMoment?.format("D MMM YYYY") || null;
 
         if (lease) {
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
-          try {
-            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
-            maintenancePaymentStatus = maintObj?.status || "Pending";
-          } catch (error) {
-            maintenancePaymentStatus = "Error";
+          const maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
+          if (maintenanceIncluded) {
+            try {
+              const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+              maintenancePaymentStatus = maintObj?.status || "Pending";
+              if (maintObj) {
+                finalDueDate = maintObj.dueDate || "";
+                finalDueDateIST = maintObj.dueDateIST || null;
+                finalDueDateFormatted = maintObj.dueDateFormatted || null;
+              }
+            } catch (error) {
+              maintenancePaymentStatus = "Error";
+            }
           }
         }
 
@@ -1357,13 +1374,13 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           maintenanceIncluded: lease?.terms?.maintenanceIncluded || false,
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
-          dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
+          dueDate: finalDueDate,
           // ✅ New fields: avoid UTC date shift in UI
-          dueDateIST: dueDateISTMoment?.format("YYYY-MM-DD") || null,
-          dueDateFormatted: dueDateISTMoment?.format("D MMM YYYY") || null,
+          dueDateIST: finalDueDateIST,
+          dueDateFormatted: finalDueDateFormatted,
           paymentStatus: paymentStatus,
           leaseAmountPaymentStatus,
-          maintenancePaymentStatus,
+          ...(maintenancePaymentStatus !== undefined && { maintenancePaymentStatus }),
           rentAmount: assignment?.rentAmount || activeTenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
           manager: flat.manager ? {
@@ -1737,15 +1754,26 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
 
 
         let leaseAmountPaymentStatus = null;
-        let maintenancePaymentStatus = null;
+        let maintenancePaymentStatus = undefined;
+        let finalDueDate = dueDateSource ? dueDateSource.rentDueDate : "";
+        let finalDueDateIST = finalDueDateISTMoment?.format("YYYY-MM-DD") || null;
+        let finalDueDateFormatted = finalDueDateISTMoment?.format("D MMM YYYY") || null;
 
         if (lease) {
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
-          try {
-            const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
-            maintenancePaymentStatus = maintObj?.status || "Pending";
-          } catch (error) {
-            maintenancePaymentStatus = "Error";
+          const maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
+          if (maintenanceIncluded) {
+            try {
+              const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+              maintenancePaymentStatus = maintObj?.status || "Pending";
+              if (maintObj) {
+                finalDueDate = maintObj.dueDate || "";
+                finalDueDateIST = maintObj.dueDateIST || null;
+                finalDueDateFormatted = maintObj.dueDateFormatted || null;
+              }
+            } catch (error) {
+              maintenancePaymentStatus = "Error";
+            }
           }
         }
 
@@ -1765,13 +1793,13 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           maintenanceIncluded: lease?.terms?.maintenanceIncluded || false,
           roomType: flat.flatType || "",
           ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
-          dueDate: dueDateSource ? dueDateSource.rentDueDate : "",
+          dueDate: finalDueDate,
           // ✅ New fields: avoid UTC date shift in UI
-          dueDateIST: finalDueDateISTMoment?.format("YYYY-MM-DD") || null,
-          dueDateFormatted: finalDueDateISTMoment?.format("D MMM YYYY") || null,
+          dueDateIST: finalDueDateIST,
+          dueDateFormatted: finalDueDateFormatted,
           paymentStatus: paymentStatus,
           leaseAmountPaymentStatus,
-          maintenancePaymentStatus,
+          ...(maintenancePaymentStatus !== undefined && { maintenancePaymentStatus }),
           rentAmount: activeAssignment?.rentAmount || flat.tenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
         });
