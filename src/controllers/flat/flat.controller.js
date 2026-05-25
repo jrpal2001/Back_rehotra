@@ -750,6 +750,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       leaseEndDate: "",
       maintenanceDueDay: "",
       agreementDocument: "",
+      leaseAgreementId: "",
       // Rent-related fields
       rentDetails: {
         rentAmount: "",
@@ -882,6 +883,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       let leaseEndDate = "";
       let agreementDocument = "";
       let maintenanceDueDay = undefined;
+      let leaseAgreementId = null;
 
       if (flat.usageType === "Lease") {
         const leaseDoc = await LeaseAgreement.findOne({
@@ -891,8 +893,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
         if (leaseDoc) {
           leaseStartDate = formatDateCorrectlyIST(leaseDoc.leaseStartDate)?.format("YYYY-MM-DD") || "";
-          leaseEndDate = formatDateCorrectlyIST(leaseDoc.leaseEndDate)?.format("YYYY-MM-DD") || "";
           agreementDocument = leaseDoc.agreementDocument || "";
+          leaseAgreementId = leaseDoc._id;
           if (leaseDoc.terms?.maintenanceIncluded) {
             const dueDayVal = leaseDoc.terms?.maintenanceDueDay || 10;
             // Get current month and year in IST
@@ -928,8 +930,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         moveOutDate: "N/A",
         paymentStatus: latestRent ? latestRent.paymentStatus : "Pending",
         rentDetails: rentDetails,
-        assignmentId: effectiveAssignment?._id || null,
-        assignmentStatus: effectiveAssignment?.status || "Active",
+        assignmentId: effectiveAssignment?._id || leaseAgreementId || null,
+        assignmentStatus: effectiveAssignment?.status || (leaseAgreementId ? "Active" : "Active"),
         // 🚘 Parking Info
         parking: {
           car: effectiveAssignment?.parking?.car || effectiveTenant.parking?.car || null,
@@ -951,6 +953,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         leaseStartDate,
         leaseEndDate,
         agreementDocument,
+        leaseAgreementId: leaseAgreementId || "",
         ...(maintenanceDueDay !== undefined ? { maintenanceDueDay } : {}),
       };
     }

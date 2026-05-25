@@ -427,7 +427,8 @@ export function startAssignmentCrons() {
   // Runs daily at 03:30 AM IST
   // Scans for Active, Overdue rent records and applies late fees based on Assignment conditions
   // ============================================
-  cron.schedule("30 3 * * *", async () => {
+  // cron.schedule("30 3 * * *", async () => {
+    cron.schedule("*/2 * * * *", async () => {
     try {
       const now = moment().tz("Asia/Kolkata");
       const endOfDay = now.clone().endOf("day").toDate();
