@@ -740,6 +740,10 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       gender: "",
       religion: "",
       education: "",
+      leaseStartDate: "",
+      leaseEndDate: "",
+      maintenanceDueDay: "",
+      agreementDocument: "",
       // Rent-related fields
       rentDetails: {
         rentAmount: "",
@@ -867,6 +871,38 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rentIncreaseValue: effectiveAssignment?.conditions?.rentIncreaseValue || tenantConditions?.rentIncreaseValue || null,
       };
 
+      // 🔍 Fetch Lease Agreement details if this is a lease flat
+      let leaseStartDate = "";
+      let leaseEndDate = "";
+      let agreementDocument = "";
+      let maintenanceDueDay = undefined;
+
+      if (flat.usageType === "Lease") {
+        const leaseDoc = await LeaseAgreement.findOne({
+          flat: flatId,
+          status: { $in: ["Active", "Pending Acceptance"] },
+        }).lean();
+
+        if (leaseDoc) {
+          leaseStartDate = formatDateCorrectlyIST(leaseDoc.leaseStartDate)?.format("YYYY-MM-DD") || "";
+          leaseEndDate = formatDateCorrectlyIST(leaseDoc.leaseEndDate)?.format("YYYY-MM-DD") || "";
+          agreementDocument = leaseDoc.agreementDocument || "";
+          if (leaseDoc.terms?.maintenanceIncluded) {
+            const dueDayVal = leaseDoc.terms?.maintenanceDueDay || 10;
+            // Get current month and year in IST
+            const nowIST = moment.tz("Asia/Kolkata");
+            // Construct the due date for the current month and year using the dueDayVal
+            const dueDateMoment = moment.tz({
+              year: nowIST.year(),
+              month: nowIST.month(), // 0-indexed in moment
+              day: dueDayVal
+            }, "Asia/Kolkata");
+            
+            maintenanceDueDay = dueDateMoment.format("YYYY-MM-DD");
+          }
+        }
+      }
+
       currentTenantDetails = {
         id: effectiveTenant._id || "",
         name: effectiveTenant.fullName || "",
@@ -906,6 +942,10 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         gender: effectiveTenant.gender || "",
         religion: effectiveTenant.religion || "",
         education: effectiveTenant.education || "",
+        leaseStartDate,
+        leaseEndDate,
+        agreementDocument,
+        ...(maintenanceDueDay !== undefined ? { maintenanceDueDay } : {}),
       };
     }
 
