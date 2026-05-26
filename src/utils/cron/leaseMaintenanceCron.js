@@ -3,6 +3,10 @@ import moment from "moment-timezone";
 import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
 import { MaintenancePayment } from "../../lease/LeasePayment.model.js";
 import { LeaseExpense } from "../../lease/LeaseExpense.model.js";
+import {
+  notifyAgreementRenewal,
+  notifyLeaseMaintenanceReminder,
+} from "../../services/notification.service.js";
 
 const IST = "Asia/Kolkata";
 
@@ -286,6 +290,135 @@ export function startLeaseMaintenanceCron() {
       }
 
       console.log(`✅ [Cron] Step 2: Cloned ${clonedCount} recurring expense(s), merged ${mergedCount} into maintenance bills.`);
+
+      // ============================================
+      // STEP 3: LEASE EXPIRATION REMINDERS
+      // (Runs every day)
+      // 1. 30 days (1 month) before leaseEndDate
+      // 2. 10 days before leaseEndDate
+      // 3. 2 days before leaseEndDate
+      // ============================================
+      const activeLeases = await LeaseAgreement.find({
+        status: "Active",
+      })
+        .populate("tenant")
+        .populate("flat")
+        .populate("building")
+        .lean();
+
+      let leaseRenewalCount = 0;
+      for (const lease of activeLeases) {
+        if (!lease.leaseEndDate) continue;
+
+        const leaseEndDate = moment.tz(lease.leaseEndDate, IST).startOf("day");
+        const daysRemaining = leaseEndDate.diff(now.clone().startOf("day"), "days");
+
+        if ([30, 10, 2].includes(daysRemaining)) {
+          try {
+            await notifyAgreementRenewal(
+              lease.owner,
+              lease.manager,
+              lease.tenant?._id || lease.tenant,
+              {
+                tenantName: lease.tenant?.fullName || "Tenant",
+                buildingName: lease.building?.buildingName || "",
+                flatNumber: lease.flat?.flatNumber || "",
+                renewalDate: leaseEndDate.format("DD MMM YYYY"),
+                daysRemaining: daysRemaining,
+              }
+            );
+            leaseRenewalCount++;
+            console.log(`✅ [Cron] Sent ${daysRemaining}-day lease renewal reminder for Flat ${lease.flat?.flatNumber || "unknown"}`);
+          } catch (err) {
+            console.error(`❌ [Cron] Failed to send lease renewal reminder for lease ${lease._id}:`, err);
+          }
+        }
+      }
+      console.log(`⏰ [Cron] Step 3: Lease expiration check finished. Sent ${leaseRenewalCount} reminder(s).`);
+
+      // ============================================
+      // STEP 4: LEASE MAINTENANCE PAYMENT REMINDERS
+      // (Runs every day)
+      // 1. 2 days before paymentStartDate
+      // 2. On paymentStartDate
+      // 3. On dueDate
+      // ============================================
+      const activePayments = await MaintenancePayment.find({
+        status: { $in: ["Pending", "Partially Paid", "Overdue"] },
+      })
+        .populate("tenant")
+        .populate("flat")
+        .lean();
+
+      const paymentLeaseIds = [...new Set(activePayments.map((p) => String(p.leaseAgreement)))];
+      const activeLeasesMap = {};
+      if (paymentLeaseIds.length > 0) {
+        const leases = await LeaseAgreement.find({ _id: { $in: paymentLeaseIds } })
+          .populate("building")
+          .lean();
+        leases.forEach((l) => { activeLeasesMap[String(l._id)] = l; });
+      }
+
+      let maintenanceReminderCount = 0;
+      for (const payment of activePayments) {
+        const lease = activeLeasesMap[String(payment.leaseAgreement)];
+        if (!lease) continue;
+
+        const tenantName = payment.tenant?.fullName || lease.tenant?.fullName || "Tenant";
+        const flatNumber = payment.flat?.flatNumber || lease.flat?.flatNumber || "Unknown";
+        const buildingName = lease.building?.buildingName || "";
+
+        const isPrepaid = lease.terms?.maintenancePaymentMode === "Prepaid";
+
+        let paymentStartDate;
+        if (isPrepaid) {
+          if (!payment.startDate) continue;
+          paymentStartDate = moment.tz(payment.startDate, IST).startOf("day");
+        } else {
+          if (!payment.endDate) continue;
+          paymentStartDate = moment.tz(payment.endDate, IST).add(1, "day").startOf("day");
+        }
+
+        const dueDate = moment.tz(payment.dueDate, IST).startOf("day");
+        const todayStart = now.clone().startOf("day");
+
+        const daysUntilPaymentStart = paymentStartDate.diff(todayStart, "days");
+        const isPaymentStartToday = paymentStartDate.isSame(todayStart, "day");
+        const isDueDateToday = dueDate.isSame(todayStart, "day");
+
+        let reminderType = null;
+        if (daysUntilPaymentStart === 2) {
+          reminderType = "upcoming_2_days";
+        } else if (isPaymentStartToday) {
+          reminderType = "start_day";
+        } else if (isDueDateToday) {
+          reminderType = "due_day";
+        }
+
+        if (reminderType) {
+          try {
+            await notifyLeaseMaintenanceReminder(
+              lease.owner,
+              lease.manager,
+              payment.tenant?._id || lease.tenant,
+              {
+                tenantName,
+                buildingName,
+                flatNumber,
+                periodLabel: payment.periodLabel || `${payment.month} ${payment.year}`,
+                amount: payment.totalPayable || 0,
+                dueDate: dueDate.format("DD MMM YYYY"),
+                type: reminderType,
+              }
+            );
+            maintenanceReminderCount++;
+            console.log(`✅ [Cron] Sent lease maintenance reminder (${reminderType}) for Flat ${flatNumber}, period ${payment.periodLabel}`);
+          } catch (err) {
+            console.error(`❌ [Cron] Failed to send maintenance reminder for payment ${payment._id}:`, err);
+          }
+        }
+      }
+      console.log(`⏰ [Cron] Step 4: Lease maintenance payment check finished. Sent ${maintenanceReminderCount} reminder(s).`);
 
     } catch (err) {
       console.error("❌ [Cron] Lease maintenance check failed:", err);

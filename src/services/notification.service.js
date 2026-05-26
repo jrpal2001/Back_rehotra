@@ -20,6 +20,7 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "YEARLY_RENT_INCREASE": "yearlyRentIncrease",
     "AGREEMENT_RENEWAL": "agreementRenewal",
     "RENT_DISCOUNT_APPLIED": null,
+    "LEASE_MAINTENANCE_REMINDER": null,
     // These types don't have settings, always send
     "MAINTENANCE_REQUEST": null,
     "NEW_TENANT_ADDED": null,
@@ -372,6 +373,41 @@ export async function notifyAgreementRenewal(ownerId, managerId, tenantId, detai
         flatNumber: flatNumber || "",
         renewalDate: renewalDate || "",
         daysRemaining: String(daysRemaining || "")
+    };
+
+    const userIds = [ownerId, managerId, tenantId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
+ * ⏰ Notify about lease maintenance payment due/upcoming
+ */
+export async function notifyLeaseMaintenanceReminder(ownerId, managerId, tenantId, details) {
+    const { tenantName, buildingName, flatNumber, periodLabel, amount, dueDate, type } = details;
+
+    let title = "";
+    let body = "";
+
+    if (type === "upcoming_2_days") {
+        title = `⏰ Maintenance Payment Upcoming - Flat ${flatNumber}`;
+        body = `🏢 ${buildingName || 'Building'} | Flat ${flatNumber}\n👤 Tenant: ${tenantName}\n📅 Maintenance for ${periodLabel} is starting soon. Payable: ₹${amount}.\n💳 Payment period starts in 2 days. Due Date: ${dueDate}.`;
+    } else if (type === "start_day") {
+        title = `📅 Maintenance Period Started - Flat ${flatNumber}`;
+        body = `🏢 ${buildingName || 'Building'} | Flat ${flatNumber}\n👤 Tenant: ${tenantName}\n📅 Maintenance payment for ${periodLabel} is now open. Payable: ₹${amount}.\n💳 Due Date: ${dueDate}.`;
+    } else if (type === "due_day") {
+        title = `⚠️ Maintenance Payment Due Today - Flat ${flatNumber}`;
+        body = `🏢 ${buildingName || 'Building'} | Flat ${flatNumber}\n👤 Tenant: ${tenantName}\n📅 Maintenance payment for ${periodLabel} is due TODAY.\n💳 Total Payable: ₹${amount}. Please pay immediately.`;
+    }
+
+    const data = {
+        type: "LEASE_MAINTENANCE_REMINDER",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        flatNumber: flatNumber || "",
+        periodLabel: periodLabel || "",
+        amount: String(amount || 0),
+        dueDate: dueDate || "",
+        reminderType: type,
     };
 
     const userIds = [ownerId, managerId, tenantId].filter(Boolean);
@@ -750,6 +786,7 @@ export const notificationService = {
     notifyUpcomingMonthRent,
     notifyYearlyRentIncrease,
     notifyAgreementRenewal,
+    notifyLeaseMaintenanceReminder,
     notifyMaintenanceRequest,
     notifyNewTenantAdded,
     notifyAssignmentPending,
