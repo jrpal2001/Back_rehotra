@@ -823,7 +823,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
           carryForwardBalance: 0,
           paymentStatus: "Inactive",
           rentDueDate: null,
-          isRentHidden: true
+          isRentHidden: true,
+          lateFeeAmount: 0
         },
         securityDeposit: {
           totalDeposit: 0,
@@ -1025,7 +1026,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
             rentDueDate: latestActiveRent.rentDueDate,
             rentDueDateIST: rentDueDateIST?.format("YYYY-MM-DD") || null,
             rentDueDateFormatted: rentDueDateIST?.format("D MMM YYYY") || null,
-            isRentHidden: isRentHidden
+            isRentHidden: isRentHidden,
+            lateFeeAmount: latestActiveRent.lateFeeAmount || 0
           };
         })() : {
           month: "",
@@ -1045,6 +1047,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
           carryForwardBalance: 0,
           paymentStatus: "No Rent Record",
           rentDueDate: null,
+          lateFeeAmount: 0
         },
         securityDeposit: {
           totalDeposit: tenant.securityDeposit?.totalDeposit || 0,
@@ -1172,6 +1175,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
         leaseType: tenant.conditions?.leaseType || "",
         lastIncreaseDate: tenant.conditions?.lastIncreaseDate || "",
         agreement: tenant.conditions?.agreement || null,
+        lateFee: {
+          enabled: tenant.conditions?.lateFee?.enabled || false,
+          frequency: tenant.conditions?.lateFee?.frequency || "Weekly",
+          type: tenant.conditions?.lateFee?.type || "Flat",
+          value: tenant.conditions?.lateFee?.value || 0,
+        },
       },
 
       // Rent Increase History
