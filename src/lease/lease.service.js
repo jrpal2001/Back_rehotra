@@ -555,6 +555,29 @@ const terminateLease = async ({ leaseId, user, userType, body = {} }) => {
   flat.isAvailable = true;
   flat.tenant = null;
   flat.tolet = true;
+
+  // Add lease tenant to flat's previousTenants history
+  if (flat) {
+    if (!flat.previousTenants) {
+      flat.previousTenants = [];
+    }
+    const alreadyLoggedForLease = flat.previousTenants.some(
+      (record) =>
+        record.leaseAgreement &&
+        record.leaseAgreement.toString() === lease._id.toString()
+    );
+    if (!alreadyLoggedForLease) {
+      flat.previousTenants.push({
+        leaseAgreement: lease._id,
+        tenant: lease.tenant,
+        leaseStartDate: lease.leaseStartDate || lease.createdAt,
+        leaseEndDate: lease.termination?.terminatedAt || new Date(),
+        leaseAmount: lease.leaseAmount || 0,
+        addedAt: new Date(),
+      });
+    }
+  }
+
   await flat.save();
 
   // Reset tenant profile to unassign the tenant from this flat/building

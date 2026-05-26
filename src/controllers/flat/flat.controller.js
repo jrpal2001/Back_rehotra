@@ -964,27 +964,49 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
     let previousTenants = [];
     if (flat.previousTenants?.length > 0) {
       previousTenants = flat.previousTenants
-        .map((t) => ({
-          id: t.tenant?._id || "",
-          name: t.tenant?.fullName || "",
-          rehotraID: t.tenant?.rehotraID || "",
-          phone: t.tenant?.phone || "",
-          profilePhoto: t.tenant?.profilePhoto || "",
-          familyMembers: t.tenant?.totalMembers || "",
-          idProofs: t.tenant?.idProof || "",
-          moveInDate: formatDateCorrectlyIST(t.moveInDate)?.format("YYYY-MM-DD") || "",
-          moveOutDate: formatDateCorrectlyIST(t.moveOutDate)?.format("YYYY-MM-DD") || "",
-          rentAmount: t.rentAmount || "",
-          assignedId: t.assignment || "",
-          email: t.tenant?.email || "",
-          address: t.tenant?.address || "",
-          dob: formatDateCorrectlyIST(t.tenant?.dateOfBirth)?.format("YYYY-MM-DD") || "",
-          gender: t.tenant?.gender || "",
-          religion: t.tenant?.religion || "",
-          education: t.tenant?.education || "",
-        }))
+        .map((t) => {
+          const isLease = !!t.leaseAgreement;
+          const common = {
+            id: t.tenant?._id || "",
+            name: t.tenant?.fullName || "",
+            rehotraID: t.tenant?.rehotraID || "",
+            phone: t.tenant?.phone || "",
+            profilePhoto: t.tenant?.profilePhoto || "",
+            familyMembers: t.tenant?.totalMembers || "",
+            idProofs: t.tenant?.idProof || "",
+            email: t.tenant?.email || "",
+            address: t.tenant?.address || "",
+            dob: formatDateCorrectlyIST(t.tenant?.dateOfBirth)?.format("YYYY-MM-DD") || "",
+            gender: t.tenant?.gender || "",
+            religion: t.tenant?.religion || "",
+            education: t.tenant?.education || "",
+            isLease,
+          };
+
+          if (isLease) {
+            return {
+              ...common,
+              leaseAgreementId: t.leaseAgreement || "",
+              leaseStartDate: formatDateCorrectlyIST(t.leaseStartDate)?.format("YYYY-MM-DD") || "",
+              leaseEndDate: formatDateCorrectlyIST(t.leaseEndDate)?.format("YYYY-MM-DD") || "",
+              leaseAmount: t.leaseAmount || "",
+            };
+          } else {
+            return {
+              ...common,
+              moveInDate: formatDateCorrectlyIST(t.moveInDate)?.format("YYYY-MM-DD") || "",
+              moveOutDate: formatDateCorrectlyIST(t.moveOutDate)?.format("YYYY-MM-DD") || "",
+              rentAmount: t.rentAmount || "",
+              assignedId: t.assignment || "",
+            };
+          }
+        })
         .filter((t) => t.id || t.name || t.rehotraID || t.phone)
-        .sort((a, b) => new Date(b.moveOutDate) - new Date(a.moveOutDate));
+        .sort((a, b) => {
+          const dateA = a.isLease ? a.leaseEndDate : a.moveOutDate;
+          const dateB = b.isLease ? b.leaseEndDate : b.moveOutDate;
+          return new Date(dateB) - new Date(dateA);
+        });
     }
 
     // ------------------------------------
@@ -1816,7 +1838,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           emptyFlats.push({
             flatId: flat._id,
             type: "vacated",
-            vacatedDate: lastTenant.moveOutDate || "",
+            vacatedDate: lastTenant.moveOutDate || lastTenant.leaseEndDate || "",
             flatNo: flat.flatNumber || "",
             lastTenant: lastTenant.tenant?.fullName ?? "",
             floor: flat.floorLabel || "",

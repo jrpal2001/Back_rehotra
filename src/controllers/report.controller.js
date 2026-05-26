@@ -202,9 +202,9 @@ const getalltenants = asyncHandler(async (req, res) => {
                 floorLabel: flat.floorLabel,
               },
               // Use stored rentAmount in history or fallback
-              rentAmount: pt.rentAmount,
-              moveInDate: pt.moveInDate,
-              moveOutDate: pt.moveOutDate,
+              rentAmount: pt.rentAmount || pt.leaseAmount,
+              moveInDate: pt.moveInDate || pt.leaseStartDate,
+              moveOutDate: pt.moveOutDate || pt.leaseEndDate,
               totalMembers: 1 + (pt.tenant.familyDetails?.length || 0),
               status: "Moved Out",
             });

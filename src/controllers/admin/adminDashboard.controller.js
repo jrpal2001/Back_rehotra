@@ -1553,7 +1553,7 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
           status: "Empty",
           tenantName: lastTenant?.tenant?.fullName || "N/A",
           tenantPhone: lastTenant?.tenant?.phone || "N/A",
-          leaseEndDate: lastTenant?.moveOutDate || "N/A",
+          leaseEndDate: lastTenant?.moveOutDate || lastTenant?.leaseEndDate || "N/A",
         });
       }
     });

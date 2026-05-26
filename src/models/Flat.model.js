@@ -56,6 +56,11 @@ const flatSchema = new Schema(
           ref: "Assignment",
           default: null,
         },
+        leaseAgreement: {
+          type: Schema.Types.ObjectId,
+          ref: "LeaseAgreement",
+          default: null,
+        },
         tenant: {
           type: Schema.Types.ObjectId,
           ref: "Tenant",
@@ -64,6 +69,9 @@ const flatSchema = new Schema(
         moveInDate: { type: Date },
         moveOutDate: { type: Date },
         rentAmount: { type: Number },
+        leaseStartDate: { type: Date },
+        leaseEndDate: { type: Date },
+        leaseAmount: { type: Number },
         addedAt: { type: Date, default: Date.now },
       },
     ],
