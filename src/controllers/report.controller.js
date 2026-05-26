@@ -67,14 +67,19 @@ const getbuildings = asyncHandler(async (req, res) => {
     // Fetch stats for each building
     const results = await Promise.all(
       buildings.map(async (b) => {
+        // Get rent-only flat IDs for this building
+        const rentFlatIds = await Flat.find({ building: b._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id);
+
         // Get active tenant count for this building
         const activeTenants = await Tenant.countDocuments({
           building: b._id,
+          flat: { $in: rentFlatIdList },
           isActiveTenant: true,
         });
 
         // Get moved out tenant count from Flat.previousTenants
-        const flatsWithHistory = await Flat.find({ building: b._id })
+        const flatsWithHistory = await Flat.find({ building: b._id, usageType: "Rent" })
           .select("previousTenants")
           .lean();
 
@@ -82,15 +87,19 @@ const getbuildings = asyncHandler(async (req, res) => {
           return count + (flat.previousTenants?.length || 0);
         }, 0);
 
+        const totalFlats = await Flat.countDocuments({ building: b._id, usageType: "Rent" });
+        const occupiedFlats = await Flat.countDocuments({ building: b._id, usageType: "Rent", tenant: { $ne: null } });
+        const emptyFlats = await Flat.countDocuments({ building: b._id, usageType: "Rent", tenant: null });
+
         return {
           _id: b._id,
           buildingName: b.buildingName,
           buildingCity: b.buildingCity,
           buildingAddress: b.buildingAddress,
 
-          totalFlats: b.totalFlats,
-          occupiedFlats: b.occupiedFlats,
-          emptyFlats: b.vacantFlats,
+          totalFlats,
+          occupiedFlats,
+          emptyFlats,
 
           activeTenants,
           movedOutTenants,
@@ -145,9 +154,14 @@ const getalltenants = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
+    // Get rent-only flat IDs for this building
+    const rentFlatIds = await Flat.find({ building: buildingId, usageType: "Rent" }).select("_id").lean();
+    const rentFlatIdList = rentFlatIds.map(f => f._id);
+
     // 4️⃣ Fetch Active Tenants
     const activeTenantsRaw = await Tenant.find({
       building: buildingId,
+      flat: { $in: rentFlatIdList },
       isActiveTenant: true,
     })
       .populate("owner", "fullName phone email")
@@ -177,7 +191,7 @@ const getalltenants = asyncHandler(async (req, res) => {
     );
 
     // 6️⃣ Fetch Moved Out Tenants (History from Flats)
-    const flats = await Flat.find({ building: buildingId })
+    const flats = await Flat.find({ building: buildingId, usageType: "Rent" })
       .select("flatNumber floorLabel previousTenants")
       .populate({
         path: "previousTenants.tenant",
@@ -275,9 +289,14 @@ const getAllBuildingsTenants = asyncHandler(async (req, res) => {
     const RentModel = mongoose.model("Rent");
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
+        // Fetch rent-only flats
+        const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id);
+
         // Fetch all active tenants in this building
         const tenants = await Tenant.find({
           building: building._id,
+          flat: { $in: rentFlatIdList },
           isActiveTenant: true,
         })
           .populate("owner", "fullName phone email")
@@ -465,8 +484,10 @@ const getManagerAllBuildingsTenants = asyncHandler(async (req, res) => {
     const RentModel = mongoose.model("Rent");
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
-        // Get assigned flat IDs for this building
-        const assignedFlatIds = assignedFlatsByBuilding[building._id.toString()] || [];
+        // Fetch rent-only flats
+        const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id.toString());
+        const filteredFlatIds = assignedFlatIds.filter(id => rentFlatIdList.includes(id.toString()));
 
         // Build tenant query - filter by assigned flats if specified
         const tenantQuery = {
@@ -474,9 +495,10 @@ const getManagerAllBuildingsTenants = asyncHandler(async (req, res) => {
           isActiveTenant: true,
         };
 
-        // If manager has specific flats assigned, filter by them
         if (assignedFlatIds.length > 0) {
-          tenantQuery.flat = { $in: assignedFlatIds };
+          tenantQuery.flat = { $in: filteredFlatIds };
+        } else {
+          tenantQuery.flat = { $in: rentFlatIdList };
         }
 
         // Fetch tenants in assigned flats
@@ -588,9 +610,13 @@ const getsecurityDeposit = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
+    const rentFlatIds = await Flat.find({ building: buildingId, usageType: "Rent" }).select("_id").lean();
+    const rentFlatIdList = rentFlatIds.map(f => f._id);
+
     // 4️⃣ Fetch tenants with active status in this building
     const tenants = await Tenant.find({
       building: buildingId,
+      flat: { $in: rentFlatIdList },
       isActiveTenant: true,
     })
       .populate("flat", "flatNumber floorLabel securityDeposit rent")
@@ -712,9 +738,13 @@ const getAllBuildingsSecurityDeposit = asyncHandler(async (req, res) => {
     // 3️⃣ Process each building
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
+        const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id);
+
         // Fetch tenants with active status in this building
         const tenants = await Tenant.find({
           building: building._id,
+          flat: { $in: rentFlatIdList },
           isActiveTenant: true,
         })
           .populate("flat", "flatNumber floorLabel securityDeposit rent")
@@ -928,7 +958,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
         // Get all flats in this building
-        const flats = await Flat.find({ building: building._id }).lean();
+        const flats = await Flat.find({ building: building._id, usageType: "Rent" }).lean();
         const totalFlats = flats.length;
         const occupiedFlats = flats.filter(f => !f.isAvailable).length;
         const emptyFlats = totalFlats - occupiedFlats;
@@ -1171,8 +1201,12 @@ const rentdetails = asyncHandler(async (req, res) => {
     // - Prepaid: Rent Month = M, Report Month = M
     // - Postpaid: Rent Month = M, Report Month = M+1
 
+    const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+    const rentFlatIdList = rentFlatIds.map(f => f._id);
+
     const rentQuery = {
       building: building._id,
+      flat: { $in: rentFlatIdList },
       reportYear: requestedYear
     };
 
@@ -1422,6 +1456,7 @@ const rentdetails = asyncHandler(async (req, res) => {
     // ✅ Fetch all active tenants in this building for security deposit details (independent of rent records)
     const allTenants = await Tenant.find({
       building: building._id,
+      flat: { $in: rentFlatIdList },
       isActiveTenant: true,
     })
       .populate("flat", "flatNumber floorLabel securityDeposit rent")
@@ -1668,8 +1703,12 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
         // - Prepaid: Rent Month = M, Report Month = M
         // - Postpaid: Rent Month = M, Report Month = M+1
 
+        const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id);
+
         const rentQuery = {
           building: building._id,
+          flat: { $in: rentFlatIdList },
           owner: user._id,
           reportYear: requestedYear
         };
@@ -1941,9 +1980,13 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
     // 4️⃣ Fetch security deposit details for each building (independent of rent records)
     const buildingReportsWithDeposit = await Promise.all(
       buildingReports.map(async (buildingReport) => {
+        const rentFlatIds = await Flat.find({ building: buildingReport.buildingId, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id);
+
         // Fetch all active tenants in this building
         const allTenants = await Tenant.find({
           building: buildingReport.buildingId,
+          flat: { $in: rentFlatIdList },
           isActiveTenant: true,
         })
           .populate("flat", "flatNumber floorLabel securityDeposit rent")
@@ -2216,13 +2259,21 @@ const managerbuildings = asyncHandler(async (req, res) => {
         const assignedFlatIds = Array.from(assignedFlatMap.get(buildingKey) || []);
         const assignedFlatObjectIds = assignedFlatIds.map((id) => new mongoose.Types.ObjectId(id));
 
+        const rentFlatIds = await Flat.find({ building: b._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id.toString());
+        const filteredFlatIds = assignedFlatObjectIds.filter(id => rentFlatIdList.includes(id.toString()));
+        const filteredFlatObjectIds = filteredFlatIds.map(id => new mongoose.Types.ObjectId(id));
+
         const flatFilter = {
           building: b._id,
           manager: user._id,
+          usageType: "Rent",
         };
 
-        if (assignedFlatObjectIds.length > 0) {
-          flatFilter._id = { $in: assignedFlatObjectIds };
+        if (filteredFlatObjectIds.length > 0) {
+          flatFilter._id = { $in: filteredFlatObjectIds };
+        } else {
+          flatFilter._id = { $in: rentFlatIds.map(f => f._id) };
         }
 
         const flats = await Flat.find(flatFilter)
@@ -2237,7 +2288,7 @@ const managerbuildings = asyncHandler(async (req, res) => {
           building: b._id,
           isActiveTenant: true,
           manager: user._id,
-          flat: { $in: assignedFlatObjectIds.length ? assignedFlatObjectIds : flats.map((f) => f._id) },
+          flat: { $in: flats.map((f) => f._id) },
         });
 
         return {
@@ -2359,6 +2410,7 @@ const managertenants = asyncHandler(async (req, res) => {
       const flatsInBuilding = await Flat.find({
         _id: { $in: managerDoc.managedFlats },
         building: buildingId,
+        usageType: "Rent",
       }).select("_id").lean();
 
       flatsInBuilding.forEach(f => {
@@ -2368,7 +2420,15 @@ const managertenants = asyncHandler(async (req, res) => {
       });
     }
 
-    if (assignedFlatIds.length === 0) {
+    // Filter assignedFlatIds to Rent flats only
+    const rentFlatsInBuilding = await Flat.find({
+      building: buildingId,
+      usageType: "Rent",
+    }).select("_id").lean();
+    const rentFlatIdList = rentFlatsInBuilding.map(f => f._id.toString());
+    const filteredFlatIds = assignedFlatIds.filter(id => rentFlatIdList.includes(id));
+
+    if (filteredFlatIds.length === 0) {
       return res
         .status(200)
         .json(
@@ -2389,8 +2449,9 @@ const managertenants = asyncHandler(async (req, res) => {
 
     // Get flats stats for assigned flats only
     const assignedFlats = await Flat.find({
-      _id: { $in: assignedFlatIds },
+      _id: { $in: filteredFlatIds },
       building: buildingId,
+      usageType: "Rent",
     }).select("_id isAvailable tenant").lean();
 
     const totalFlats = assignedFlats.length;
@@ -2399,7 +2460,7 @@ const managertenants = asyncHandler(async (req, res) => {
 
     // Get tenants from assigned flats only with full profile details
     const tenants = await Tenant.find({
-      flat: { $in: assignedFlatIds },
+      flat: { $in: filteredFlatIds },
       building: buildingId,
       isActiveTenant: true,
     })
@@ -2566,12 +2627,20 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         const assignedFlatIds = Array.from(assignedFlatMap.get(buildingKey) || []);
         const assignedFlatObjectIds = assignedFlatIds.map((id) => new mongoose.Types.ObjectId(id));
 
+        const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id.toString());
+        const filteredFlatIds = assignedFlatObjectIds.filter(id => rentFlatIdList.includes(id.toString()));
+        const filteredFlatObjectIds = filteredFlatIds.map(id => new mongoose.Types.ObjectId(id));
+
         const flatFilter = {
           building: building._id,
+          usageType: "Rent",
         };
 
-        if (assignedFlatObjectIds.length > 0) {
-          flatFilter._id = { $in: assignedFlatObjectIds };
+        if (filteredFlatObjectIds.length > 0) {
+          flatFilter._id = { $in: filteredFlatObjectIds };
+        } else {
+          flatFilter._id = { $in: rentFlatIds.map(f => f._id) };
         }
 
         // Get only flats assigned to this manager in this building
@@ -2588,11 +2657,8 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
 
         const rentQuery = {
           building: building._id,
+          flat: flatFilter._id,
         };
-
-        if (assignedFlatObjectIds.length > 0) {
-          rentQuery.flat = { $in: assignedFlatObjectIds };
-        }
 
         if (isAllMonths) {
           rentQuery.reportYear = requestedYear;
@@ -2840,6 +2906,9 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
       (id) => new mongoose.Types.ObjectId(id)
     );
 
+    const rentFlatIds = await Flat.find({ building: buildingId, usageType: "Rent" }).select("_id").lean();
+    const rentFlatIdList = rentFlatIds.map(f => f._id.toString());
+    const filteredFlatObjectIds = assignedFlatObjectIds.filter(id => rentFlatIdList.includes(id.toString())).map(id => new mongoose.Types.ObjectId(id));
 
     // 6️⃣ Build rent filter - only for manager's assigned flats
     // ✅ Logic:
@@ -2855,9 +2924,10 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
       rentQuery.reportMonth = requestedMonth;
     }
 
-    // Only filter by flat if explicit assignments exist
     if (assignedFlatObjectIds.length > 0) {
-      rentQuery.flat = { $in: assignedFlatObjectIds };
+      rentQuery.flat = { $in: filteredFlatObjectIds };
+    } else {
+      rentQuery.flat = { $in: rentFlatIds.map(f => f._id) };
     }
 
     if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
@@ -3159,6 +3229,10 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
 
     if (!tenant) {
       return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    if (tenant.flat && tenant.flat.usageType === "Lease") {
+      return res.status(400).json(ApiResponse.error("Access denied. This report is for Rent flats only."));
     }
 
     // ✅ Fetch all security deposit payments for this tenant (even from past flats)
@@ -3942,6 +4016,10 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
         const assignedFlatIds = Array.from(assignedFlatMap.get(buildingKey) || []);
         const assignedFlatObjectIds = assignedFlatIds.map((id) => new mongoose.Types.ObjectId(id));
 
+        const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
+        const rentFlatIdList = rentFlatIds.map(f => f._id.toString());
+        const filteredFlatObjectIds = assignedFlatObjectIds.filter(id => rentFlatIdList.includes(id.toString())).map(id => new mongoose.Types.ObjectId(id));
+
         // Build rent query - only for assigned flats
         // ✅ Logic:
         // - Prepaid: Rent Month = M, Report Month = M
@@ -3953,9 +4031,10 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
           reportYear: requestedYear
         };
 
-        // Filter by assigned flats only
         if (assignedFlatObjectIds.length > 0) {
-          rentQuery.flat = { $in: assignedFlatObjectIds };
+          rentQuery.flat = { $in: filteredFlatObjectIds };
+        } else {
+          rentQuery.flat = { $in: rentFlatIds.map(f => f._id) };
         }
 
         if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
