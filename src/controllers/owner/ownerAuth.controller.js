@@ -115,7 +115,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       populate: { path: "building", select: "buildingName floors" } // ✅ Added 'floors' to get labels
     })
     .populate("tenant", "fullName phone profilePhoto conditions leaseStart")
-    .populate("assignment", "conditions")
+    .populate("assignment", "conditions status")
     .lean();
 
   // Filter Logic Helper
@@ -186,6 +186,13 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
   const start = (currentPage - 1) * perPage;
   const paginatedRents = filteredRents.slice(start, start + perPage);
 
+  const leaseFlats = paginatedRents.filter(r => r.flat?.usageType === "Lease");
+  const activeLeases = leaseFlats.length
+    ? await LeaseAgreement.find({ flat: { $in: leaseFlats.map(r => r.flat._id) }, status: "Active" }).lean()
+    : [];
+  const leaseMap = new Map();
+  activeLeases.forEach(l => leaseMap.set(l.flat.toString(), l));
+
   // Helper for safe strings
   const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
@@ -194,6 +201,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
     const floorMeta = flat?.building?.floors?.find(
       (floor) => floor.floorNumber === flat?.floorNumber
     );
+    const lease = flat ? leaseMap.get(flat._id.toString()) : null;
 
     return {
       rentId: r._id,
@@ -237,7 +245,8 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       rentDueDate: r.rentDueDate ? moment(r.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : null,
       month: r.month,
       year: r.year,
-      assignmentId: r.assignment || "",
+      assignmentId: r.assignment?._id || r.assignment || "",
+      assignmentStatus: lease ? lease.status : (r.assignment?.status || "Active"),
       paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
     }
   });
@@ -2315,29 +2324,46 @@ const gettotalflats = asyncHandler(async (req, res) => {
       filterYear = parseInt(year, 10);
     }
 
-    const tenantIds = flats
-      .filter((flat) => flat.tenant)
-      .map((flat) => flat.tenant._id);
-
-    // 🆕 Fetch Active Assignments for these flats to get accurate assignmentId and conditions
+    // 🆕 Fetch Active/Pending Assignments for these flats to get accurate assignmentId and conditions
     const flatIds = flats.map((flat) => flat._id);
     const activeAssignments = await Assignment.find({
       flat: { $in: flatIds },
-      status: "Active"
-    }).select("_id flat tenant conditions").lean();
+      status: { $in: ["Active", "Pending Acceptance"] }
+    }).populate({
+      path: "tenant",
+      select: "_id fullName phone conditions leaseStart",
+    }).lean();
 
     const assignmentMap = new Map();
     activeAssignments.forEach((a) => {
       assignmentMap.set(a.flat.toString(), a);
     });
 
-    // 🆕 Fetch active LeaseAgreements for these flats
+    // 🆕 Fetch active/pending LeaseAgreements for these flats
     const leaseFlats = flats.filter(f => f.usageType === "Lease");
     const activeLeases = leaseFlats.length
-      ? await LeaseAgreement.find({ flat: { $in: leaseFlats.map(f => f._id) }, status: "Active" }).lean()
+      ? await LeaseAgreement.find({
+          flat: { $in: leaseFlats.map(f => f._id) },
+          status: { $in: ["Active", "Pending Acceptance"] }
+        }).populate({
+          path: "tenant",
+          select: "_id fullName phone conditions leaseStart",
+        }).lean()
       : [];
     const leaseMap = new Map();
     activeLeases.forEach(l => leaseMap.set(l.flat.toString(), l));
+
+    const tenantIdSet = new Set();
+    flats.forEach(f => {
+      if (f.tenant) tenantIdSet.add(f.tenant._id.toString());
+    });
+    activeAssignments.forEach(a => {
+      if (a.tenant?._id) tenantIdSet.add(a.tenant._id.toString());
+    });
+    activeLeases.forEach(l => {
+      if (l.tenant?._id) tenantIdSet.add(l.tenant._id.toString());
+    });
+    const tenantIds = Array.from(tenantIdSet).map(id => new mongoose.Types.ObjectId(id));
 
     let rentMap = new Map();
     if (tenantIds.length) {
@@ -2364,21 +2390,22 @@ const gettotalflats = asyncHandler(async (req, res) => {
     const list = await Promise.all(flats.map(async (flat) => {
       const assignment = assignmentMap.get(flat._id.toString());
       const lease = leaseMap.get(flat._id.toString());
-      const isOccupied = Boolean(flat.tenant) && !flat.isAvailable;
+      const activeTenant = assignment?.tenant || lease?.tenant || flat.tenant;
+      const isOccupied = Boolean(activeTenant);
 
       // ✅ Agreement must come from THIS flat's tenant only (not shared)
       const tenantInfo = isOccupied
         ? {
-          tenantId: flat.tenant?._id || "",
-          tenantName: safe(flat.tenant?.fullName),
+          tenantId: activeTenant?._id || "",
+          tenantName: safe(activeTenant?.fullName),
           assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
-          agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null),
-          rentDueDate: rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate
-            ? moment(rentMap.get(flat.tenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format()
+          agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || activeTenant?.conditions?.agreement || null),
+          rentDueDate: rentMap.get(activeTenant?._id?.toString() || "")?.rentDueDate
+            ? moment(rentMap.get(activeTenant?._id?.toString() || "")?.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format()
             : "",
-          assignedDate: assignment?.conditions?.rentStartDate || flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentMap.get(flat.tenant?._id?.toString())?.rentStartDate || null,
+          assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentMap.get(activeTenant?._id?.toString())?.rentStartDate || null,
           unassignedDate: null,
-          status: "Active"
+          status: lease ? lease.status : (assignment?.status || "Active")
         }
         : {
           tenantId: "",
@@ -2402,7 +2429,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
         };
 
       // Get rent info for this flat
-      const rentInfo = rentMap.get(flat.tenant?._id?.toString() || "");
+      const rentInfo = activeTenant ? rentMap.get(activeTenant._id.toString()) : null;
 
       // Rent details object (only for occupied flats with rent records)
       const rentDetails = isOccupied && rentInfo
@@ -2464,6 +2491,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
         building: buildingInfo,
         tenant: tenantInfo,
         rent: rentDetails,
+        assignmentStatus: lease ? lease.status : (assignment?.status || (isOccupied ? "Active" : "Inactive")),
       };
     }));
 
@@ -2579,11 +2607,14 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
 
     const flatIds = flats.map((flat) => flat._id);
 
-    // 🆕 Fetch Active Assignments for accurate assignmentId and conditions
+    // 🆕 Fetch Active/Pending Assignments for accurate assignmentId and conditions
     const activeAssignments = await Assignment.find({
       flat: { $in: flatIds },
-      status: "Active"
-    }).select("_id flat conditions").lean();
+      status: { $in: ["Active", "Pending Acceptance"] }
+    }).populate({
+      path: "tenant",
+      select: "_id fullName phone conditions leaseStart",
+    }).lean();
 
     const assignmentMap = new Map();
     activeAssignments.forEach((a) => assignmentMap.set(a.flat.toString(), a));
@@ -2607,10 +2638,16 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
       }
     });
 
-    // 🆕 Fetch active LeaseAgreements for these flats
+    // 🆕 Fetch active/pending LeaseAgreements for these flats
     const leaseFlats = flats.filter(f => f.usageType === "Lease");
     const activeLeases = leaseFlats.length
-      ? await LeaseAgreement.find({ flat: { $in: leaseFlats.map(f => f._id) }, status: "Active" }).lean()
+      ? await LeaseAgreement.find({
+          flat: { $in: leaseFlats.map(f => f._id) },
+          status: { $in: ["Active", "Pending Acceptance"] }
+        }).populate({
+          path: "tenant",
+          select: "_id fullName phone conditions leaseStart",
+        }).lean()
       : [];
     const leaseMap = new Map();
     activeLeases.forEach(l => leaseMap.set(l.flat.toString(), l));
@@ -2621,6 +2658,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
       const assignment = assignmentMap.get(flat._id.toString());
       const lease = leaseMap.get(flat._id.toString());
       const rentInfo = rentMap.get(flat._id.toString());
+      const activeTenant = assignment?.tenant || lease?.tenant || flat.tenant;
       const floorMeta = flat.building?.floors?.find(
         (floor) => floor.floorNumber === flat.floorNumber
       );
@@ -2666,10 +2704,10 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           buildingName: safe(flat.building?.buildingName),
         },
         tenant: {
-          tenantId: flat.tenant?._id || "",
-          tenantName: safe(flat.tenant?.fullName),
+          tenantId: activeTenant?._id || "",
+          tenantName: safe(activeTenant?.fullName),
           assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
-          agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || flat.tenant?.conditions?.agreement || null),
+          agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || activeTenant?.conditions?.agreement || null),
         },
         manager: {
           managerId: flat.manager?._id || "",
@@ -2680,9 +2718,10 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           amount: safe(rentInfo?.totalPayable, 0),
           paymentStatus: safe(rentInfo?.paymentStatus),
         },
-        assignedDate: assignment?.conditions?.rentStartDate || flat.tenant?.conditions?.moveInDate || flat.tenant?.leaseStart || rentInfo?.rentStartDate || null,
+        assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentInfo?.rentStartDate || null,
         unassignedDate: null, // Occupied flats don't have unassigned date
         status: "Active",     // Always active for occupied flats
+        assignmentStatus: lease ? lease.status : (assignment?.status || "Active"),
       };
     }));
 
