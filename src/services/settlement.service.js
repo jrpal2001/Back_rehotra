@@ -13,6 +13,8 @@ import {
   notifySettlementSupportContact,
   notifySettlementTenantAccepted,
   notifySettlementTenantRejected,
+  notifySettlementPermissionRequestedToAdmin,
+  notifySettlementPermissionGranted,
 } from "./notification.service.js";
 
 const getRoleKey = (user, userType) => String(userType || user?.role || "").toLowerCase();
@@ -315,12 +317,25 @@ const respondSettlement = async ({ settlementId, action, reason, user, userType 
     return { settlement: saved, supportPhone: null };
   }
 
-  settlement.status = "tenant_rejected";
   settlement.tenantRespondedAt = now;
   settlement.tenantResponseAction = "reject";
   settlement.tenantRejectionReason = reason?.trim() || null;
-  settlement.resolutionSource = previousStatus === "admin_sent_to_tenant" ? "tenant_after_admin" : "tenant_direct";
-  settlement.resolvedAt = now;
+
+  settlement.rejectionCount = (settlement.rejectionCount || 0) + 1;
+
+  if (settlement.rejectionCount === 2) {
+    settlement.isAutoAccept = true;
+  }
+
+  if (settlement.rejectionCount >= 3) {
+    settlement.status = "dispute_limit_auto_completed";
+    settlement.resolutionSource = "tenant_rejection_limit";
+    settlement.resolvedAt = now;
+  } else {
+    settlement.status = "tenant_rejected";
+    settlement.resolutionSource = previousStatus === "admin_sent_to_tenant" ? "tenant_after_admin" : "tenant_direct";
+    settlement.resolvedAt = now;
+  }
 
   const saved = await settlementRepository.saveSettlement(settlement);
 
@@ -689,6 +704,111 @@ const getEscalatedSettlementsForAdmin = async ({ user, userType, filter = "activ
   return settlementRepository.findEscalatedSettlementsForAdmin(filter, page, limit);
 };
 
+// ─── Owner Request Admin Permission ──────────────────────────────────
+const requestAdminPermission = async ({ settlementId, reason, user, userType }) => {
+  const roleKey = getRoleKey(user, userType);
+  if (!["owner", "manager"].includes(roleKey)) {
+    throw new ApiError(403, "Only owner or manager can request admin permission.");
+  }
+
+  const settlement = await settlementRepository.findSettlementById(settlementId);
+  if (!settlement) {
+    throw new ApiError(404, "Settlement not found.");
+  }
+
+  const flat = await settlementRepository.findFlatById(settlement.flatId);
+  await ensureOwnerOrManagerAccess({ flat, user, roleKey });
+
+  if (isClosedStatus(settlement.status)) {
+    throw new ApiError(400, "Settlement is already closed.");
+  }
+
+  if (!["owner_requested", "pending"].includes(settlement.status)) {
+    throw new ApiError(400, "Permission can only be requested for active settlements awaiting tenant response.");
+  }
+
+  settlement.status = "owner_permission_requested";
+  settlement.ownerRequestedAdminPermission = true;
+  settlement.ownerRequestedAdminPermissionReason = reason || null;
+
+  const saved = await settlementRepository.saveSettlement(settlement);
+
+  const adminIds = await getAdminIds();
+  const tenant = await settlementRepository.findTenantById(saved.tenantId);
+  try {
+    await notifySettlementPermissionRequestedToAdmin(adminIds, {
+      flatNumber: flat?.flatNumber || "",
+      tenantName: tenant?.fullName || "Tenant",
+      ownerName: user.fullName || user.name || "Owner/Manager",
+      reason: reason || "",
+    });
+  } catch (notifyErr) {
+    console.error("⚠️ Settlement permission requested notification failed (continuing):", notifyErr.message);
+  }
+
+  return saved;
+};
+
+// ─── Admin Grant Completion Permission ───────────────────────────────
+const grantCompletionPermission = async ({ settlementId, user, userType }) => {
+  const roleKey = getRoleKey(user, userType);
+  if (roleKey !== "admin") {
+    throw new ApiError(403, "Only admin can grant settlement completion permission.");
+  }
+
+  const settlement = await settlementRepository.findSettlementById(settlementId);
+  if (!settlement) {
+    throw new ApiError(404, "Settlement not found.");
+  }
+
+  if (settlement.status !== "owner_permission_requested" || !settlement.ownerRequestedAdminPermission) {
+    throw new ApiError(400, "No active permission request exists for this settlement.");
+  }
+
+  settlement.status = "tenant_not_responding_admin_permitted";
+  settlement.adminGrantedCompletionPermission = true;
+
+  const saved = await settlementRepository.saveSettlement(settlement);
+
+  const flat = await settlementRepository.findFlatById(saved.flatId);
+  try {
+    await notifySettlementPermissionGranted(toStrId(flat?.owner), toStrId(flat?.manager), {
+      flatNumber: flat?.flatNumber || "",
+      tenantName: (await settlementRepository.findTenantById(saved.tenantId))?.fullName || "Tenant",
+    });
+  } catch (notifyErr) {
+    console.error("⚠️ Settlement permission granted notification failed (continuing):", notifyErr.message);
+  }
+
+  return saved;
+};
+
+// ─── Owner Complete Settlement With Permission ───────────────────────
+const ownerCompleteSettlement = async ({ settlementId, user, userType }) => {
+  const roleKey = getRoleKey(user, userType);
+  if (!["owner", "manager"].includes(roleKey)) {
+    throw new ApiError(403, "Only owner or manager can complete the settlement.");
+  }
+
+  const settlement = await settlementRepository.findSettlementById(settlementId);
+  if (!settlement) {
+    throw new ApiError(404, "Settlement not found.");
+  }
+
+  const flat = await settlementRepository.findFlatById(settlement.flatId);
+  await ensureOwnerOrManagerAccess({ flat, user, roleKey });
+
+  if (settlement.status !== "tenant_not_responding_admin_permitted" || !settlement.adminGrantedCompletionPermission) {
+    throw new ApiError(400, "Admin permission has not been granted to complete this settlement.");
+  }
+
+  settlement.status = "owner_completed_with_permission";
+  settlement.resolvedAt = new Date();
+  settlement.resolutionSource = "owner_manual";
+
+  return settlementRepository.saveSettlement(settlement);
+};
+
 export const settlementService = {
   initiateSettlement,
   updateDeductions,
@@ -707,6 +827,9 @@ export const settlementService = {
   getMyActiveSettlements,
   getMyCompletedSettlements,
   getEscalatedSettlementsForAdmin,
+  requestAdminPermission,
+  grantCompletionPermission,
+  ownerCompleteSettlement,
 };
 
 export default settlementService;

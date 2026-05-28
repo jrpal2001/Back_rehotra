@@ -34,6 +34,8 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "SETTLEMENT_SUPPORT_CONTACT": null,
     "SETTLEMENT_AUTO_ACCEPTED": null,
     "SETTLEMENT_UNASSIGN_REMINDER": null,
+    "SETTLEMENT_PERMISSION_REQUESTED": null,
+    "SETTLEMENT_PERMISSION_GRANTED": null,
 };
 
 /**
@@ -775,6 +777,40 @@ export async function notifyVisitRequestRejected(userId, details) {
 }
 
 /**
+ * 🚨 Notify all admins when owner/manager requests settlement completion permission
+ */
+export async function notifySettlementPermissionRequestedToAdmin(adminIds, details) {
+    const { tenantName, flatNumber, ownerName, reason } = details;
+    const title = `🚨 Completion Permission Requested`;
+    const reasonText = reason ? ` Reason: "${reason}"` : "";
+    const body = `${ownerName || "Owner/Manager"} requested permission to complete settlement for Flat ${flatNumber || ""} (Tenant: ${tenantName || "Tenant"}).${reasonText}`;
+    const data = {
+        type: "SETTLEMENT_PERMISSION_REQUESTED",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+        ownerName: ownerName || "",
+        reason: reason || "",
+    };
+    return sendNotificationToUsers((adminIds || []).filter(Boolean), title, body, data);
+}
+
+/**
+ * ✅ Notify owner/manager when admin grants completion permission
+ */
+export async function notifySettlementPermissionGranted(ownerId, managerId, details) {
+    const { tenantName, flatNumber } = details;
+    const title = `✅ Completion Permission Granted`;
+    const body = `Admin granted permission to complete the settlement for Flat ${flatNumber || ""} (Tenant: ${tenantName || "Tenant"}). You can now complete the settlement.`;
+    const data = {
+        type: "SETTLEMENT_PERMISSION_GRANTED",
+        tenantName: tenantName || "",
+        flatNumber: flatNumber || "",
+    };
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+/**
  * 📋 Export all notification functions
  */
 export const notificationService = {
@@ -808,6 +844,8 @@ export const notificationService = {
     notifySettlementAutoAccepted,
     notifySettlementAdminResolved,
     notifySettlementUnassignReminder,
+    notifySettlementPermissionRequestedToAdmin,
+    notifySettlementPermissionGranted,
     notifyVisitRequestPending,
     notifyVisitRequestAccepted,
     notifyVisitRequestRejected,

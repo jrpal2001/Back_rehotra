@@ -69,3 +69,10 @@ export const sendSettlementToTenantSchema = Joi.object({
   .messages({
     "object.missing": "Either tenantResponseDueAt or hours is required.",
   });
+
+export const requestAdminPermissionSchema = Joi.object({
+  reason: Joi.string().required().trim().messages({
+    "string.empty": "reason cannot be empty",
+    "any.required": "reason is required",
+  }),
+});

@@ -36,6 +36,27 @@ import {
   getExpensePaymentHistory,
 } from "./leaseExpense.controller.js";
 import { leaseDashboardController } from "./leaseDashboard.controller.js";
+import {
+  initiateLeaseSettlement,
+  getEscalatedLeaseSettlementsForAdmin,
+  updateLeaseSettlementDeductions,
+  respondLeaseSettlement,
+  sendLeaseSettlementToAdmin,
+  sendLeaseSettlementToTenantByAdmin,
+  resolveLeaseSettlementByAdmin,
+  resendLeaseSettlementToTenant,
+  getActiveLeaseSettlementByFlat,
+  getLeaseSettlementsByFlat,
+  getSettlementsByLeaseAgreement,
+  getMyActiveLeaseSettlements,
+  getMyCompletedLeaseSettlements,
+  confirmLeaseSettlement,
+  rejectLeaseSettlement,
+  getLeaseSettlement,
+  requestLeaseAdminPermission,
+  grantLeaseCompletionPermission,
+  ownerCompleteLeaseSettlement,
+} from "./leaseSettlement.controller.js";
 
 import { uploadManagerDocsToS3 } from "../Middlewares/s3UploadMiddleware.js";
 
@@ -143,6 +164,63 @@ router.get("/dashboard/discount-leases", leaseDashboardController.getDiscountLea
 router.get("/dashboard/last-month-pending-leases", leaseDashboardController.getLastMonthBalanceLeases);
 router.get("/dashboard/on-time-leases", leaseDashboardController.getOnTimeLeases);
 router.get("/dashboard/late-leases", leaseDashboardController.getLateLeases);
+
+// =============================================
+//  LEASE SETTLEMENT ROUTES
+// =============================================
+
+// Owner/Manager initiate lease settlement
+router.post("/settlement/initiate", initiateLeaseSettlement);
+
+// Admin: Get all escalated lease settlements (must be BEFORE /:id routes)
+router.get("/settlement/admin/escalated", getEscalatedLeaseSettlementsForAdmin);
+
+// Owner/Manager update deductions before closure
+router.patch("/settlement/:id/deductions", updateLeaseSettlementDeductions);
+
+// Tenant respond accept/reject
+router.post("/settlement/:id/respond", respondLeaseSettlement);
+
+// Owner/Manager escalate to admin
+router.post("/settlement/:id/send-to-admin", sendLeaseSettlementToAdmin);
+
+// Admin sends settlement to tenant with deadline
+router.post("/settlement/:id/send-to-tenant", sendLeaseSettlementToTenantByAdmin);
+
+// Admin manually resolves a rejected settlement after offline negotiation
+router.post("/settlement/:id/admin-resolve", resolveLeaseSettlementByAdmin);
+
+// Owner/Manager resend updated settlement after tenant rejection
+router.post("/settlement/:id/resend-to-tenant", resendLeaseSettlementToTenant);
+
+// Owner/Manager request admin permission to complete settlement
+router.post("/settlement/:id/request-permission", requestLeaseAdminPermission);
+
+// Admin grant completion permission to owner
+router.post("/settlement/:id/grant-permission", grantLeaseCompletionPermission);
+
+// Owner complete settlement with admin permission
+router.post("/settlement/:id/owner-complete", ownerCompleteLeaseSettlement);
+
+// Get active/open settlements by flat ID (owner/manager/admin)
+router.get("/settlement/flat/:flatId/active", getActiveLeaseSettlementByFlat);
+
+// Get all settlements by flat ID (owner/manager/admin)
+router.get("/settlement/flat/:flatId", getLeaseSettlementsByFlat);
+
+// Get all settlements by lease agreement ID (owner/manager/admin/tenant)
+router.get("/settlement/agreement/:leaseAgreementId", getSettlementsByLeaseAgreement);
+
+// Tenant view settlements by flat
+router.get("/settlement/my/:flatId/active", getMyActiveLeaseSettlements);
+router.get("/settlement/my/:flatId/complete", getMyCompletedLeaseSettlements);
+
+// Legacy compatibility endpoints
+router.post("/settlement/:id/confirm", confirmLeaseSettlement);
+router.post("/settlement/:id/reject", rejectLeaseSettlement);
+
+// Settlement detail
+router.get("/settlement/:id", getLeaseSettlement);
 
 // Get lease details (must be LAST among /:id routes)
 router.get("/:id", getLeaseDetails);

@@ -6,6 +6,7 @@ import {
   updateDeductionsSchema,
   settlementRespondSchema,
   sendSettlementToTenantSchema,
+  requestAdminPermissionSchema,
 } from "../../validation/settlement.validation.js";
 
 import { CLOSED_SETTLEMENT_STATUSES } from "../../models/Settlement.model.js";
@@ -342,4 +343,51 @@ export const getEscalatedSettlementsForAdmin = asyncHandler(async (req, res) => 
   return res
     .status(200)
     .json(ApiResponse.success(result.data, "Escalated settlements retrieved successfully.", result.meta));
+});
+
+// ─── POST /api/settlement/:id/request-permission ─────────────────────
+export const requestAdminPermission = asyncHandler(async (req, res) => {
+  const { error } = requestAdminPermissionSchema.validate(req.body);
+  if (error) {
+    return res.status(400).json(ApiResponse.error(error.details[0].message));
+  }
+
+  const { reason } = req.body;
+
+  const settlement = await settlementService.requestAdminPermission({
+    settlementId: req.params.id,
+    reason,
+    user: req.user,
+    userType: req.userType,
+  });
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(settlement, "Admin permission to complete settlement requested successfully."));
+});
+
+// ─── POST /api/settlement/:id/grant-permission ───────────────────────
+export const grantCompletionPermission = asyncHandler(async (req, res) => {
+  const settlement = await settlementService.grantCompletionPermission({
+    settlementId: req.params.id,
+    user: req.user,
+    userType: req.userType,
+  });
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(settlement, "Completion permission granted to owner successfully."));
+});
+
+// ─── POST /api/settlement/:id/owner-complete ─────────────────────────
+export const ownerCompleteSettlement = asyncHandler(async (req, res) => {
+  const settlement = await settlementService.ownerCompleteSettlement({
+    settlementId: req.params.id,
+    user: req.user,
+    userType: req.userType,
+  });
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(settlement, "Settlement completed by owner successfully."));
 });

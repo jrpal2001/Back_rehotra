@@ -17,6 +17,9 @@ import {
   resendSettlementToTenant,
   resolveSettlementByAdmin,
   getEscalatedSettlementsForAdmin,
+  requestAdminPermission,
+  grantCompletionPermission,
+  ownerCompleteSettlement,
 } from "../../controllers/settlement/settlement.controller.js";
 
 const router = express.Router();
@@ -46,6 +49,15 @@ router.post("/:id/admin-resolve", resolveSettlementByAdmin);
 
 // Owner/Manager resend updated settlement after tenant rejection
 router.post("/:id/resend-to-tenant", resendSettlementToTenant);
+
+// Owner/Manager request admin permission to complete settlement
+router.post("/:id/request-permission", requestAdminPermission);
+
+// Admin grant completion permission to owner
+router.post("/:id/grant-permission", grantCompletionPermission);
+
+// Owner complete settlement with admin permission
+router.post("/:id/owner-complete", ownerCompleteSettlement);
 
 // Get active/open settlements by flat ID (owner/manager/admin)
 router.get("/flat/:flatId/active", getActiveSettlementByFlat);

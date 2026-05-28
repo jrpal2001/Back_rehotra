@@ -11,7 +11,6 @@ import {
   notifyAgreementRenewal,
   notifySettlementUnassignReminder,
 } from "../../services/notification.service.js";
-import { settlementService } from "../../services/settlement.service.js";
 
 /**
  * 🗓️ Assignment Cron Jobs
@@ -401,26 +400,6 @@ export function startAssignmentCrons() {
   }, { timezone: "Asia/Kolkata" });
 
   console.log("🕒 Condition effective date cron scheduled (runs at 00:45 AM IST daily)");
-
-  // ============================================
-  // 🧾 Settlement admin-deadline auto-accept
-  // Runs every 3 hour (IST)
-  // Auto-accepts admin_sent_to_tenant settlements after deadline.   "*/3 * * * *".   "0 */3 * * *"
-  // ============================================
-  cron.schedule("0 */3 * * *", async () => {
-    try {
-      const summary = await settlementService.autoAcceptExpiredSettlements();
-      if (summary.total > 0) {
-        console.log(
-          `🧾 [Cron] Settlement auto-accept summary: ${summary.acceptedCount} accepted, ${summary.failedCount} failed (from ${summary.total})`
-        );
-      }
-    } catch (err) {
-      console.error("❌ [Cron] Settlement auto-accept cron failed:", err);
-    }
-  }, { timezone: "Asia/Kolkata" });
-
-  console.log("🕒 Settlement auto-accept cron scheduled (runs every 3 hour IST)");
 
   // ============================================
   // 💸 Late Fee Accumulation Job

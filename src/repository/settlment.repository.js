@@ -179,12 +179,16 @@ const findAllSettlementsByFlatId = async (flatId, page = 1, limit = 10) => {
 // Find all settlements by assignment ID (history)
 const findSettlementsByAssignmentId = async (assignmentId, filter = "all", page = 1, limit = 10) => {
   let query = { assignmentId };
-  if (filter === "complete") {
+  if (filter === "complete" || filter === "completed" || filter === "closed") {
     query.status = { $in: CLOSED_SETTLEMENT_STATUSES };
-  } else if (filter === "active") {
+  } else if (filter === "active" || filter === "open" || filter === "pending") {
     query.status = { $in: OPEN_SETTLEMENT_STATUSES };
-  } else if (filter === "reject") {
+  } else if (filter === "reject" || filter === "rejected") {
     query.status = "tenant_rejected";
+  } else if (filter === "escalated") {
+    query.status = { $in: ["escalated_to_admin", "admin_sent_to_tenant"] };
+  } else if (filter === "permission_requested" || filter === "owner_permission_requested") {
+    query.status = "owner_permission_requested";
   }
 
   return paginateQuery(
@@ -232,10 +236,12 @@ const findEscalatedSettlementsForAdmin = async (filter = "active", page = 1, lim
 
   if (filter === "new") {
     query = { status: "escalated_to_admin" };
+  } else if (filter === "permission_requested") {
+    query = { status: "owner_permission_requested" };
   } else if (filter === "active") {
     query = {
       $or: [
-        { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant"] } },
+        { status: { $in: ["escalated_to_admin", "admin_sent_to_tenant", "owner_permission_requested", "tenant_not_responding_admin_permitted"] } },
         { status: "tenant_rejected", resolutionSource: "tenant_after_admin" },
       ],
     };
