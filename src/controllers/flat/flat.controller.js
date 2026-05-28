@@ -1208,7 +1208,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone address rehotraID profilePhoto",
+        select: "fullName phone address rehotraID profilePhoto refreshTokens",
       })
       .populate({
         path: "manager",
@@ -1232,7 +1232,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         status: { $in: ["Active", "Pending Acceptance"] },
       }).populate({
         path: "tenant",
-        select: "fullName phone address rehotraID profilePhoto rentAmount conditions",
+        select: "fullName phone address rehotraID profilePhoto rentAmount conditions refreshTokens",
       }).lean();
 
       let lease = null;
@@ -1242,7 +1242,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           status: { $in: ["Active", "Pending Acceptance"] },
         }).populate({
           path: "tenant",
-          select: "fullName phone address rehotraID profilePhoto rentAmount conditions",
+          select: "fullName phone address rehotraID profilePhoto rentAmount conditions refreshTokens",
         }).lean();
       }
 
@@ -1408,6 +1408,7 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           ...(maintenancePaymentStatus !== undefined && { maintenancePaymentStatus }),
           rentAmount: assignment?.rentAmount || activeTenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
+          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
           manager: flat.manager ? {
             managerId: flat.manager._id || "",
             fullName: flat.manager.fullName || "",
@@ -1644,7 +1645,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
     const flats = await Flat.find(query)
       .populate({
         path: "tenant",
-        select: "fullName phone address rehotraID profilePhoto",
+        select: "fullName phone address rehotraID profilePhoto refreshTokens",
       })
       .populate({
         path: "previousTenants.tenant",
@@ -1827,6 +1828,7 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           ...(maintenancePaymentStatus !== undefined && { maintenancePaymentStatus }),
           rentAmount: activeAssignment?.rentAmount || flat.tenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
+          isLoggedIn: Boolean(flat.tenant?.refreshTokens && flat.tenant.refreshTokens.length > 0),
         });
       }
 

@@ -114,7 +114,7 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       select: "flatNumber floorNumber building flatType layoutDetails leaseAmount leaseMaintenanceAmount usageType",
       populate: { path: "building", select: "buildingName floors" } // ✅ Added 'floors' to get labels
     })
-    .populate("tenant", "fullName phone profilePhoto conditions leaseStart")
+    .populate("tenant", "fullName phone profilePhoto conditions leaseStart refreshTokens")
     .populate("assignment", "conditions status")
     .lean();
 
@@ -247,7 +247,8 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       year: r.year,
       assignmentId: r.assignment?._id || r.assignment || "",
       assignmentStatus: lease ? lease.status : (r.assignment?.status || "Active"),
-      paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid"
+      paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid",
+      isLoggedIn: Boolean(r.tenant?.refreshTokens && r.tenant.refreshTokens.length > 0)
     }
   });
 
@@ -2301,7 +2302,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName conditions leaseStart",
+        select: "_id fullName conditions leaseStart refreshTokens",
       })
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -2331,7 +2332,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
       status: { $in: ["Active", "Pending Acceptance"] }
     }).populate({
       path: "tenant",
-      select: "_id fullName phone conditions leaseStart",
+      select: "_id fullName phone conditions leaseStart refreshTokens",
     }).lean();
 
     const assignmentMap = new Map();
@@ -2347,7 +2348,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
           status: { $in: ["Active", "Pending Acceptance"] }
         }).populate({
           path: "tenant",
-          select: "_id fullName phone conditions leaseStart",
+          select: "_id fullName phone conditions leaseStart refreshTokens",
         }).lean()
       : [];
     const leaseMap = new Map();
@@ -2405,7 +2406,8 @@ const gettotalflats = asyncHandler(async (req, res) => {
             : "",
           assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentMap.get(activeTenant?._id?.toString())?.rentStartDate || null,
           unassignedDate: null,
-          status: lease ? lease.status : (assignment?.status || "Active")
+          status: lease ? lease.status : (assignment?.status || "Active"),
+          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0)
         }
         : {
           tenantId: "",
@@ -2415,7 +2417,8 @@ const gettotalflats = asyncHandler(async (req, res) => {
           rentDueDate: "",
           assignedDate: null,
           unassignedDate: null,
-          status: "Inactive"
+          status: "Inactive",
+          isLoggedIn: false
         };
 
       const buildingInfo = flat.building
@@ -2578,7 +2581,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
       })
       .populate({
         path: "tenant",
-        select: "_id fullName conditions leaseStart",
+        select: "_id fullName conditions leaseStart refreshTokens",
       })
       .populate({
         path: "manager",
@@ -2613,7 +2616,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
       status: { $in: ["Active", "Pending Acceptance"] }
     }).populate({
       path: "tenant",
-      select: "_id fullName phone conditions leaseStart",
+      select: "_id fullName phone conditions leaseStart refreshTokens",
     }).lean();
 
     const assignmentMap = new Map();
@@ -2646,7 +2649,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           status: { $in: ["Active", "Pending Acceptance"] }
         }).populate({
           path: "tenant",
-          select: "_id fullName phone conditions leaseStart",
+          select: "_id fullName phone conditions leaseStart refreshTokens",
         }).lean()
       : [];
     const leaseMap = new Map();
@@ -2708,6 +2711,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           tenantName: safe(activeTenant?.fullName),
           assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
           agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || activeTenant?.conditions?.agreement || null),
+          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
         },
         manager: {
           managerId: flat.manager?._id || "",
