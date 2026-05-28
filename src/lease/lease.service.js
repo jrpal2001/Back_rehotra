@@ -15,6 +15,7 @@ import LeaseExpense from "./LeaseExpense.model.js";
 import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 import moment from "moment-timezone";
 import { flatRepository } from "./lease.repository.js";
+import { generateReceiptNumber } from "../utils/receiptGenerator.js";
 import {
   notifyAssignmentPending,
   notifyAssignmentAccepted,
@@ -638,6 +639,9 @@ const recordLeaseAmountPayment = async ({ user, userType, body }) => {
   const flat = await leaseRepository.findFlatById(lease.flat);
   await ensureOwnerOrManagerAccess({ flat, user, roleKey });
 
+  // Generate receipt number
+  const receiptNumber = await generateReceiptNumber(lease.owner, "LAP", new Date());
+
   // Create payment (pre-save hook auto-updates lease totals)
   const payment = await leaseRepository.createLeaseAmountPayment({
     tenant: lease.tenant,
@@ -652,6 +656,7 @@ const recordLeaseAmountPayment = async ({ user, userType, body }) => {
     remarks: remarks || null,
     receivedBy: roleKey === "owner" ? "Owner" : "Manager",
     paymentDate: new Date(),
+    receiptNumber,
   });
 
   // Re-fetch updated lease
@@ -807,6 +812,10 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
   payment.paymentMode = paymentMode || payment.paymentMode;
   payment.transactionId = transactionId || payment.transactionId;
   payment.paymentNote = paymentNote || payment.paymentNote;
+
+  if (!payment.receiptNumber && lease) {
+    payment.receiptNumber = await generateReceiptNumber(lease.owner, "LMP", new Date());
+  }
 
   // Status is auto-updated by the pre-save hook
   await leaseRepository.saveMaintenancePayment(payment);

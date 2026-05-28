@@ -32,6 +32,7 @@ const leaseExpensePaymentSchema = new Schema(
     },
     transactionId: { type: String, default: null },
     paymentNote: { type: String, trim: true, default: null },
+    receiptNumber: { type: String, unique: true, sparse: true },
     receivedBy: { type: String, enum: ["Owner", "Manager"], default: "Owner" },
 
     // 📊 Distribution Breakdown — which expenses this payment touched

@@ -16,6 +16,7 @@ import { MaintenancePayment } from "./LeasePayment.model.js";
 import { LeaseAgreement } from "./LeaseAgreement.model.js";
 import { LeaseExpensePayment } from "./LeaseExpensePayment.model.js";
 import { leaseService } from "./lease.service.js";
+import { generateReceiptNumber } from "../utils/receiptGenerator.js";
 
 const IST = "Asia/Kolkata";
 
@@ -318,6 +319,9 @@ export const payStandaloneExpenses = asyncHandler(async (req, res) => {
   // Calculate total pending after payment
   const totalExpensesAfter = totalExpensesBefore - amount;
 
+  // Generate receipt number
+  const receiptNumber = await generateReceiptNumber(lease.owner, "LEP", new Date());
+
   // Create the payment history record
   const paymentRecord = await LeaseExpensePayment.create({
     leaseAgreement: lease._id,
@@ -334,6 +338,7 @@ export const payStandaloneExpenses = asyncHandler(async (req, res) => {
     distributions,
     totalExpensesBefore,
     totalExpensesAfter,
+    receiptNumber,
   });
 
   return res.status(200).json(

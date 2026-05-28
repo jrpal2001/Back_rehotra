@@ -518,7 +518,7 @@ const getLeaseAmountDetails = asyncHandler(async (req, res) => {
       tenant: { $in: tenantIds },
       building: buildingId,
     })
-      .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt")
+      .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt receiptNumber")
       .sort({ paymentDate: -1 })
       .lean();
 
@@ -537,6 +537,7 @@ const getLeaseAmountDetails = asyncHandler(async (req, res) => {
         remarks: payment.remarks || null,
         receivedBy: payment.receivedBy,
         createdAt: payment.createdAt,
+        receiptNumber: payment.receiptNumber || null,
       });
     });
 
@@ -630,7 +631,7 @@ const getAllBuildingsLeaseAmountDetails = asyncHandler(async (req, res) => {
           tenant: { $in: tenantIds },
           building: building._id,
         })
-          .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt")
+          .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt receiptNumber")
           .sort({ paymentDate: -1 })
           .lean();
 
@@ -649,6 +650,7 @@ const getAllBuildingsLeaseAmountDetails = asyncHandler(async (req, res) => {
             remarks: payment.remarks || null,
             receivedBy: payment.receivedBy,
             createdAt: payment.createdAt,
+            receiptNumber: payment.receiptNumber || null,
           });
         });
 
@@ -972,7 +974,7 @@ const leaseDetails = asyncHandler(async (req, res) => {
       tenant: { $in: tenantIds },
       building: building._id,
     })
-      .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt")
+      .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt receiptNumber")
       .sort({ paymentDate: -1 })
       .lean();
 
@@ -1027,7 +1029,8 @@ const leaseDetails = asyncHandler(async (req, res) => {
             paymentDate: maint.paymentDate,
             paymentMethod: maint.paymentMode,
             transactionId: maint.transactionId,
-            remarks: maint.paymentNote
+            remarks: maint.paymentNote,
+            receiptNumber: maint.receiptNumber || null
           }].filter(h => h.amount > 0),
           leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
             paymentId: p._id,
@@ -1035,7 +1038,8 @@ const leaseDetails = asyncHandler(async (req, res) => {
             paymentDate: p.paymentDate,
             paymentMethod: p.paymentMode,
             transactionId: p.transactionId,
-            remarks: p.remarks
+            remarks: p.remarks,
+            receiptNumber: p.receiptNumber || null
           }))
         };
       })
@@ -1225,7 +1229,8 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
               paymentDate: maint.paymentDate,
               paymentMethod: maint.paymentMode,
               transactionId: maint.transactionId,
-              remarks: maint.paymentNote
+              remarks: maint.paymentNote,
+              receiptNumber: maint.receiptNumber || null
             }].filter(h => h.amount > 0),
             leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
               paymentId: p._id,
@@ -1233,7 +1238,8 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
               paymentDate: p.paymentDate,
               paymentMethod: p.paymentMode,
               transactionId: p.transactionId,
-              remarks: p.remarks
+              remarks: p.remarks,
+              receiptNumber: p.receiptNumber || null
             }))
           };
         });
@@ -1801,7 +1807,7 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
       tenant: { $in: tenantIds },
       building: building._id,
     })
-      .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt")
+      .select("tenant amount paymentDate paymentMode transactionId remarks receivedBy createdAt receiptNumber")
       .sort({ paymentDate: -1 })
       .lean();
 
@@ -1855,7 +1861,8 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
           paymentDate: maint.paymentDate,
           paymentMethod: maint.paymentMode,
           transactionId: maint.transactionId,
-          remarks: maint.paymentNote
+          remarks: maint.paymentNote,
+          receiptNumber: maint.receiptNumber || null
         }].filter(h => h.amount > 0),
         leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
           paymentId: p._id,
@@ -1863,7 +1870,8 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
           paymentDate: p.paymentDate,
           paymentMethod: p.paymentMode,
           transactionId: p.transactionId,
-          remarks: p.remarks
+          remarks: p.remarks,
+          receiptNumber: p.receiptNumber || null
         }))
       };
     });
@@ -2035,7 +2043,8 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
               paymentDate: maint.paymentDate,
               paymentMethod: maint.paymentMode,
               transactionId: maint.transactionId,
-              remarks: maint.paymentNote
+              remarks: maint.paymentNote,
+              receiptNumber: maint.receiptNumber || null
             }].filter(h => h.amount > 0),
             leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
               paymentId: p._id,
@@ -2043,7 +2052,8 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
               paymentDate: p.paymentDate,
               paymentMethod: p.paymentMode,
               transactionId: p.transactionId,
-              remarks: p.remarks
+              remarks: p.remarks,
+              receiptNumber: p.receiptNumber || null
             }))
           };
         });

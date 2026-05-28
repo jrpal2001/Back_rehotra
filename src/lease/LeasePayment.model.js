@@ -60,6 +60,7 @@ const maintenancePaymentSchema = new Schema(
     },
     transactionId: { type: String, default: null },
     paymentNote: { type: String, default: null },
+    receiptNumber: { type: String, unique: true, sparse: true },
 
     // ⏰ Late Fee Details
     delayDays: { type: Number, default: 0 },
