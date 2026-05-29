@@ -1,6 +1,11 @@
 import mongoose from "mongoose";
 const { Schema } = mongoose;
 
+const amenitySchema = new Schema({
+  name: { type: String, required: true, trim: true },
+  count: { type: Number, default: null }
+}, { _id: false });
+
 const pgRoomSchema = new Schema({
   pgBuilding: { type: Schema.Types.ObjectId, ref: "PgBuilding", required: true },
   roomNumber: { type: String, required: true, trim: true },
@@ -9,7 +14,7 @@ const pgRoomSchema = new Schema({
   sharingCapacity: { type: Number, required: true, min: 1 },
   baseRentPerBed: { type: Number, required: true },
   securityDepositPerBed: { type: Number, required: true },
-  roomAmenities: [{ type: String }]
+  roomAmenities: [amenitySchema]
 }, { timestamps: true });
 
 pgRoomSchema.index({ pgBuilding: 1, roomNumber: 1 }, { unique: true });

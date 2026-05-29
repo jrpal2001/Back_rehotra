@@ -7,6 +7,11 @@ const mealTimeSchema = new Schema({
   endTime: { type: String, default: "10:00" }
 }, { _id: false });
 
+const amenitySchema = new Schema({
+  name: { type: String, required: true, trim: true },
+  count: { type: Number, default: null }
+}, { _id: false });
+
 const pgBuildingSchema = new Schema({
   owner: { type: Schema.Types.ObjectId, ref: "Owner", required: true },
   manager: { type: Schema.Types.ObjectId, ref: "Manager", default: null },
@@ -26,6 +31,7 @@ const pgBuildingSchema = new Schema({
   rules: [{ type: String }], 
   pgImages: [{ type: String }],
   totalFloors: { type: Number, required: true },
+  commonAmenities: [amenitySchema],
   
   // 👤 Caretaker Info
   caretaker: {
@@ -41,6 +47,17 @@ const pgBuildingSchema = new Schema({
     lunch: { type: mealTimeSchema, default: () => ({ enabled: true, startTime: "12:30", endTime: "14:30" }) },
     snacks: { type: mealTimeSchema, default: () => ({ enabled: false, startTime: "16:30", endTime: "18:00" }) },
     dinner: { type: mealTimeSchema, default: () => ({ enabled: true, startTime: "20:00", endTime: "22:00" }) }
+  },
+
+  // 🧹 Cleaning Config
+  cleaningConfig: {
+    enabled: { type: Boolean, default: false },
+    cleaningDays: [{ 
+      type: String, 
+      enum: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] 
+    }],
+    startTime: { type: String, default: "09:00" }, // Format: "HH:MM"
+    endTime: { type: String, default: "17:00" }
   },
 
   menuEndDate: { type: Date, default: null }, 
