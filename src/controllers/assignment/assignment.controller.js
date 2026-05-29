@@ -482,6 +482,46 @@ const rejectAssignment = asyncHandler(async (req, res) => {
 });
 
 // ============================================================
+// Helper to convert flat bracket-notation form keys into deep nested objects (e.g. terms[parking][car] -> terms: { parking: { car: 1 } })
+const parseNestedKeys = (obj) => {
+  if (!obj || typeof obj !== "object") return obj;
+  const result = {};
+  for (const key in obj) {
+    if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+    const val = obj[key];
+
+    let coercedVal = val;
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (trimmed === "true") coercedVal = true;
+      else if (trimmed === "false") coercedVal = false;
+      else if (trimmed === "null") coercedVal = null;
+      else if (trimmed === "undefined") coercedVal = undefined;
+      else if (trimmed !== "" && !isNaN(Number(trimmed))) coercedVal = Number(trimmed);
+    } else if (val && typeof val === "object") {
+      coercedVal = parseNestedKeys(val);
+    }
+
+    if (key.includes("[") && key.includes("]")) {
+      const normalizedPath = key.replace(/\[([^\]]+)\]/g, ".$1").replace(/\.+/g, ".");
+      const parts = normalizedPath.split(".");
+      let current = result;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        if (!current[part] || typeof current[part] !== "object") {
+          current[part] = {};
+        }
+        current = current[part];
+      }
+      const last = parts[parts.length - 1];
+      current[last] = coercedVal;
+    } else {
+      result[key] = coercedVal;
+    }
+  }
+  return result;
+};
+
 // 🔄 POST /api/v1/assignment/:assignmentId/propose-reassignment
 // Owner/Manager proposes lease renewal (new leaseEnd + optional conditions)
 // Only for "Fixed and Defined" leaseType assignments
@@ -490,7 +530,8 @@ const proposeReassignment = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { assignmentId } = req.params;
-    const { proposedLeaseEnd, proposedRentAmount, proposedConditions } = req.body;
+    const parsedBody = parseNestedKeys(req.body);
+    const { proposedLeaseEnd, proposedRentAmount, proposedConditions } = parsedBody;
 
     if (!proposedLeaseEnd) {
       return res.status(400).json(ApiResponse.error("proposedLeaseEnd is required for reassignment."));
@@ -572,8 +613,8 @@ const proposeReassignment = asyncHandler(async (req, res) => {
     // Get agreement file URL from S3 upload middleware (if uploaded)
     const agreementUrl = req.s3Uploads?.agreement?.url || null;
     const deleteAgreement =
-      req.body.deleteAgreement === true ||
-      req.body.deleteAgreement === "true" ||
+      parsedBody.deleteAgreement === true ||
+      parsedBody.proposedConditions?.deleteAgreement === true ||
       req.body.agreement === "delete" ||
       req.body.agreement === "null";
 
@@ -635,6 +676,7 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
   try {
     const user = req.user;
     const { assignmentId } = req.params;
+    const parsedBody = parseNestedKeys(req.body);
     const {
       rentAmount,
       rentStartDate,
@@ -645,7 +687,7 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       totalMembers,
       petsAllowed,
       foodPreference,
-    } = req.body;
+    } = parsedBody;
 
     const assignment = await Assignment.findById(assignmentId);
     if (!assignment) {
@@ -655,8 +697,8 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
     // Get agreement file URL from S3 upload middleware (if uploaded)
     const agreementUrl = req.s3Uploads?.agreement?.url || null;
     const deleteAgreement =
-      req.body.deleteAgreement === true ||
-      req.body.deleteAgreement === "true" ||
+      parsedBody.deleteAgreement === true ||
+      parsedBody.conditions?.deleteAgreement === true ||
       req.body.agreement === "delete" ||
       req.body.agreement === "null";
 
