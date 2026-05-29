@@ -751,6 +751,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       maintenanceDueDay: "",
       agreementDocument: "",
       leaseAgreementId: "",
+      leaseAmountPaid: 0,
       // Rent-related fields
       rentDetails: {
         rentAmount: "",
@@ -884,17 +885,25 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       let agreementDocument = "";
       let maintenanceDueDay = undefined;
       let leaseAgreementId = null;
+      let leaseAmountPaid = 0;
 
       if (flat.usageType === "Lease") {
-        const leaseDoc = await LeaseAgreement.findOne({
+        const leaseQuery = {
           flat: flatId,
           status: { $in: ["Active", "Pending Acceptance"] },
-        }).lean();
+        };
+        if (effectiveTenant?._id) {
+          leaseQuery.tenant = effectiveTenant._id;
+        }
+
+        const leaseDoc = await LeaseAgreement.findOne(leaseQuery).lean();
 
         if (leaseDoc) {
           leaseStartDate = formatDateCorrectlyIST(leaseDoc.leaseStartDate)?.format("YYYY-MM-DD") || "";
+          leaseEndDate = formatDateCorrectlyIST(leaseDoc.leaseEndDate)?.format("YYYY-MM-DD") || "";
           agreementDocument = leaseDoc.agreementDocument || "";
           leaseAgreementId = leaseDoc._id;
+          leaseAmountPaid = leaseDoc.leaseAmountPaid || 0;
           if (leaseDoc.terms?.maintenanceIncluded) {
             const dueDayVal = leaseDoc.terms?.maintenanceDueDay || 10;
             // Get current month and year in IST
@@ -954,6 +963,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         leaseEndDate,
         agreementDocument,
         leaseAgreementId: leaseAgreementId || "",
+        leaseAmountPaid,
         ...(maintenanceDueDay !== undefined ? { maintenanceDueDay } : {}),
       };
     }
