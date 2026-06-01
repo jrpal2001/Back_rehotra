@@ -47,6 +47,7 @@ import {
   resendLeaseSettlementToTenant,
   getActiveLeaseSettlementByFlat,
   getLeaseSettlementsByFlat,
+  getLeaseSettlementsByBuilding,
   getSettlementsByLeaseAgreement,
   getMyActiveLeaseSettlements,
   getMyCompletedLeaseSettlements,
@@ -207,6 +208,9 @@ router.get("/settlement/flat/:flatId/active", getActiveLeaseSettlementByFlat);
 
 // Get all settlements by flat ID (owner/manager/admin)
 router.get("/settlement/flat/:flatId", getLeaseSettlementsByFlat);
+
+// Get all settlements by building ID (owner/manager/admin)
+router.get("/settlement/building/:buildingId", getLeaseSettlementsByBuilding);
 
 // Get all settlements by lease agreement ID (owner/manager/admin/tenant)
 router.get("/settlement/agreement/:leaseAgreementId", getSettlementsByLeaseAgreement);

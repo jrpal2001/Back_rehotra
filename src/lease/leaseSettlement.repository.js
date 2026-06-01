@@ -24,7 +24,7 @@ const findFlatById = async (flatId) => {
 
 // Find building by ID
 const findBuildingById = async (buildingId) => {
-  return BuildingModel.findById(buildingId).select("buildingName");
+  return BuildingModel.findById(buildingId).select("buildingName owner managers");
 };
 
 // Find manager by ID
@@ -171,6 +171,27 @@ const findAllSettlementsByFlatId = async (flatId, page = 1, limit = 10) => {
   );
 };
 
+// Find completed settlements by building ID (history)
+const findAllSettlementsByBuildingId = async (buildingId, page = 1, limit = 10) => {
+  // Find all flats in the building
+  const flats = await FlatModel.find({ building: buildingId }).select("_id").lean();
+  const flatIds = flats.map(f => f._id);
+
+  return paginateQuery(
+    LeaseSettlement,
+    { 
+      flatId: { $in: flatIds },
+      status: { $in: LEASE_CLOSED_SETTLEMENT_STATUSES }
+    },
+    {
+      populate: SETTLEMENT_LIST_POPULATE,
+      sort: { createdAt: -1 },
+    },
+    page,
+    limit
+  );
+};
+
 // Find all settlements by lease agreement ID (history)
 const findSettlementsByLeaseAgreementId = async (leaseAgreementId, filter = "all", page = 1, limit = 10) => {
   let query = { leaseAgreementId };
@@ -308,6 +329,7 @@ export const leaseSettlementRepository = {
   saveSettlement,
   findActiveSettlementByFlatId,
   findAllSettlementsByFlatId,
+  findAllSettlementsByBuildingId,
   findSettlementsByLeaseAgreementId,
   findActiveSettlementsByTenantAndFlat,
   findCompletedSettlementsByTenantAndFlat,

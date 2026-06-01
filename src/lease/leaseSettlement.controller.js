@@ -267,6 +267,29 @@ export const getLeaseSettlementsByFlat = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(data, "Settlements list retrieved successfully.", result.meta));
 });
 
+// ─── GET /api/lease/settlement/building/:buildingId ──────────────────
+export const getLeaseSettlementsByBuilding = asyncHandler(async (req, res) => {
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+
+  const result = await leaseSettlementService.getSettlementsByBuilding({
+    buildingId: req.params.buildingId,
+    user: req.user,
+    userType: req.userType,
+    page,
+    limit,
+  });
+
+  const data = result.data.map((item) => ({
+    ...item.toObject(),
+    isComplete: isClosedStatus(item.status),
+  }));
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(data, "Settlements list retrieved successfully.", result.meta));
+});
+
 // ─── GET /api/lease/settlement/agreement/:leaseAgreementId ──────────
 export const getSettlementsByLeaseAgreement = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;

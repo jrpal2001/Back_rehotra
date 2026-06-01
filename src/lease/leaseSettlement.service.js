@@ -647,6 +647,40 @@ const getSettlementsByFlat = async ({ flatId, user, userType, page = 1, limit = 
   return leaseSettlementRepository.findAllSettlementsByFlatId(flatId, page, limit);
 };
 
+// ─── Get All Settlements by Building ID (history) ────────────────────────────────
+const getSettlementsByBuilding = async ({ buildingId, user, userType, page = 1, limit = 10 }) => {
+  const roleKey = getRoleKey(user, userType);
+  const building = await leaseSettlementRepository.findBuildingById(buildingId);
+
+  if (!building) {
+    throw new ApiError(404, "Building not found.");
+  }
+
+  if (!["owner", "manager", "admin"].includes(roleKey)) {
+    throw new ApiError(403, "Access denied.");
+  }
+
+  if (roleKey === "owner") {
+    if (building.owner.toString() !== user._id.toString()) {
+      throw new ApiError(403, "Access denied. You do not own this building.");
+    }
+  }
+
+  if (roleKey === "manager") {
+    const isAssigned = building.managers && building.managers.some(mId => mId.toString() === user._id.toString());
+    if (!isAssigned) {
+      throw new ApiError(403, "Access denied. You do not manage this building.");
+    }
+
+    const manager = await leaseSettlementRepository.findManagerById(user._id);
+    if (!manager || !manager.responsibilities?.removeTenant) {
+      throw new ApiError(403, "Access denied. removeTenant permission missing.");
+    }
+  }
+
+  return leaseSettlementRepository.findAllSettlementsByBuildingId(buildingId, page, limit);
+};
+
 // ─── Get All Settlements by Lease Agreement ID (history) ──────────────────────────────
 const getSettlementsByLeaseAgreement = async ({ leaseAgreementId, filter = "all", user, userType, page = 1, limit = 10 }) => {
   const roleKey = getRoleKey(user, userType);
@@ -815,6 +849,7 @@ export const leaseSettlementService = {
   autoAcceptExpiredSettlements,
   getActiveSettlementByFlat,
   getSettlementsByFlat,
+  getSettlementsByBuilding,
   getSettlementsByLeaseAgreement,
   getMyActiveSettlements,
   getMyCompletedSettlements,
