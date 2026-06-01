@@ -648,7 +648,7 @@ const getSettlementsByFlat = async ({ flatId, user, userType, page = 1, limit = 
 };
 
 // ─── Get All Settlements by Building ID (history) ────────────────────────────────
-const getSettlementsByBuilding = async ({ buildingId, user, userType, page = 1, limit = 10 }) => {
+const getSettlementsByBuilding = async ({ buildingId, year, month, user, userType, page = 1, limit = 10 }) => {
   const roleKey = getRoleKey(user, userType);
   const building = await leaseSettlementRepository.findBuildingById(buildingId);
 
@@ -678,7 +678,7 @@ const getSettlementsByBuilding = async ({ buildingId, user, userType, page = 1, 
     }
   }
 
-  return leaseSettlementRepository.findAllSettlementsByBuildingId(buildingId, page, limit);
+  return leaseSettlementRepository.findAllSettlementsByBuildingId({ buildingId, year, month, page, limit });
 };
 
 // ─── Get All Settlements by Lease Agreement ID (history) ──────────────────────────────

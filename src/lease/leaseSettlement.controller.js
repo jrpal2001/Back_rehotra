@@ -271,9 +271,12 @@ export const getLeaseSettlementsByFlat = asyncHandler(async (req, res) => {
 export const getLeaseSettlementsByBuilding = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;
   const limit = parseInt(req.query.limit, 10) || 10;
+  const { year, month } = req.query;
 
   const result = await leaseSettlementService.getSettlementsByBuilding({
     buildingId: req.params.buildingId,
+    year,
+    month,
     user: req.user,
     userType: req.userType,
     page,

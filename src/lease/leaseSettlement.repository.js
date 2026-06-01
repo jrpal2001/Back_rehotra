@@ -2,6 +2,7 @@ import LeaseSettlement, {
   LEASE_CLOSED_SETTLEMENT_STATUSES,
   LEASE_OPEN_SETTLEMENT_STATUSES,
 } from "./LeaseSettlement.model.js";
+import moment from "moment-timezone";
 import { Tenant } from "../models/users/Tenant.model.js";
 import FlatModel from "../models/Flat.model.js";
 import { Manager } from "../models/users/Manager.model.js";
@@ -172,17 +173,52 @@ const findAllSettlementsByFlatId = async (flatId, page = 1, limit = 10) => {
 };
 
 // Find completed settlements by building ID (history)
-const findAllSettlementsByBuildingId = async (buildingId, page = 1, limit = 10) => {
+const findAllSettlementsByBuildingId = async ({ buildingId, year, month, page = 1, limit = 10 }) => {
   // Find all flats in the building
   const flats = await FlatModel.find({ building: buildingId }).select("_id").lean();
   const flatIds = flats.map(f => f._id);
 
+  const query = { 
+    flatId: { $in: flatIds },
+    status: { $in: LEASE_CLOSED_SETTLEMENT_STATUSES }
+  };
+
+  if (year) {
+    const y = parseInt(year, 10);
+    if (!isNaN(y)) {
+      let start, end;
+      if (month) {
+        let m = parseInt(month, 10);
+        if (isNaN(m)) {
+          const monthsShort = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+          const monthsFull = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+          const mLower = month.toLowerCase();
+          const idx = monthsShort.indexOf(mLower);
+          if (idx !== -1) {
+            m = idx + 1;
+          } else {
+            const idx2 = monthsFull.indexOf(mLower);
+            if (idx2 !== -1) {
+              m = idx2 + 1;
+            }
+          }
+        }
+        if (!isNaN(m) && m >= 1 && m <= 12) {
+          start = moment.tz(`${y}-${String(m).padStart(2, '0')}-01`, "YYYY-MM-DD", "Asia/Kolkata").startOf('month').toDate();
+          end = moment.tz(`${y}-${String(m).padStart(2, '0')}-01`, "YYYY-MM-DD", "Asia/Kolkata").endOf('month').toDate();
+        }
+      }
+      if (!start || !end) {
+        start = moment.tz(`${y}-01-01`, "YYYY-MM-DD", "Asia/Kolkata").startOf('year').toDate();
+        end = moment.tz(`${y}-12-31`, "YYYY-MM-DD", "Asia/Kolkata").endOf('year').toDate();
+      }
+      query.createdAt = { $gte: start, $lte: end };
+    }
+  }
+
   return paginateQuery(
     LeaseSettlement,
-    { 
-      flatId: { $in: flatIds },
-      status: { $in: LEASE_CLOSED_SETTLEMENT_STATUSES }
-    },
+    query,
     {
       populate: SETTLEMENT_LIST_POPULATE,
       sort: { createdAt: -1 },
