@@ -32,8 +32,12 @@ const ensureActiveLeaseAccess = async (leaseId, user, roleKey) => {
   if (roleKey === "owner" && lease.owner.toString() !== user._id.toString()) {
     throw new ApiError(403, "Access denied.");
   }
-  if (roleKey === "manager" && (!lease.manager || lease.manager.toString() !== user._id.toString())) {
-    throw new ApiError(403, "Access denied.");
+  if (roleKey === "manager") {
+    const isDirectManager = lease.manager && lease.manager.toString() === user._id.toString();
+    const isOwnerManager = user.owner && user.owner.toString() === lease.owner.toString();
+    if (!isDirectManager && !isOwnerManager) {
+      throw new ApiError(403, "Access denied.");
+    }
   }
   return lease;
 };
@@ -64,17 +68,13 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
   // -----------------------------------------------
   let parsedDate = now.clone();
   if (expenseDate) {
-    let validDate = moment.tz(expenseDate, IST);
-
-    // If invalid, try DD-MM-YYYY
-    if (!validDate.isValid()) {
-      const parts = String(expenseDate).split(/[-/]/);
-      if (parts.length === 3) {
-        const day = parseInt(parts[0], 10);
-        const month = parseInt(parts[1], 10) - 1;
-        const year = parseInt(parts[2], 10);
-        validDate = moment.tz(new Date(year, month, day), IST);
-      }
+    let validDate;
+    if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(expenseDate)) {
+      validDate = moment.tz(expenseDate, ["DD-MM-YYYY", "DD/MM/YYYY"], true, IST);
+    } else if (/^\d{4}[-/]\d{2}[-/]\d{2}$/.test(expenseDate)) {
+      validDate = moment.tz(expenseDate, ["YYYY-MM-DD", "YYYY/MM/DD"], true, IST);
+    } else {
+      validDate = moment.tz(expenseDate, IST);
     }
 
     if (!validDate.isValid()) {

@@ -1945,27 +1945,24 @@ const addFlatExpense = asyncHandler(async (req, res) => {
     // Parse expense date if provided (supports multiple formats)
     let parsedExpenseDate = now;
     if (expenseDate) {
-      // Try ISO format first
-      let validDate = new Date(expenseDate);
-
-      // If invalid, try DD-MM-YYYY format
-      if (isNaN(validDate.getTime())) {
-        const parts = expenseDate.split(/[-/]/); // Split by - or /
-        if (parts.length === 3) {
-          // Assume DD-MM-YYYY format
-          const day = parseInt(parts[0], 10);
-          const month = parseInt(parts[1], 10) - 1; // Month is 0-indexed
-          const year = parseInt(parts[2], 10);
-          validDate = new Date(year, month, day);
-        }
+      let mDate;
+      // If it is in DD-MM-YYYY or DD/MM/YYYY format
+      if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(expenseDate)) {
+        mDate = moment.tz(expenseDate, ["DD-MM-YYYY", "DD/MM/YYYY"], true, "Asia/Kolkata");
+      } else if (/^\d{4}[-/]\d{2}[-/]\d{2}$/.test(expenseDate)) {
+        // YYYY-MM-DD or YYYY/MM/DD
+        mDate = moment.tz(expenseDate, ["YYYY-MM-DD", "YYYY/MM/DD"], true, "Asia/Kolkata");
+      } else {
+        // Fallback for other formats (like ISO)
+        mDate = moment.tz(expenseDate, "Asia/Kolkata");
       }
 
-      if (isNaN(validDate.getTime())) {
+      if (!mDate.isValid()) {
         return res.status(400).json(
           ApiResponse.success({}, "Invalid expenseDate format. Use DD-MM-YYYY or YYYY-MM-DD.")
         );
       }
-      parsedExpenseDate = validDate;
+      parsedExpenseDate = mDate.toDate();
     }
 
     // Normalize expense date to start of day
