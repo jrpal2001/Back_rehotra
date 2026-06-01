@@ -139,6 +139,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
           tenant.building = leaseDoc.building || tenant.building;
           tenant.owner = leaseDoc.owner || tenant.owner;
           tenant.manager = leaseDoc.manager || tenant.manager;
+          tenant.leaseStart = leaseDoc.leaseStartDate;
+          tenant.leaseEnd = leaseDoc.leaseEndDate;
           
           // Set rent specific fields to 0 or null
           tenant.rentAmount = 0;
@@ -1218,8 +1220,10 @@ const tenantProfile = asyncHandler(async (req, res) => {
       leaseDetails: isLeaseSystem && leaseDoc ? {
         leaseAmount: leaseDoc.leaseAmount || 0,
         leaseMaintenanceAmount: leaseDoc.terms?.maintenanceCharges || 0,
-        leaseStart: leaseDoc.leaseStartDate || "",
-        leaseEnd: leaseDoc.leaseEndDate || "",
+        leaseStart: formatDateCorrectlyIST(leaseDoc.leaseStartDate)?.format("YYYY-MM-DD") || "",
+        leaseEnd: formatDateCorrectlyIST(leaseDoc.leaseEndDate)?.format("YYYY-MM-DD") || "",
+        leaseStartDate: formatDateCorrectlyIST(leaseDoc.leaseStartDate)?.format("YYYY-MM-DD") || "",
+        leaseEndDate: formatDateCorrectlyIST(leaseDoc.leaseEndDate)?.format("YYYY-MM-DD") || "",
         status: leaseDoc.status || "Inactive",
         terms: leaseDoc.terms || {},
         agreementDocument: leaseDoc.agreementDocument || "",
