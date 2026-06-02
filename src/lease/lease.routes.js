@@ -36,6 +36,7 @@ import {
   getExpensePaymentHistory,
 } from "./leaseExpense.controller.js";
 import { leaseDashboardController } from "./leaseDashboard.controller.js";
+import { leaseReportController } from "./leaseReport.controller.js";
 import {
   initiateLeaseSettlement,
   getEscalatedLeaseSettlementsForAdmin,
@@ -229,6 +230,27 @@ router.post("/settlement/:id/reject", rejectLeaseSettlement);
 
 // Settlement detail
 router.get("/settlement/:id", getLeaseSettlement);
+
+// Owner lease reports
+router.get("/report/lease/buildings", leaseReportController.getLeaseBuildings);
+router.get("/report/lease/tenants/:buildingId", leaseReportController.getAllLeaseTenants);
+router.get("/report/lease/all-buildings-tenants", leaseReportController.getAllBuildingsLeaseTenants);
+router.get("/report/lease/amount-details/:buildingId", leaseReportController.getLeaseAmountDetails);
+router.get("/report/lease/all-buildings-amount-details", leaseReportController.getAllBuildingsLeaseAmountDetails);
+router.get("/report/lease/building-dashboard", leaseReportController.buildingLeaseDashboard);
+router.get("/report/lease/details/:buildingId", leaseReportController.leaseDetails);
+router.get("/report/lease/all-buildings-details", leaseReportController.allBuildingsLeaseDetails);
+
+// Manager lease reports
+router.get("/report/lease/manager/buildings", leaseReportController.managerLeaseBuildings);
+router.get("/report/lease/manager/tenants/:buildingId", leaseReportController.managerLeaseTenants);
+router.get("/report/lease/manager/all-buildings-tenants", leaseReportController.getManagerAllBuildingsLeaseTenants);
+router.get("/report/lease/manager/dashboard", leaseReportController.managerLeaseDashboard);
+router.get("/report/lease/manager/details/:buildingId", leaseReportController.managerLeaseDetails);
+router.get("/report/lease/manager/all-buildings-details", leaseReportController.managerAllBuildingsLeaseDetails);
+
+// Tenant lease report
+router.get("/report/lease/tenant/details", leaseReportController.tenantLeaseDetails);
 
 // Get lease details (must be LAST among /:id routes)
 router.get("/:id", getLeaseDetails);

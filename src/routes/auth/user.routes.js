@@ -13,7 +13,6 @@ import { uploadManagerDocsToS3 } from '../../Middlewares/s3UploadMiddleware.js';
 import { commonController } from '../../controllers/common.controller.js';
 import { rentController } from '../../controllers/rent.controller.js';
 import { reportController } from '../../controllers/report.controller.js';
-import { leaseReportController } from '../../lease/leaseReport.controller.js';
 import { download } from '../../controllers/download.controller.js';
 import { securityDepositController } from '../../controllers/securityDeposit.controller.js';
 // import { currencyController } from '../../controllers/currency.controller.js';
@@ -276,26 +275,7 @@ router.get("/report/settlement/assignment/:assignmentId", reportController.getSe
 router.get("/report/settlement/flat/:flatId", reportController.getFlatSettlementHistory); // NEW: Flat settlement history
 router.get("/report/settlement/building/:buildingId", reportController.getBuildingSettlementHistory); // NEW: Building settlement history
 
-// Owner lease reports
-router.get("/report/lease/buildings", leaseReportController.getLeaseBuildings);
-router.get("/report/lease/tenants/:buildingId", leaseReportController.getAllLeaseTenants);
-router.get("/report/lease/all-buildings-tenants", leaseReportController.getAllBuildingsLeaseTenants);
-router.get("/report/lease/amount-details/:buildingId", leaseReportController.getLeaseAmountDetails);
-router.get("/report/lease/all-buildings-amount-details", leaseReportController.getAllBuildingsLeaseAmountDetails);
-router.get("/report/lease/building-dashboard", leaseReportController.buildingLeaseDashboard);
-router.get("/report/lease/details/:buildingId", leaseReportController.leaseDetails);
-router.get("/report/lease/all-buildings-details", leaseReportController.allBuildingsLeaseDetails);
 
-// Manager lease reports
-router.get("/report/lease/manager/buildings", leaseReportController.managerLeaseBuildings);
-router.get("/report/lease/manager/tenants/:buildingId", leaseReportController.managerLeaseTenants);
-router.get("/report/lease/manager/all-buildings-tenants", leaseReportController.getManagerAllBuildingsLeaseTenants);
-router.get("/report/lease/manager/dashboard", leaseReportController.managerLeaseDashboard);
-router.get("/report/lease/manager/details/:buildingId", leaseReportController.managerLeaseDetails);
-router.get("/report/lease/manager/all-buildings-details", leaseReportController.managerAllBuildingsLeaseDetails);
-
-// Tenant lease report
-router.get("/report/lease/tenant/details", leaseReportController.tenantLeaseDetails);
 
 router.get("/my-service-providers", commonController.getMyServiceProviders);  // Owner/Manager/Tenant: created service providers
 
