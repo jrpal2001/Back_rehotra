@@ -718,6 +718,11 @@ const getMyCompletedSettlements = async ({ flatId, user, page = 1, limit = 10 })
   return leaseSettlementRepository.findCompletedSettlementsByTenantAndFlat(user._id, flatId, page, limit);
 };
 
+// ─── Tenant My All Completed Lease Settlements ────────────────────────
+const getMyAllCompletedSettlements = async ({ user, page = 1, limit = 10 }) => {
+  return leaseSettlementRepository.findCompletedSettlementsByTenant(user._id, page, limit);
+};
+
 // ─── Admin: Get All Escalated Settlements ─────────────────────────────
 const getEscalatedSettlementsForAdmin = async ({ user, userType, filter = "active", page = 1, limit = 10 }) => {
   const roleKey = getRoleKey(user, userType);
@@ -853,6 +858,7 @@ export const leaseSettlementService = {
   getSettlementsByLeaseAgreement,
   getMyActiveSettlements,
   getMyCompletedSettlements,
+  getMyAllCompletedSettlements,
   getEscalatedSettlementsForAdmin,
   requestAdminPermission,
   grantCompletionPermission,

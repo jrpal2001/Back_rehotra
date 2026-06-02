@@ -11,6 +11,7 @@ import {
   getSettlementsByAssignment,
   getMyActiveSettlements,
   getMyCompletedSettlements,
+  getMyAllCompletedSettlements,
   respondSettlement,
   sendSettlementToAdmin,
   sendSettlementToTenantByAdmin,
@@ -67,6 +68,9 @@ router.get("/flat/:flatId", getSettlementsByFlat);
 
 // Get all settlements by assignment ID (owner/manager/admin/tenant)
 router.get("/assignment/:assignmentId", getSettlementsByAssignment);
+
+// Tenant view all completed settlements across all flats
+router.get("/my/completed", getMyAllCompletedSettlements);
 
 // Tenant view settlements by flat
 router.get("/my/:flatId/active", getMyActiveSettlements);

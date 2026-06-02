@@ -51,6 +51,7 @@ import {
   getSettlementsByLeaseAgreement,
   getMyActiveLeaseSettlements,
   getMyCompletedLeaseSettlements,
+  getMyAllCompletedLeaseSettlements,
   confirmLeaseSettlement,
   rejectLeaseSettlement,
   getLeaseSettlement,
@@ -214,6 +215,9 @@ router.get("/settlement/building/:buildingId", getLeaseSettlementsByBuilding);
 
 // Get all settlements by lease agreement ID (owner/manager/admin/tenant)
 router.get("/settlement/agreement/:leaseAgreementId", getSettlementsByLeaseAgreement);
+
+// Tenant view all completed settlements across all flats
+router.get("/settlement/my/completed", getMyAllCompletedLeaseSettlements);
 
 // Tenant view settlements by flat
 router.get("/settlement/my/:flatId/active", getMyActiveLeaseSettlements);

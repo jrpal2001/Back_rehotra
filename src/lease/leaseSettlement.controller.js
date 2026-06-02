@@ -352,6 +352,22 @@ export const getMyCompletedLeaseSettlements = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(result.data, "Your completed settlements retrieved successfully.", result.meta));
 });
 
+// ─── GET /api/lease/settlement/my/completed ──────────────────────────
+export const getMyAllCompletedLeaseSettlements = asyncHandler(async (req, res) => {
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+
+  const result = await leaseSettlementService.getMyAllCompletedSettlements({
+    user: req.user,
+    page,
+    limit,
+  });
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(result.data, "Your completed settlements retrieved successfully.", result.meta));
+});
+
 // ─── GET /api/lease/settlement/admin/escalated ────────────────────────
 export const getEscalatedLeaseSettlementsForAdmin = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;

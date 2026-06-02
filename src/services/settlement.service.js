@@ -694,6 +694,11 @@ const getMyCompletedSettlements = async ({ flatId, user, page = 1, limit = 10 })
   return settlementRepository.findCompletedSettlementsByTenantAndFlat(user._id, flatId, page, limit);
 };
 
+// ─── Tenant My All Completed Settlements ──────────────────────────────
+const getMyAllCompletedSettlements = async ({ user, page = 1, limit = 10 }) => {
+  return settlementRepository.findCompletedSettlementsByTenant(user._id, page, limit);
+};
+
 // ─── Admin: Get All Escalated Settlements ─────────────────────────────
 const getEscalatedSettlementsForAdmin = async ({ user, userType, filter = "active", page = 1, limit = 10 }) => {
   const roleKey = getRoleKey(user, userType);
@@ -708,7 +713,7 @@ const getEscalatedSettlementsForAdmin = async ({ user, userType, filter = "activ
 const requestAdminPermission = async ({ settlementId, reason, user, userType }) => {
   const roleKey = getRoleKey(user, userType);
   if (!["owner", "manager"].includes(roleKey)) {
-    throw new ApiError(403, "Only owner or manager can request admin permission.");
+    throw new ApiError(403, "Only owner or manager can initiate settlement.");
   }
 
   const settlement = await settlementRepository.findSettlementById(settlementId);
@@ -826,6 +831,7 @@ export const settlementService = {
   getSettlementsByAssignment,
   getMyActiveSettlements,
   getMyCompletedSettlements,
+  getMyAllCompletedSettlements,
   getEscalatedSettlementsForAdmin,
   requestAdminPermission,
   grantCompletionPermission,

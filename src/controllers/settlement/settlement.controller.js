@@ -326,6 +326,22 @@ export const getMyCompletedSettlements = asyncHandler(async (req, res) => {
     .json(ApiResponse.success(result.data, "Your completed settlements retrieved successfully.", result.meta));
 });
 
+// ─── GET /api/settlement/my/completed ─────────────────────────────────
+export const getMyAllCompletedSettlements = asyncHandler(async (req, res) => {
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+
+  const result = await settlementService.getMyAllCompletedSettlements({
+    user: req.user,
+    page,
+    limit,
+  });
+
+  return res
+    .status(200)
+    .json(ApiResponse.success(result.data, "Your completed settlements retrieved successfully.", result.meta));
+});
+
 // ─── GET /api/settlement/admin/escalated ──────────────────────────────
 export const getEscalatedSettlementsForAdmin = asyncHandler(async (req, res) => {
   const page = parseInt(req.query.page, 10) || 1;

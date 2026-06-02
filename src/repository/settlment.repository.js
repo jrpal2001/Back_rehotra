@@ -225,6 +225,17 @@ const findCompletedSettlementsByTenantAndFlat = async (tenantId, flatId, page = 
   );
 };
 
+// Find all completed settlements for a tenant
+const findCompletedSettlementsByTenant = async (tenantId, page = 1, limit = 10) => {
+  return paginateQuery(
+    Settlement,
+    { tenantId, status: { $in: CLOSED_SETTLEMENT_STATUSES } },
+    { populate: SETTLEMENT_LIST_POPULATE, sort: { createdAt: -1 } },
+    page,
+    limit
+  );
+};
+
 // Find escalated settlements for admin dashboard
 // filter: "new" | "active" | "completed" | "all" (default: "active")
 //  - new: escalated_to_admin
@@ -321,6 +332,7 @@ export const settlementRepository = {
   findSettlementsByAssignmentId,
   findActiveSettlementsByTenantAndFlat,
   findCompletedSettlementsByTenantAndFlat,
+  findCompletedSettlementsByTenant,
   findEscalatedSettlementsForAdmin,
   findSettlementsForAutoAccept,
 };
