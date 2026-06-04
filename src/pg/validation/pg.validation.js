@@ -387,3 +387,18 @@ export const logVisitorSchema = Joi.object({
   checkOutTime: Joi.date().optional(),
   purpose: Joi.string().trim().allow("").optional()
 });
+
+// 🏠 Tolet Status Schema
+export const toggleToletStatusSchema = Joi.object({
+  targetType: Joi.string().valid("room", "bed").required().messages({
+    "any.required": "targetType is required.",
+    "any.only": "targetType must be room or bed."
+  }),
+  targetId: objectIdSchema.required().messages({
+    "any.required": "targetId is required."
+  }),
+  isOffline: Joi.boolean().required().messages({
+    "any.required": "isOffline boolean status is required."
+  })
+});
+

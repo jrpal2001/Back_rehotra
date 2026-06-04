@@ -415,8 +415,401 @@ const getDashboardData = async (user, userType, query) => {
   };
 };
 
+/**
+ * 🛠️ Shared Helper: Fetch PG Bills for Dashboard Drill-downs
+ */
+const fetchDashboardPgBills = async (user, userType, query, type) => {
+  const tz = "Asia/Kolkata";
+  const now = moment().tz(tz);
+  const { search = "", page = 1, limit = 10, month, year, ownerId } = query;
+
+  // Resolve target year & month name
+  let yearInt = year ? parseInt(year, 10) : now.year();
+  let monthName;
+  let monthIndex;
+
+  if (!month) {
+    monthIndex = now.month();
+    monthName = MONTH_NAMES[monthIndex];
+  } else {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      monthIndex = monthNum - 1;
+      monthName = MONTH_NAMES[monthIndex];
+    } else {
+      const m = month.toString().trim().toLowerCase();
+      monthIndex = MONTH_NAMES.findIndex(n => n.toLowerCase() === m);
+      if (monthIndex === -1) {
+        monthIndex = now.month();
+      }
+      monthName = MONTH_NAMES[monthIndex];
+    }
+  }
+
+  // 1️⃣ Fetch Buildings owned/managed by the user
+  let buildings = [];
+  if (userType === "owner") {
+    buildings = await PgBuilding.find({ owner: user._id });
+  } else if (userType === "manager") {
+    buildings = await PgBuilding.find({ manager: user._id });
+  } else {
+    const queryOwnerId = ownerId || user._id;
+    buildings = await PgBuilding.find({ owner: queryOwnerId });
+  }
+
+  const buildingIds = buildings.map(b => b._id);
+
+  // Return empty list if there are no buildings
+  if (buildingIds.length === 0) {
+    return {
+      list: [],
+      meta: {
+        total: 0,
+        page: Math.max(parseInt(page, 10) || 1, 1),
+        limit: Math.max(parseInt(limit, 10) || 10, 1),
+        totalPages: 0,
+        selectedMonth: monthIndex + 1,
+        selectedYear: yearInt
+      }
+    };
+  }
+
+  // Determine month to fetch
+  const currentMoment = moment({ year: yearInt, month: monthIndex }).tz(tz);
+  const prevMoment = currentMoment.clone().subtract(1, "month");
+
+  let isLastMonthQuery = type === "lastMonthPending";
+
+  const monthsToFetch = isLastMonthQuery
+    ? [{ month: prevMoment.format("MMMM"), year: prevMoment.year() }]
+    : [{ month: currentMoment.format("MMMM"), year: currentMoment.year() }];
+
+  let dbQuery = {
+    pgBuilding: { $in: buildingIds },
+    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year }))
+  };
+
+  const allBills = await PgBill.find(dbQuery)
+    .populate("tenant", "_id fullName phone profilePhoto foodPreference")
+    .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
+    .populate("pgRoom", "_id roomNumber roomType")
+    .populate("pgBed", "_id bedCode status")
+    .lean();
+
+  let filteredBills = [];
+
+  // Filter bills by type
+  switch (type) {
+    case "received":
+      filteredBills = allBills.filter(b => (b.totalPaid || 0) > 0);
+      break;
+    case "pending":
+    case "lastMonthPending":
+      filteredBills = allBills.filter(b => Math.max(0, (b.totalPayable || 0) - (b.totalPaid || 0)) > 0);
+      break;
+    case "discount":
+      filteredBills = allBills.filter(b => (b.discountAmount || 0) > 0);
+      break;
+    case "onTime":
+    case "late": {
+      const billIds = allBills.map(b => b._id);
+      const payments = await PgPayment.find({ pgBill: { $in: billIds } }).lean();
+      const paymentsMap = new Map();
+      payments.forEach(p => {
+        if (p.pgBill) {
+          const bId = p.pgBill.toString();
+          if (!paymentsMap.has(bId)) {
+            paymentsMap.set(bId, []);
+          }
+          paymentsMap.get(bId).push(p);
+        }
+      });
+
+      if (type === "onTime") {
+        filteredBills = allBills.filter(b => {
+          const billPayments = paymentsMap.get(b._id.toString()) || [];
+          if (billPayments.length === 0) return false;
+          return billPayments.some(p => {
+            const payDate = moment(p.paymentDate).tz(tz).startOf("day");
+            const dueDate = moment(b.dueDate).tz(tz).startOf("day");
+            return payDate.isSameOrBefore(dueDate);
+          });
+        });
+      } else {
+        filteredBills = allBills.filter(b => {
+          const billPayments = paymentsMap.get(b._id.toString()) || [];
+          if (billPayments.length === 0) return false;
+          return billPayments.some(p => {
+            const payDate = moment(p.paymentDate).tz(tz).startOf("day");
+            const dueDate = moment(b.dueDate).tz(tz).startOf("day");
+            return payDate.isAfter(dueDate);
+          });
+        });
+      }
+      break;
+    }
+    case "total":
+    default:
+      filteredBills = allBills;
+      break;
+  }
+
+  // Filter search query
+  if (search) {
+    const s = search.toLowerCase();
+    filteredBills = filteredBills.filter(b =>
+      b.tenant?.fullName?.toLowerCase().includes(s) ||
+      b.pgRoom?.roomNumber?.toLowerCase().includes(s) ||
+      b.pgBed?.bedCode?.toLowerCase().includes(s) ||
+      b.pgBuilding?.name?.toLowerCase().includes(s)
+    );
+  }
+
+  // Sorting
+  if (type === "received") {
+    filteredBills.sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
+  } else if (type === "pending" || type === "lastMonthPending") {
+    filteredBills.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+  } else {
+    filteredBills.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  }
+
+  // Calculate totals
+  let specificTotalAmount = 0;
+  if (type === "received") {
+    specificTotalAmount = filteredBills.reduce((sum, b) => sum + (b.totalPaid || 0), 0);
+  } else if (type === "pending" || type === "lastMonthPending") {
+    specificTotalAmount = filteredBills.reduce((sum, b) => sum + Math.max(0, (b.totalPayable || 0) - (b.totalPaid || 0)), 0);
+  }
+
+  // Pagination
+  const total = filteredBills.length;
+  const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+  const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+  const start = (currentPage - 1) * perPage;
+  const paginatedBills = filteredBills.slice(start, start + perPage);
+
+  const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+  const roomMap = new Map();
+  paginatedBills.forEach(b => {
+    const roomId = b.pgRoom?._id?.toString() || "unknown";
+    if (!roomMap.has(roomId)) {
+      roomMap.set(roomId, {
+        roomId: b.pgRoom?._id,
+        roomNumber: safe(b.pgRoom?.roomNumber),
+        roomType: safe(b.pgRoom?.roomType),
+        building: {
+          id: b.pgBuilding?._id,
+          name: safe(b.pgBuilding?.name),
+          address: safe(b.pgBuilding?.buildingAddress),
+          city: safe(b.pgBuilding?.buildingCity)
+        },
+        bills: []
+      });
+    }
+
+    const remainingBalance = Math.max(0, (b.totalPayable || 0) - (b.totalPaid || 0));
+    roomMap.get(roomId).bills.push({
+      billId: b._id,
+      month: b.month,
+      year: b.year,
+      rentStartDate: b.rentStartDate,
+      rentEndDate: b.rentEndDate,
+      dueDate: b.dueDate,
+      baseRent: b.baseRent || 0,
+      foodCharges: b.foodCharges || 0,
+      electricityCharges: b.electricityCharges || 0,
+      otherCharges: b.otherCharges || 0,
+      expenseCharges: b.expenseCharges || 0,
+      previousBalance: b.previousBalance || 0,
+      discountAmount: b.discountAmount || 0,
+      totalPayable: b.totalPayable || 0,
+      totalPaid: b.totalPaid || 0,
+      remainingBalance,
+      status: b.status,
+      bed: {
+        id: b.pgBed?._id,
+        bedCode: safe(b.pgBed?.bedCode)
+      },
+      tenant: {
+        id: b.tenant?._id,
+        fullName: safe(b.tenant?.fullName),
+        phone: safe(b.tenant?.phone),
+        profilePhoto: b.tenant?.profilePhoto
+      }
+    });
+  });
+
+  const list = Array.from(roomMap.values());
+
+  const responseMeta = {
+    total,
+    page: currentPage,
+    limit: perPage,
+    totalPages: Math.ceil(total / perPage),
+    selectedMonth: monthIndex + 1,
+    selectedYear: yearInt
+  };
+
+  if (type === "received") responseMeta.totalReceivedAmount = specificTotalAmount;
+  if (type === "pending" || type === "lastMonthPending") responseMeta.totalPendingAmount = specificTotalAmount;
+
+  return {
+    list,
+    meta: responseMeta
+  };
+};
+
+const getDashboardTotalRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "total");
+const getDashboardReceivedRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "received");
+const getDashboardPendingRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "pending");
+const getDashboardLastMonthPendingRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "lastMonthPending");
+const getDashboardOnTimeRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "onTime");
+const getDashboardLateRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "late");
+const getDashboardDiscountRents = async (user, userType, query) => fetchDashboardPgBills(user, userType, query, "discount");
+
+/**
+ * 🛠️ Shared Helper: Fetch PG Beds for Dashboard Drill-downs
+ */
+const fetchDashboardPgBeds = async (user, userType, query, statusFilter) => {
+  const { search = "", page = 1, limit = 10, ownerId } = query;
+
+  // 1️⃣ Fetch Buildings owned/managed by the user
+  let buildings = [];
+  if (userType === "owner") {
+    buildings = await PgBuilding.find({ owner: user._id });
+  } else if (userType === "manager") {
+    buildings = await PgBuilding.find({ manager: user._id });
+  } else {
+    const queryOwnerId = ownerId || user._id;
+    buildings = await PgBuilding.find({ owner: queryOwnerId });
+  }
+
+  const buildingIds = buildings.map(b => b._id);
+
+  // Return empty list if there are no buildings
+  if (buildingIds.length === 0) {
+    return {
+      list: [],
+      meta: {
+        total: 0,
+        page: Math.max(parseInt(page, 10) || 1, 1),
+        limit: Math.max(parseInt(limit, 10) || 10, 1),
+        totalPages: 0
+      }
+    };
+  }
+
+  let dbQuery = {
+    pgBuilding: { $in: buildingIds }
+  };
+
+  if (statusFilter === "occupied") {
+    dbQuery.status = "Occupied";
+  } else if (statusFilter === "empty") {
+    dbQuery.status = { $in: ["Available", "Maintenance"] };
+  }
+
+  // Populate bed's building, room, and current tenant/check-in details
+  const allBeds = await PgBed.find(dbQuery)
+    .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
+    .populate("pgRoom", "_id roomNumber roomType baseRentPerBed securityDepositPerBed")
+    .populate("currentTenant", "_id fullName phone profilePhoto")
+    .populate("currentCheckIn", "_id checkInDate expectedCheckOutDate rentAmount securityDepositPaid")
+    .lean();
+
+  let filteredBeds = allBeds;
+
+  // Apply search query
+  if (search) {
+    const s = search.toLowerCase();
+    filteredBeds = filteredBeds.filter(b => 
+      b.bedCode?.toLowerCase().includes(s) ||
+      b.pgRoom?.roomNumber?.toLowerCase().includes(s) ||
+      b.pgBuilding?.name?.toLowerCase().includes(s) ||
+      b.currentTenant?.fullName?.toLowerCase().includes(s)
+    );
+  }
+
+  // Pagination
+  const total = filteredBeds.length;
+  const currentPage = Math.max(parseInt(page, 10) || 1, 1);
+  const perPage = Math.max(parseInt(limit, 10) || 10, 1);
+  const start = (currentPage - 1) * perPage;
+  const paginatedBeds = filteredBeds.slice(start, start + perPage);
+
+  const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
+
+  const roomMap = new Map();
+  paginatedBeds.forEach(b => {
+    const roomId = b.pgRoom?._id?.toString() || "unknown";
+    if (!roomMap.has(roomId)) {
+      roomMap.set(roomId, {
+        roomId: b.pgRoom?._id,
+        roomNumber: safe(b.pgRoom?.roomNumber),
+        roomType: safe(b.pgRoom?.roomType),
+        baseRentPerBed: b.pgRoom?.baseRentPerBed || 0,
+        securityDepositPerBed: b.pgRoom?.securityDepositPerBed || 0,
+        building: {
+          id: b.pgBuilding?._id,
+          name: safe(b.pgBuilding?.name),
+          address: safe(b.pgBuilding?.buildingAddress),
+          city: safe(b.pgBuilding?.buildingCity)
+        },
+        beds: []
+      });
+    }
+
+    roomMap.get(roomId).beds.push({
+      bedId: b._id,
+      bedCode: safe(b.bedCode),
+      status: safe(b.status),
+      tenant: b.currentTenant ? {
+        id: b.currentTenant._id,
+        fullName: safe(b.currentTenant.fullName),
+        phone: safe(b.currentTenant.phone),
+        profilePhoto: b.currentTenant.profilePhoto
+      } : null,
+      checkIn: b.currentCheckIn ? {
+        id: b.currentCheckIn._id,
+        checkInDate: b.currentCheckIn.checkInDate,
+        expectedCheckOutDate: b.currentCheckIn.expectedCheckOutDate,
+        rentAmount: b.currentCheckIn.rentAmount,
+        securityDepositPaid: b.currentCheckIn.securityDepositPaid
+      } : null
+    });
+  });
+
+  const list = Array.from(roomMap.values());
+
+  return {
+    list,
+    meta: {
+      total,
+      page: currentPage,
+      limit: perPage,
+      totalPages: Math.ceil(total / perPage)
+    }
+  };
+};
+
+const getDashboardTotalBeds = async (user, userType, query) => fetchDashboardPgBeds(user, userType, query, "total");
+const getDashboardOccupiedBeds = async (user, userType, query) => fetchDashboardPgBeds(user, userType, query, "occupied");
+const getDashboardEmptyBeds = async (user, userType, query) => fetchDashboardPgBeds(user, userType, query, "empty");
+
 export const pgDashboardService = {
-  getDashboardData
+  getDashboardData,
+  getDashboardTotalRents,
+  getDashboardReceivedRents,
+  getDashboardPendingRents,
+  getDashboardLastMonthPendingRents,
+  getDashboardOnTimeRents,
+  getDashboardLateRents,
+  getDashboardDiscountRents,
+  getDashboardTotalBeds,
+  getDashboardOccupiedBeds,
+  getDashboardEmptyBeds
 };
 
 export default pgDashboardService;

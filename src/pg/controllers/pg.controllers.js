@@ -4,6 +4,7 @@ import pgTenancyService from "../services/pgTenancy.service.js";
 import pgFoodService from "../services/pgFood.service.js";
 import pgBillingService from "../services/pgBilling.service.js";
 import pgDashboardService from "../services/pgDashboard.service.js";
+import pgToletService from "../services/pgTolet.service.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
@@ -530,4 +531,115 @@ export const deletePgRoom = asyncHandler(async (req, res) => {
 export const getPgDashboard = asyncHandler(async (req, res) => {
   const result = await pgDashboardService.getDashboardData(req.user, req.userType, req.query);
   return res.status(200).json(ApiResponse.success(result, "PG Dashboard metrics retrieved successfully."));
+});
+
+export const getPgDashboardTotalRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardTotalRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG total expected rents fetched successfully.", result.meta));
+});
+
+export const getPgDashboardReceivedRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardReceivedRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG received rents fetched successfully.", result.meta));
+});
+
+export const getPgDashboardPendingRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardPendingRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG pending rents fetched successfully.", result.meta));
+});
+
+export const getPgDashboardLastMonthPendingRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardLastMonthPendingRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG last month pending rents fetched successfully.", result.meta));
+});
+
+export const getPgDashboardOnTimeRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardOnTimeRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG on-time payments fetched successfully.", result.meta));
+});
+
+export const getPgDashboardLateRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardLateRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG late payments fetched successfully.", result.meta));
+});
+
+export const getPgDashboardDiscountRents = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardDiscountRents(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG discount rents fetched successfully.", result.meta));
+});
+
+export const getPgDashboardTotalBeds = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardTotalBeds(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG total beds fetched successfully.", result.meta));
+});
+
+export const getPgDashboardOccupiedBeds = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardOccupiedBeds(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG occupied beds fetched successfully.", result.meta));
+});
+
+export const getPgDashboardEmptyBeds = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardEmptyBeds(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result.list, "PG empty beds fetched successfully.", result.meta));
+});
+
+// ==========================================
+// 🏠 PG To-Let & Status Controllers
+// ==========================================
+
+export const getEmptyBedsGroupedByRoom = asyncHandler(async (req, res) => {
+  const { pgBuildingId } = req.query;
+  const result = await pgToletService.getEmptyBedsGroupedByRoom(req.user, req.userType, pgBuildingId);
+  return res.status(200).json(ApiResponse.success(result, "Empty beds grouped by room fetched successfully."));
+});
+
+export const toggleToletStatus = asyncHandler(async (req, res) => {
+  const { targetType, targetId, isOffline } = req.body;
+  const result = await pgToletService.toggleToletStatus(req.user, req.userType, targetType, targetId, isOffline);
+  return res.status(200).json(ApiResponse.success(result, "To-let status updated successfully."));
+});
+
+export const getOwnerOnlineRooms = asyncHandler(async (req, res) => {
+  const { pgBuildingId } = req.query;
+  const result = await pgToletService.getOwnerOnlineRooms(req.user, req.userType, pgBuildingId);
+  return res.status(200).json(ApiResponse.success(result, "Online rooms fetched successfully."));
+});
+
+export const getOtherOwnersOnlineBuildings = asyncHandler(async (req, res) => {
+  const result = await pgToletService.getOtherOwnersOnlineBuildings(req.user, req.query);
+  return res.status(200).json(ApiResponse.success(result, "Other owners' online buildings fetched successfully."));
+});
+
+export const getOtherOwnersOnlineRooms = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const result = await pgToletService.getOtherOwnersOnlineRooms(buildingId);
+  return res.status(200).json(ApiResponse.success(result, "Rooms fetched successfully."));
+});
+
+export const getOtherOwnersOnlineBeds = asyncHandler(async (req, res) => {
+  const { roomId } = req.params;
+  const result = await pgToletService.getOtherOwnersOnlineBeds(roomId);
+  return res.status(200).json(ApiResponse.success(result, "Beds fetched successfully."));
+});
+
+export const getTenantOnlineBuildings = asyncHandler(async (req, res) => {
+  const result = await pgToletService.getTenantOnlineBuildings(req.query);
+  return res.status(200).json(ApiResponse.success(result, "Online buildings fetched successfully."));
+});
+
+export const getTenantOnlineRooms = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const result = await pgToletService.getTenantOnlineRooms(buildingId);
+  return res.status(200).json(ApiResponse.success(result, "Rooms fetched successfully."));
+});
+
+export const getTenantOnlineBeds = asyncHandler(async (req, res) => {
+  const { roomId } = req.params;
+  const result = await pgToletService.getTenantOnlineBeds(roomId);
+  return res.status(200).json(ApiResponse.success(result, "Beds fetched successfully."));
+});
+
+export const getOwnerOnlineBuildings = asyncHandler(async (req, res) => {
+  const result = await pgToletService.getOwnerOnlineBuildings(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result, "Owner's online buildings fetched successfully."));
 });

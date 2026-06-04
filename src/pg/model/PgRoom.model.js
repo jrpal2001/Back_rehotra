@@ -16,7 +16,8 @@ const pgRoomSchema = new Schema({
   baseRentPerBed: { type: Number, required: true },
   securityDepositPerBed: { type: Number, required: true },
   roomAmenities: [amenitySchema],
-  roomImages: [{ type: String }]
+  roomImages: [{ type: String }],
+  isOffline: { type: Boolean, default: false }
 }, { timestamps: true });
 
 pgRoomSchema.index({ pgBuilding: 1, roomNumber: 1 }, { unique: true });

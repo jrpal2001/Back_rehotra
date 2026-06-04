@@ -545,3 +545,381 @@ graph TD
       }
     }
     ```
+ 
+ ### 23. Get PG Dashboard Drill-downs
+ *   **Role**: Owner / Manager
+ *   **Method**: `GET`
+ *   **URLs**:
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/total` -> Lists all PG bills of the current month grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/received` -> Lists PG bills with payments > 0 grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/pending` -> Lists PG bills with remaining balance > 0 grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/last-month-pending` -> Lists last month's PG bills with remaining balance > 0 grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/on-time` -> Lists PG bills paid on/before the due date grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/late` -> Lists PG bills paid after the due date grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/rents/discount` -> Lists PG bills where a discount was applied grouped by room
+ *   **Query Parameters (Optional)**:
+     *   `month`: Target month name or number (e.g., `June` or `6`). Defaults to current month in IST.
+     *   `year`: Target year (e.g., `2026`). Defaults to current year in IST.
+     *   `search`: Case-insensitive text search matching on tenant name, building name, room number, or bed code.
+     *   `page`: Page number for pagination (e.g. `1`). Defaults to `1`.
+     *   `limit`: Number of items per page (e.g. `10`). Defaults to `10`.
+ *   **Expected Response**: `200 OK` returning an array of Room objects containing nested matching PG bills, along with pagination metadata and totals where applicable:
+     ```json
+     {
+       "success": true,
+       "message": "PG received rents fetched successfully.",
+       "data": [
+         {
+           "roomId": "65e8a7bc7d2a1b001ef09012",
+           "roomNumber": "101",
+           "roomType": "AC",
+           "building": {
+             "id": "65e8a7bc7d2a1b001ef05678",
+             "name": "Greenwood Boys PG",
+             "address": "123 Tech Park Road",
+             "city": "Bengaluru"
+           },
+           "bills": [
+             {
+               "billId": "65e8a7bc7d2a1b001ef0abcd",
+               "month": "June",
+               "year": 2026,
+               "rentStartDate": "2026-06-15T00:00:00.000Z",
+               "rentEndDate": "2026-07-14T23:59:59.000Z",
+               "dueDate": "2026-06-15T00:00:00.000Z",
+               "baseRent": 8500,
+               "foodCharges": 3000,
+               "electricityCharges": 0,
+               "otherCharges": 0,
+               "expenseCharges": 0,
+               "previousBalance": 0,
+               "discountAmount": 0,
+               "totalPayable": 11500,
+               "totalPaid": 11500,
+               "remainingBalance": 0,
+               "status": "Paid",
+               "bed": {
+                 "id": "65e8a7bc7d2a1b001ef03456",
+                 "bedCode": "101-A"
+               },
+               "tenant": {
+                 "id": "65e8a7bc7d2a1b001ef01234",
+                 "fullName": "Amit Sharma",
+                 "phone": "9876543210",
+                 "profilePhoto": "https://rehotra-bucket.s3.amazonaws.com/profile.jpg"
+               }
+             }
+           ]
+         }
+       ],
+       "meta": {
+         "total": 1,
+         "page": 1,
+         "limit": 10,
+         "totalPages": 1,
+         "selectedMonth": 6,
+         "selectedYear": 2026,
+         "totalReceivedAmount": 11500
+       }
+     }
+     ```
+ 
+ ### 24. Get PG Dashboard Bed Occupancy Drill-downs
+ *   **Role**: Owner / Manager
+ *   **Method**: `GET`
+ *   **URLs**:
+     *   `{{baseUrl}}/pg/dashboard/beds/total` -> Lists all beds in the owner's/manager's buildings grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/occupied` -> Lists all occupied beds grouped by room
+     *   `{{baseUrl}}/pg/dashboard/beds/empty` -> Lists all vacant/available or maintenance beds grouped by room
+ *   **Query Parameters (Optional)**:
+     *   `search`: Case-insensitive text search matching on bed code, room number, building name, or tenant name.
+     *   `page`: Page number for pagination (e.g. `1`). Defaults to `1`.
+     *   `limit`: Number of beds per page (e.g. `10`). Defaults to `10`.
+ *   **Expected Response**: `200 OK` returning an array of Room objects containing nested matching beds, along with pagination metadata:
+     ```json
+     {
+       "success": true,
+       "message": "PG occupied beds fetched successfully.",
+       "data": [
+         {
+           "roomId": "65e8a7bc7d2a1b001ef09012",
+           "roomNumber": "101",
+           "roomType": "AC",
+           "baseRentPerBed": 8500,
+           "securityDepositPerBed": 10000,
+           "building": {
+             "id": "65e8a7bc7d2a1b001ef05678",
+             "name": "Greenwood Boys PG",
+             "address": "123 Tech Park Road",
+             "city": "Bengaluru"
+           },
+           "beds": [
+             {
+               "bedId": "65e8a7bc7d2a1b001ef03456",
+               "bedCode": "101-A",
+               "status": "Occupied",
+               "tenant": {
+                 "id": "65e8a7bc7d2a1b001ef01234",
+                 "fullName": "Amit Sharma",
+                 "phone": "9876543210",
+                 "profilePhoto": "https://rehotra-bucket.s3.amazonaws.com/profile.jpg"
+               },
+               "checkIn": {
+                 "id": "65e8a7bc7d2a1b001ef07890",
+                 "checkInDate": "2026-06-15T00:00:00.000Z",
+                 "expectedCheckOutDate": "2027-06-14T23:59:59.000Z",
+                 "rentAmount": 8500,
+                 "securityDepositPaid": 10000
+               }
+             }
+           ]
+         }
+       ],
+       "meta": {
+         "total": 1,
+         "page": 1,
+         "limit": 10,
+         "totalPages": 1
+       }
+     }
+     ```
+
+---
+
+## Phase 9: PG To-Let & Status Management (Owner / Manager / Tenant)
+
+### 25. Get Empty Beds Grouped By Room (To-Let Selection Help)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/empty-beds`
+*   **Query Parameters (Optional)**:
+    *   `pgBuildingId`: ObjectId of a specific building to filter. If not provided, returns empty beds across all owned/managed buildings.
+*   **Expected Response**: `200 OK` returning empty beds (both online and offline) grouped by room, with their to-let status:
+    ```json
+    {
+      "success": true,
+      "message": "Empty beds grouped by room fetched successfully.",
+      "data": [
+        {
+          "roomId": "65e8a7bc7d2a1b001ef09012",
+          "roomNumber": "101",
+          "roomType": "AC",
+          "floorNo": 1,
+          "baseRentPerBed": 8500,
+          "securityDepositPerBed": 10000,
+          "isOffline": false,
+          "building": {
+            "id": "65e8a7bc7d2a1b001ef05678",
+            "name": "Greenwood Boys PG",
+            "city": "Bengaluru",
+            "address": "123 Tech Park Road"
+          },
+          "beds": [
+            {
+              "bedId": "65e8a7bc7d2a1b001ef03456",
+              "bedCode": "101-A",
+              "status": "Available",
+              "isOffline": false
+            }
+          ]
+        }
+      ]
+    }
+    ```
+
+### 26. Toggle To-Let Status (Offline / Online)
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/tolet/status`
+*   **Body (JSON)**:
+    ```json
+    {
+      "targetType": "room", // "room" or "bed"
+      "targetId": "65e8a7bc7d2a1b001ef09012",
+      "isOffline": true
+    }
+    ```
+*   **Expected Response**: `200 OK` confirming status change:
+    ```json
+    {
+      "success": true,
+      "message": "To-let status updated successfully.",
+      "data": {
+        "message": "Room 101 and all its beds have been marked offline successfully.",
+        "targetType": "room",
+        "targetId": "65e8a7bc7d2a1b001ef09012",
+        "isOffline": true
+      }
+    }
+    ```
+
+### 27. Get Owner/Manager Online Rooms
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/owner/rooms`
+*   **Query Parameters (Optional)**:
+    *   `pgBuildingId`: ObjectId of a specific building to filter.
+*   **Expected Response**: `200 OK` returning online rooms and all their beds:
+    ```json
+    {
+      "success": true,
+      "message": "Online rooms fetched successfully.",
+      "data": [
+        {
+          "roomId": "65e8a7bc7d2a1b001ef09012",
+          "roomNumber": "101",
+          "floorNo": 1,
+          "roomType": "AC",
+          "bathroomType": "Attached",
+          "sharingCapacity": 3,
+          "baseRentPerBed": 8500,
+          "securityDepositPerBed": 10000,
+          "isOffline": false,
+          "building": {
+            "id": "65e8a7bc7d2a1b001ef05678",
+            "name": "Greenwood Boys PG",
+            "address": "123 Tech Park Road",
+            "city": "Bengaluru"
+          },
+          "beds": [
+            {
+              "bedId": "65e8a7bc7d2a1b001ef03456",
+              "bedCode": "101-A",
+              "status": "Available",
+              "isOffline": false
+            }
+          ]
+        }
+      ]
+    }
+    ```
+
+### 28. Get Owner's Own Online Buildings
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/owner/buildings`
+*   **Query Parameters (Optional)**:
+    *   `city`: Filter by city
+    *   `genderType`: Filter by gender
+    *   `search`: Text search matching building name
+*   **Expected Response**: `200 OK` returning the owner's/manager's online buildings:
+    ```json
+    {
+      "success": true,
+      "message": "Owner's online buildings fetched successfully.",
+      "data": [
+        {
+          "_id": "65e8a7bc7d2a1b001ef05678",
+          "name": "Greenwood Boys PG",
+          "description": "Premium boys PG",
+          "buildingAddress": "123 Tech Park Road",
+          "buildingCity": "Bengaluru",
+          "buildingState": "Karnataka",
+          "buildingPinCode": "560103",
+          "genderType": "Boys",
+          "foodAllowType": "Veg",
+          "pgImages": [],
+          "totalFloors": 4,
+          "availableBedsCount": 3,
+          "availableRoomsCount": 1
+        }
+      ]
+    }
+    ```
+
+### 29. Get Other Owners' Online Buildings (Owner/Manager Perspective)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/other-owners/buildings`
+*   **Query Parameters (Optional)**:
+    *   `city`: Filter by city (e.g. `Bengaluru`)
+    *   `genderType`: Filter by gender (e.g. `Boys`, `Girls`, or `Unisex`)
+    *   `search`: Text search matching building name
+*   **Expected Response**: `200 OK` returning buildings having online available rooms/beds:
+    ```json
+    {
+      "success": true,
+      "message": "Other owners' online buildings fetched successfully.",
+      "data": [
+        {
+          "_id": "65e8a7bc7d2a1b001ef05678",
+          "name": "Apex Boys PG",
+          "description": "Premium Boys Accommodation",
+          "buildingAddress": "5th Main Sector 4",
+          "buildingCity": "Bengaluru",
+          "buildingState": "Karnataka",
+          "buildingPinCode": "560102",
+          "genderType": "Boys",
+          "foodAllowType": "Both",
+          "pgImages": [],
+          "totalFloors": 3,
+          "availableBedsCount": 5,
+          "availableRoomsCount": 2
+        }
+      ]
+    }
+    ```
+
+### 29. Get Other Owners' Online Rooms (Drill-down Step 2)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/other-owners/buildings/{{buildingId}}/rooms`
+*   **Expected Response**: `200 OK` listing online rooms with counts of available beds:
+    ```json
+    {
+      "success": true,
+      "message": "Rooms fetched successfully.",
+      "data": [
+        {
+          "roomId": "65e8a7bc7d2a1b001ef09012",
+          "roomNumber": "102",
+          "floorNo": 1,
+          "roomType": "AC",
+          "bathroomType": "Attached",
+          "sharingCapacity": 2,
+          "baseRentPerBed": 9000,
+          "securityDepositPerBed": 12000,
+          "roomAmenities": [],
+          "roomImages": [],
+          "availableBedsCount": 1
+        }
+      ]
+    }
+    ```
+
+### 30. Get Other Owners' Online Beds (Drill-down Step 3)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/other-owners/rooms/{{roomId}}/beds`
+*   **Expected Response**: `200 OK` listing individual available bed codes:
+    ```json
+    {
+      "success": true,
+      "message": "Beds fetched successfully.",
+      "data": [
+        {
+          "bedId": "65e8a7bc7d2a1b001ef03456",
+          "bedCode": "102-B",
+          "status": "Available",
+          "bedAmenities": []
+        }
+      ]
+    }
+    ```
+
+### 31. Get Online Buildings (Tenant Perspective)
+*   **Role**: Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/tenant/buildings`
+*   **Query Parameters (Optional)**: Same as other owners' buildings filter.
+*   **Expected Response**: `200 OK` listing all active PGs with available online spaces.
+
+### 32. Get Online Rooms (Tenant Perspective Drill-down Step 2)
+*   **Role**: Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/tenant/buildings/{{buildingId}}/rooms`
+
+### 33. Get Online Beds (Tenant Perspective Drill-down Step 3)
+*   **Role**: Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tolet/tenant/rooms/{{roomId}}/beds`

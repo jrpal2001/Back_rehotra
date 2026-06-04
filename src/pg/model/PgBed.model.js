@@ -13,7 +13,8 @@ const pgBedSchema = new Schema({
   status: { type: String, enum: ["Available", "Occupied", "Maintenance"], default: "Available" },
   currentTenant: { type: Schema.Types.ObjectId, ref: "Tenant", default: null },
   currentCheckIn: { type: Schema.Types.ObjectId, ref: "PgCheckIn", default: null },
-  bedAmenities: [amenitySchema]
+  bedAmenities: [amenitySchema],
+  isOffline: { type: Boolean, default: false }
 }, { timestamps: true });
 
 pgBedSchema.index({ pgRoom: 1, bedCode: 1 }, { unique: true });

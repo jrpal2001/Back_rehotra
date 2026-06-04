@@ -51,7 +51,27 @@ import {
   searchPgProperties,
   deletePgBuilding,
   deletePgRoom,
-  getPgDashboard
+  getPgDashboard,
+  getPgDashboardTotalRents,
+  getPgDashboardReceivedRents,
+  getPgDashboardPendingRents,
+  getPgDashboardLastMonthPendingRents,
+  getPgDashboardOnTimeRents,
+  getPgDashboardLateRents,
+  getPgDashboardDiscountRents,
+  getPgDashboardTotalBeds,
+  getPgDashboardOccupiedBeds,
+  getPgDashboardEmptyBeds,
+  getEmptyBedsGroupedByRoom,
+  toggleToletStatus,
+  getOwnerOnlineRooms,
+  getOtherOwnersOnlineBuildings,
+  getOtherOwnersOnlineRooms,
+  getOtherOwnersOnlineBeds,
+  getTenantOnlineBuildings,
+  getTenantOnlineRooms,
+  getTenantOnlineBeds,
+  getOwnerOnlineBuildings
 } from "../controllers/pg.controllers.js";
 import {
   onboardBuildingSchema,
@@ -69,7 +89,8 @@ import {
   approveLeaveRequestSchema,
   logPaymentSchema,
   logExpenseSchema,
-  logVisitorSchema
+  logVisitorSchema,
+  toggleToletStatusSchema
 } from "../validation/pg.validation.js";
 
 const router = express.Router();
@@ -86,6 +107,16 @@ router.post("/room/onboard", isOwnerOrManager, upload.any(), uploadManagerDocsTo
 router.patch("/room/:roomId", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgRoomUploads, validate(updateRoomSchema), updatePgRoom);
 router.get("/buildings", getBuildings);
 router.get("/dashboard", isOwnerOrManager, getPgDashboard);
+router.get("/dashboard/beds/rents/total", isOwnerOrManager, getPgDashboardTotalRents);
+router.get("/dashboard/beds/rents/received", isOwnerOrManager, getPgDashboardReceivedRents);
+router.get("/dashboard/beds/rents/pending", isOwnerOrManager, getPgDashboardPendingRents);
+router.get("/dashboard/beds/rents/last-month-pending", isOwnerOrManager, getPgDashboardLastMonthPendingRents);
+router.get("/dashboard/beds/rents/on-time", isOwnerOrManager, getPgDashboardOnTimeRents);
+router.get("/dashboard/beds/rents/late", isOwnerOrManager, getPgDashboardLateRents);
+router.get("/dashboard/beds/rents/discount", isOwnerOrManager, getPgDashboardDiscountRents);
+router.get("/dashboard/beds/total", isOwnerOrManager, getPgDashboardTotalBeds);
+router.get("/dashboard/beds/occupied", isOwnerOrManager, getPgDashboardOccupiedBeds);
+router.get("/dashboard/beds/empty", isOwnerOrManager, getPgDashboardEmptyBeds);
 router.get("/properties/search", isOwnerOrManager, searchPgProperties);
 router.get("/building/:buildingId/rooms", getRoomsByBuilding);
 router.get("/building/:buildingId/rooms-details", isOwnerOrManager, getRoomsDetailsByBuilding);
@@ -95,6 +126,21 @@ router.get("/room/:roomId/beds", getBedsByRoom);
 router.get("/bed/:bedId/details", isOwnerOrManager, getBedDetails);
 router.delete("/building/:buildingId", isOwner, deletePgBuilding);
 router.delete("/room/:roomId", isOwnerOrManager, deletePgRoom);
+
+// ==========================================
+// 🏠 PG To-Let & Status Routes
+// ==========================================
+router.get("/tolet/empty-beds", isOwnerOrManager, getEmptyBedsGroupedByRoom);
+router.patch("/tolet/status", isOwnerOrManager, validate(toggleToletStatusSchema), toggleToletStatus);
+router.get("/tolet/owner/rooms", isOwnerOrManager, getOwnerOnlineRooms);
+router.get("/tolet/owner/buildings", isOwnerOrManager, getOwnerOnlineBuildings);
+router.get("/tolet/other-owners/buildings", isOwnerOrManager, getOtherOwnersOnlineBuildings);
+router.get("/tolet/other-owners/buildings/:buildingId/rooms", isOwnerOrManager, getOtherOwnersOnlineRooms);
+router.get("/tolet/other-owners/rooms/:roomId/beds", isOwnerOrManager, getOtherOwnersOnlineBeds);
+router.get("/tolet/tenant/buildings", isTenant, getTenantOnlineBuildings);
+router.get("/tolet/tenant/buildings/:buildingId/rooms", isTenant, getTenantOnlineRooms);
+router.get("/tolet/tenant/rooms/:roomId/beds", isTenant, getTenantOnlineBeds);
+
 
 // ==========================================
 // 📅 Tenancy & Booking Routes

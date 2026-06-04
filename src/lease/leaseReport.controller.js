@@ -2129,7 +2129,7 @@ const tenantLeaseDetails = asyncHandler(async (req, res) => {
     }
 
     const tenant = await Tenant.findById(user._id)
-      .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
+      .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount usageType")
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("owner", "fullName phone rehotraID bankDetails.signature")
       .populate("manager", "fullName phone rehotraID")
