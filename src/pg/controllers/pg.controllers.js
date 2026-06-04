@@ -5,10 +5,12 @@ import pgFoodService from "../services/pgFood.service.js";
 import pgBillingService from "../services/pgBilling.service.js";
 import pgDashboardService from "../services/pgDashboard.service.js";
 import pgToletService from "../services/pgTolet.service.js";
+import { notifyPgComplaintCreated } from "../../services/notification.service.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import moment from "moment-timezone";
+import mongoose from "mongoose";
 
 // ==========================================
 // 🏢 PG Building & Room Controllers
@@ -409,18 +411,69 @@ export const createExpense = asyncHandler(async (req, res) => {
 });
 
 export const createComplaint = asyncHandler(async (req, res) => {
-  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
-  if (!checkIn) throw new Error("Tenant has no active check-in");
+  const requestCheckInId = req.body.pgCheckIn || req.body.checkInId;
+  let checkIn;
+
+  if (requestCheckInId) {
+    checkIn = await pgRepository.findCheckInById(requestCheckInId)
+      .populate("pgBuilding")
+      .populate("pgRoom")
+      .populate("pgBed")
+      .populate("tenant");
+    if (!checkIn) {
+      return res.status(404).json(ApiResponse.error("Check-in record not found."));
+    }
+    if (checkIn.tenant?._id?.toString() !== req.user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access Denied. You do not own this check-in."));
+    }
+  } else {
+    checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
+    if (checkIn) {
+      checkIn = await pgRepository.findCheckInById(checkIn._id)
+        .populate("pgBuilding")
+        .populate("pgRoom")
+        .populate("pgBed")
+        .populate("tenant");
+    }
+    if (!checkIn) {
+      return res.status(404).json(ApiResponse.error("Tenant has no active check-in."));
+    }
+  }
 
   const complaintPayload = {
     ...req.body,
     tenant: req.user._id,
-    pgBuilding: checkIn.pgBuilding._id,
-    pgRoom: checkIn.pgRoom._id,
+    pgBuilding: checkIn.pgBuilding?._id,
+    pgRoom: checkIn.pgRoom?._id,
+    pgCheckIn: checkIn._id,
     status: "Open"
   };
 
   const complaint = await pgRepository.createComplaint(complaintPayload);
+
+  // Send Firebase push notifications to owner and manager
+  const building = checkIn.pgBuilding;
+  if (building) {
+    const ownerId = building.owner;
+    const managerId = building.manager; // manager field in PgBuilding schema
+
+    const details = {
+      tenantName: req.user.fullName || checkIn.tenant?.fullName || "A Tenant",
+      buildingName: building.name,
+      roomNumber: checkIn.pgRoom?.roomNumber || "N/A",
+      bedCode: checkIn.pgBed?.bedCode || "N/A",
+      title: complaint.title,
+      description: complaint.description
+    };
+
+    try {
+      await notifyPgComplaintCreated(ownerId, managerId, details);
+      console.log("✅ Complaint Firebase notification sent to owner/manager successfully.");
+    } catch (notifErr) {
+      console.error("❌ Failed to send Firebase notification for PG complaint:", notifErr.message);
+    }
+  }
+
   return res.status(201).json(ApiResponse.success(complaint, "Complaint registered successfully."));
 });
 
@@ -642,4 +695,142 @@ export const getTenantOnlineBeds = asyncHandler(async (req, res) => {
 export const getOwnerOnlineBuildings = asyncHandler(async (req, res) => {
   const result = await pgToletService.getOwnerOnlineBuildings(req.user, req.userType, req.query);
   return res.status(200).json(ApiResponse.success(result, "Owner's online buildings fetched successfully."));
+});
+
+export const getPgTenants = asyncHandler(async (req, res) => {
+  const { page = 1, limit = 10, search, buildingId } = req.query;
+  const pageNum = parseInt(page) || 1;
+  const limitNum = parseInt(limit) || 10;
+  const skip = (pageNum - 1) * limitNum;
+
+  const Assignment = mongoose.model("Assignment");
+  const Tenant = mongoose.model("Tenant");
+  const Building = mongoose.model("Building");
+  const PgCheckIn = mongoose.model("PgCheckIn");
+
+  // 1. Resolve PG buildings owned/managed by the user
+  let pgBuildingIds = [];
+  let ownerId = null;
+
+  if (req.userType === "owner") {
+    ownerId = req.user._id;
+  } else if (req.userType === "manager") {
+    const managerObj = await mongoose.model("Manager").findById(req.user._id).select("owner").lean();
+    ownerId = managerObj?.owner;
+  }
+
+  if (req.userType === "owner") {
+    const buildings = await pgRepository.findBuildingsByOwner(req.user._id);
+    pgBuildingIds = buildings.map(b => b._id);
+  } else if (req.userType === "manager") {
+    const buildings = await pgRepository.findBuildingsByManager(req.user._id);
+    pgBuildingIds = buildings.map(b => b._id);
+  }
+
+  // 2. Resolve regular buildings owned/managed by the user
+  let flatBuildingIds = [];
+  if (req.userType === "owner") {
+    const buildings = await Building.find({ owner: req.user._id }).select("_id").lean();
+    flatBuildingIds = buildings.map(b => b._id);
+  } else if (req.userType === "manager") {
+    const buildings = await Building.find({ managers: req.user._id }).select("_id").lean();
+    flatBuildingIds = buildings.map(b => b._id);
+  }
+
+  // 3. Build a set of all tenant IDs associated with the user
+  const tenantIdsSet = new Set();
+
+  if (req.userType !== "admin") {
+    // A. Tenants from PG check-ins
+    const pgCheckInQuery = {};
+    if (pgBuildingIds.length > 0) {
+      pgCheckInQuery.pgBuilding = { $in: pgBuildingIds };
+    } else {
+      pgCheckInQuery._id = null;
+    }
+    const pgTenantIds = await pgRepository.findTenantIdsByCheckInQuery(pgCheckInQuery);
+    pgTenantIds.forEach(id => tenantIdsSet.add(id.toString()));
+
+    // B. Tenants from Flat Assignments
+    const assignmentQuery = {};
+    if (flatBuildingIds.length > 0) {
+      assignmentQuery.building = { $in: flatBuildingIds };
+    } else {
+      if (req.userType === "owner") {
+        assignmentQuery.owner = req.user._id;
+      } else if (req.userType === "manager") {
+        assignmentQuery.manager = req.user._id;
+      }
+    }
+    const flatTenantIds = await Assignment.find(assignmentQuery).distinct("tenant");
+    flatTenantIds.forEach(id => tenantIdsSet.add(id.toString()));
+
+    // C. Direct Tenant fields
+    const directQueryConditions = [];
+    directQueryConditions.push({ createdBy: req.user._id });
+    if (req.userType === "owner") {
+      directQueryConditions.push({ owner: req.user._id });
+    } else if (req.userType === "manager") {
+      directQueryConditions.push({ manager: req.user._id });
+      if (ownerId) {
+        directQueryConditions.push({ owner: ownerId });
+      }
+    }
+    
+    const directTenantIds = await Tenant.find({ $or: directQueryConditions }).distinct("_id");
+    directTenantIds.forEach(id => tenantIdsSet.add(id.toString()));
+  }
+
+  // 4. Construct the main query for Tenant
+  let tenantQuery = {};
+  if (req.userType !== "admin") {
+    tenantQuery._id = { $in: Array.from(tenantIdsSet) };
+  }
+
+  // 5. Apply Building ID filtering if requested
+  if (buildingId) {
+    if (req.userType !== "admin") {
+      const isPgBuilding = pgBuildingIds.some(id => id.toString() === buildingId.toString());
+      const isFlatBuilding = flatBuildingIds.some(id => id.toString() === buildingId.toString());
+      if (!isPgBuilding && !isFlatBuilding) {
+        return res.status(403).json(ApiResponse.error("Access Denied. You do not own/manage this building."));
+      }
+    }
+    // Get tenant IDs associated specifically with this building
+    const pgBuildingTenants = await PgCheckIn.find({ pgBuilding: buildingId }).distinct("tenant");
+    const flatBuildingTenants = await Assignment.find({ building: buildingId }).distinct("tenant");
+    const buildingTenantIds = new Set([
+      ...pgBuildingTenants.map(id => id.toString()),
+      ...flatBuildingTenants.map(id => id.toString())
+    ]);
+
+    if (req.userType !== "admin") {
+      const intersectedIds = Array.from(buildingTenantIds).filter(id => tenantIdsSet.has(id));
+      tenantQuery._id = { $in: intersectedIds };
+    } else {
+      tenantQuery._id = { $in: Array.from(buildingTenantIds) };
+    }
+  }
+
+  // 6. Apply search filters (fullName, phone, rehotraID)
+  if (search) {
+    const searchRegex = new RegExp(search, "i");
+    tenantQuery.$or = [
+      { fullName: searchRegex },
+      { phone: searchRegex },
+      { rehotraID: searchRegex }
+    ];
+  }
+
+  const { tenants, total } = await pgRepository.findTenantsPaginated(tenantQuery, skip, limitNum);
+
+  return res.status(200).json(ApiResponse.success({
+    tenants,
+    pagination: {
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum)
+    }
+  }, "Tenants retrieved successfully."));
 });

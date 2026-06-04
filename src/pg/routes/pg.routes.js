@@ -46,6 +46,7 @@ import {
   createExpense,
   createComplaint,
   getComplaintsByBuilding,
+  getPgTenants,
   logVisitorCheckIn,
   logVisitorCheckOut,
   searchPgProperties,
@@ -151,6 +152,7 @@ router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), change
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
 router.get("/building/:buildingId/bookings", isOwnerOrManager, getBookingsByBuilding);
 router.get("/building/:buildingId/active-tenants", isOwnerOrManager, getActiveCheckInsByBuilding);
+router.get("/tenants", isOwnerOrManagerOrAdmin, getPgTenants);
 
 // ==========================================
 // 🍳 Mess & Food Routes

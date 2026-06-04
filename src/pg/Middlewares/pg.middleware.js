@@ -87,6 +87,11 @@ export const processPgBuildingUploads = (req, res, next) => {
       req.body.buildingLocation = JSON.parse(req.body.buildingLocation);
     } catch (e) {}
   }
+  if (req.body.cleaningConfig && typeof req.body.cleaningConfig === "string") {
+    try {
+      req.body.cleaningConfig = JSON.parse(req.body.cleaningConfig);
+    } catch (e) {}
+  }
 
   // Handle uploaded images
   if (req.s3Uploads) {

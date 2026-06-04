@@ -83,6 +83,12 @@ graph TD
             "lunch": { "enabled": true, "startTime": "12:30", "endTime": "14:30" },
             "snacks": { "enabled": false, "startTime": "17:00", "endTime": "18:00" },
             "dinner": { "enabled": true, "startTime": "20:00", "endTime": "22:00" }
+          },
+          "cleaningConfig": {
+            "enabled": true,
+            "cleaningDays": ["Monday", "Wednesday", "Friday"],
+            "startTime": "09:00",
+            "endTime": "17:00"
           }
         }
         ```
@@ -108,6 +114,7 @@ graph TD
         *   `caretaker`: `{"name": "Ramesh Kumar", "phone": "9876543210", "email": "ramesh@care.com"}`
         *   `mealConfig`: `{"breakfast": {"enabled": true, "startTime": "07:30", "endTime": "09:30"}, "lunch": {"enabled": true, "startTime": "12:30", "endTime": "14:30"}, "snacks": {"enabled": false, "startTime": "17:00", "endTime": "18:00"}, "dinner": {"enabled": true, "startTime": "20:00", "endTime": "22:00"}}`
         *   `buildingLocation`: `{"type": "Point", "coordinates": [77.6103, 12.9348]}`
+        *   `cleaningConfig`: `{"enabled": true, "cleaningDays": ["Monday", "Wednesday", "Friday"], "startTime": "09:00", "endTime": "17:00"}`
 
 *   **Expected Response**: `201 Created` returning the created building details.
 *   *Prerequisite*: Save the returned building `_id` as `buildingId`.
@@ -443,6 +450,7 @@ graph TD
 *   **Body (JSON)**:
     ```json
     {
+      "pgCheckIn": "60a1e97be31ce07c843fd81a2", // Optional: Check-in ID (can also pass as checkInId). If omitted, resolves to active check-in.
       "title": "Wi-Fi Signal Low",
       "description": "The signal strength in Room 101 corner is very weak.",
       "priority": "Medium"
@@ -450,6 +458,7 @@ graph TD
     ```
 *   **Expected Response**: `201 Created`.
 *   *Prerequisite*: Save the complaint `_id` as `complaintId`.
+*   *Notification*: Dispatches Firebase push notifications to the owner and the manager of the building.
 
 ### 19. Get Complaints by Building
 *   **Role**: Owner / Manager
@@ -923,3 +932,40 @@ graph TD
 *   **Role**: Tenant
 *   **Method**: `GET`
 *   **URL**: `{{baseUrl}}/pg/tolet/tenant/rooms/{{roomId}}/beds`
+
+### 34. Get PG Tenants List (Paginated & Searchable)
+*   **Role**: Owner / Manager / Admin
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/tenants`
+*   **Query Parameters**:
+    *   `page`: Page number (default: `1`)
+    *   `limit`: Number of items per page (default: `10`)
+    *   `search`: Query to filter by name (`fullName`), phone number (`phone`), or Rehotra ID (`rehotraID`).
+    *   `buildingId`: Optional ObjectId filter to scope to a specific building.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Tenants retrieved successfully.",
+      "data": {
+        "tenants": [
+          {
+            "_id": "60a1e97be31ce07c843fd81a2",
+            "fullName": "Jane Doe",
+            "phone": "9876543210",
+            "religion": "Hindu",
+            "profilePhoto": "https://rehotra-bucket.s3.amazonaws.com/profile-photos/jane.jpg",
+            "rehotraID": "REH10023",
+            "maritalStatus": "Bachelor"
+          }
+        ],
+        "pagination": {
+          "total": 1,
+          "page": 1,
+          "limit": 10,
+          "totalPages": 1
+        }
+      }
+    }
+    ```
+

@@ -470,6 +470,34 @@ export async function notifyMaintenanceRequest(ownerId, managerId, details) {
 }
 
 /**
+ * 🔧 Notify owner/manager about a PG complaint logged by a tenant
+ */
+export async function notifyPgComplaintCreated(ownerId, managerId, details) {
+    const { tenantName, buildingName, roomNumber, bedCode, title: complaintTitle, description } = details;
+
+    const title = `🚨 PG Complaint: ${tenantName} - ${complaintTitle}`;
+
+    let body = `🏢 ${buildingName || 'PG'}`;
+    if (roomNumber) body += ` | Room ${roomNumber}`;
+    if (bedCode) body += ` | Bed ${bedCode}`;
+    body += `\n📝 ${description || complaintTitle}`;
+
+    const data = {
+        type: "PG_COMPLAINT_CREATED",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        roomNumber: roomNumber || "",
+        bedCode: bedCode || "",
+        title: complaintTitle || "",
+        description: description || ""
+    };
+
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+
+/**
  * 🏠 Notify owner/manager when new tenant is added to a flat
  * No setting key - always sends
  */
@@ -849,6 +877,7 @@ export const notificationService = {
     notifyVisitRequestPending,
     notifyVisitRequestAccepted,
     notifyVisitRequestRejected,
+    notifyPgComplaintCreated
 };
 
 export default notificationService;

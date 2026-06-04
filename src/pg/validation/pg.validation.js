@@ -23,6 +23,19 @@ const mealTimeSchema = Joi.object({
   })
 });
 
+const cleaningConfigSchema = Joi.object({
+  enabled: Joi.boolean().default(false),
+  cleaningDays: Joi.array().items(
+    Joi.string().valid("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+  ).optional(),
+  startTime: Joi.string().regex(/^([0-9]|0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/).default("09:00").messages({
+    "string.pattern.base": "startTime must be in HH:MM format."
+  }),
+  endTime: Joi.string().regex(/^([0-9]|0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/).default("17:00").messages({
+    "string.pattern.base": "endTime must be in HH:MM format."
+  })
+});
+
 // 🏢 Building Setup Schema
 export const onboardBuildingSchema = Joi.object({
   name: Joi.string().required().trim().messages({
@@ -78,7 +91,8 @@ export const onboardBuildingSchema = Joi.object({
     lunch: mealTimeSchema,
     snacks: mealTimeSchema,
     dinner: mealTimeSchema
-  }).optional()
+  }).optional(),
+  cleaningConfig: cleaningConfigSchema.optional()
 });
 
 // 🏢 Update Building Setup Schema
@@ -117,7 +131,8 @@ export const updatePgBuildingSchema = Joi.object({
     lunch: mealTimeSchema,
     snacks: mealTimeSchema,
     dinner: mealTimeSchema
-  }).optional()
+  }).optional(),
+  cleaningConfig: cleaningConfigSchema.optional()
 });
 
 // 🚪 Room Setup Schema

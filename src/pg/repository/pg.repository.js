@@ -261,13 +261,15 @@ const findComplaintById = async (id) => {
   return PgComplaint.findById(id)
     .populate("tenant", "_id fullName phone")
     .populate("pgBuilding")
-    .populate("pgRoom");
+    .populate("pgRoom")
+    .populate("pgCheckIn");
 };
 
 const findComplaintsByBuilding = async (buildingId, query = {}) => {
   return PgComplaint.find({ pgBuilding: buildingId, ...query })
     .populate("tenant", "_id fullName phone")
-    .populate("pgRoom");
+    .populate("pgRoom")
+    .populate("pgCheckIn");
 };
 
 const createComplaint = async (data) => {
@@ -631,7 +633,23 @@ const countPgRoomsWithStats = async ({ buildingIds, buildingId, search }) => {
   return PgRoom.countDocuments(matchQuery);
 };
 
+const findTenantIdsByCheckInQuery = async (query) => {
+  return PgCheckIn.find(query).distinct("tenant");
+};
+
+const findTenantsPaginated = async (query, skip, limit) => {
+  const total = await Tenant.countDocuments(query);
+  const tenants = await Tenant.find(query)
+    .select("profilePhoto fullName rehotraID phone religion maritalStatus")
+    .skip(skip)
+    .limit(limit)
+    .lean();
+  return { tenants, total };
+};
+
 export const pgRepository = {
+  findTenantIdsByCheckInQuery,
+  findTenantsPaginated,
   saveDoc,
   // Building
   findBuildingById,
