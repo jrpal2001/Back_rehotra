@@ -23,7 +23,17 @@ const pgBuildingSchema = new Schema({
   buildingCity: { type: String, required: true, trim: true },
   buildingState: { type: String, required: true, trim: true },
   buildingPinCode: { type: String, required: true, trim: true },
-  buildingLocation: { type: String, trim: true }, // coordinates or map link
+  buildingLocation: {
+    type: {
+      type: String,
+      enum: ["Point"],
+      default: "Point"
+    },
+    coordinates: {
+      type: [Number], // [longitude, latitude]
+      required: true
+    }
+  },
   buildingLocationImage: { type: String, default: null },
 
   genderType: { type: String, enum: ["Boys", "Girls", "Unisex"], required: true },
@@ -43,10 +53,10 @@ const pgBuildingSchema = new Schema({
 
   // 🕒 Meal Configurations (TIMINGS ONLY - STRICTLY FOR UI DISPLAY TO TENANTS; NOT USED IN AUTOMATED SCHEDULING LOGIC)
   mealConfig: {
-    breakfast: { type: mealTimeSchema, default: () => ({ enabled: true, startTime: "08:00", endTime: "10:00" }) },
-    lunch: { type: mealTimeSchema, default: () => ({ enabled: true, startTime: "12:30", endTime: "14:30" }) },
-    snacks: { type: mealTimeSchema, default: () => ({ enabled: false, startTime: "16:30", endTime: "18:00" }) },
-    dinner: { type: mealTimeSchema, default: () => ({ enabled: true, startTime: "20:00", endTime: "22:00" }) }
+    breakfast: { type: mealTimeSchema, default: null },
+    lunch: { type: mealTimeSchema, default: null },
+    snacks: { type: mealTimeSchema, default: null },
+    dinner: { type: mealTimeSchema, default: null }
   },
 
   // 🧹 Cleaning Config
@@ -67,6 +77,8 @@ const pgBuildingSchema = new Schema({
   toJSON: { virtuals: true },
   toObject: { virtuals: true }
 });
+
+pgBuildingSchema.index({ buildingLocation: "2dsphere" });
 
 pgBuildingSchema.virtual("totalRooms", {
   ref: "PgRoom",

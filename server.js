@@ -4,6 +4,7 @@ import app from './src/app.js';
 import { startRentCron } from './src/utils/cron/rentCron.js';
 import { startAssignmentCrons } from './src/utils/cron/assignmentCron.js';
 import { startLeaseMaintenanceCron } from './src/utils/cron/leaseMaintenanceCron.js';
+import { startPgCron } from './src/utils/cron/pgCron.js';
 
 dotenv.config();
 
@@ -22,6 +23,10 @@ const startServer = async () => {
     // ✅ 4. Start lease maintenance cron (periodic maintenance + late fees)
     startLeaseMaintenanceCron();
     console.log("🕒 Lease maintenance cron initialized successfully.");
+
+    // ✅ 5. Start PG cycle billing cron
+    startPgCron();
+    console.log("🕒 PG cron initialized successfully.");
 
     const port = process.env.PORT || 5000;
 

@@ -10,6 +10,7 @@ import feedbackRoutes from './feedback.routes.js';
 import settlementRoutes from './settlement/settlement.routes.js';
 import visitRequestRoutes from './visitRequest.routes.js';
 import leaseRoutes from '../lease/lease.routes.js';
+import pgRoutes from '../pg/routes/pg.routes.js';
 
 const router = express.Router();
 
@@ -25,5 +26,6 @@ router.use('/feedback', feedbackRoutes);
 router.use('/settlement', settlementRoutes);
 router.use('/visit-request', visitRequestRoutes);
 router.use('/lease', leaseRoutes);
+router.use('/pg', pgRoutes);
 
 export default router;

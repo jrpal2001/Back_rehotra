@@ -7,10 +7,10 @@ const pgAttendanceSchema = new Schema({
   date: { type: Date, required: true },
   status: { type: String, enum: ["Present", "Absent"], default: "Present" },
   meals: {
-    breakfast: { type: Boolean, default: true },
-    lunch: { type: Boolean, default: true },
-    snacks: { type: Boolean, default: true },
-    dinner: { type: Boolean, default: true }
+    breakfast: { type: Schema.Types.Mixed, default: true },
+    lunch: { type: Schema.Types.Mixed, default: true },
+    snacks: { type: Schema.Types.Mixed, default: true },
+    dinner: { type: Schema.Types.Mixed, default: true }
   },
   optOutSubmitted: { type: Boolean, default: false }
 }, { timestamps: true });

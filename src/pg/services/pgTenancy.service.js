@@ -1,0 +1,314 @@
+import pgRepository from "../repository/pg.repository.js";
+import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
+import { calculateRentPeriod, calculateProRatedRent, getDaysCountInclusive } from "../utils/pgHelper.js";
+import mongoose from "mongoose";
+
+/**
+ * Propose a new booking for a tenant on a specific bed
+ */
+const createBookingProposal = async (bookingData) => {
+  const { tenant, pgBed } = bookingData;
+
+  // 1️⃣ Verify Bed availability
+  const bed = await pgRepository.findBedById(pgBed);
+  if (!bed) throw new Error("Target bed not found");
+  if (bed.status !== "Available") throw new Error("Target bed is not available for booking");
+
+  // 2️⃣ Verify if tenant already has an active check-in
+  const activeCheckIn = await pgRepository.findActiveCheckInByTenant(tenant);
+  if (activeCheckIn) throw new Error("Tenant already has an active check-in in a PG");
+
+  // 3️⃣ Create PgBooking proposal
+  const bookingPayload = {
+    ...bookingData,
+    pgBuilding: bed.pgBuilding._id,
+    pgRoom: bed.pgRoom._id,
+    status: "Pending"
+  };
+
+  return pgRepository.createBooking(bookingPayload);
+};
+
+/**
+ * Confirm a booking proposal and register an active prepaid check-in
+ */
+const confirmCheckIn = async (bookingId, checkoutDate = null) => {
+  const booking = await pgRepository.findBookingById(bookingId);
+  if (!booking) throw new Error("Booking proposal not found");
+  if (booking.status !== "Pending") throw new Error(`Booking proposal has already been ${booking.status}`);
+
+  // 1️⃣ Verify Bed availability again
+  const bed = await pgRepository.findBedById(booking.pgBed._id);
+  if (bed.status !== "Available") throw new Error("Target bed is no longer available");
+
+  // 2️⃣ Approve Booking
+  booking.status = "Approved";
+  await pgRepository.saveDoc(booking);
+
+  // 3️⃣ Create active PgCheckIn
+  const checkInDate = booking.targetCheckInDate || new Date();
+  const checkIn = await pgRepository.createCheckIn({
+    tenant: booking.tenant._id,
+    pgBuilding: booking.pgBuilding._id,
+    pgRoom: booking.pgRoom._id,
+    pgBed: booking.pgBed._id,
+    checkInDate,
+    expectedCheckOutDate: checkoutDate,
+    rentAmount: booking.proposedRent,
+    securityDepositPaid: booking.proposedDeposit,
+    rentDueDay: new Date(checkInDate).getDate(),
+    status: "Active",
+    addOns: {
+      food: { enabled: false, plan: "None", monthlyCharges: 0 },
+      laundry: { enabled: false, monthlyCharges: 0 }
+    }
+  });
+
+  // 4️⃣ Update Bed status to occupied
+  bed.status = "Occupied";
+  bed.currentTenant = booking.tenant._id;
+  bed.currentCheckIn = checkIn._id;
+  await pgRepository.saveDoc(bed);
+
+  // 5️⃣ Find Building Owner ID to generate receipts
+  const building = await pgRepository.findBuildingById(booking.pgBuilding._id);
+  const ownerId = building.owner;
+
+  // 6️⃣ Automatically generate initial payments (Security Deposit and 1st prepaid cycle rent)
+  const depositReceipt = await generateReceiptNumber(ownerId, "SDP", new Date());
+  const rentReceipt = await generateReceiptNumber(ownerId, "RNT", new Date());
+
+  // Save payments
+  const depositPayment = await pgRepository.createPayment({
+    pgCheckIn: checkIn._id,
+    tenant: booking.tenant._id,
+    paymentType: "Security Deposit",
+    amount: booking.proposedDeposit,
+    paymentDate: new Date(),
+    paymentMode: "Direct",
+    receiptNumber: depositReceipt
+  });
+
+  const rentPayment = await pgRepository.createPayment({
+    pgCheckIn: checkIn._id,
+    tenant: booking.tenant._id,
+    paymentType: "Rent",
+    amount: booking.proposedRent,
+    paymentDate: new Date(),
+    paymentMode: "Direct",
+    receiptNumber: rentReceipt
+  });
+
+  // 7️⃣ Generate initial Paid PgBill for first cycle
+  const period = calculateRentPeriod(checkInDate, checkInDate);
+  const initialBill = await pgRepository.createBill({
+    pgCheckIn: checkIn._id,
+    tenant: booking.tenant._id,
+    pgBuilding: booking.pgBuilding._id,
+    pgRoom: booking.pgRoom._id,
+    pgBed: booking.pgBed._id,
+    month: period.month,
+    year: period.year,
+    rentStartDate: period.rentStartDate,
+    rentEndDate: period.rentEndDate,
+    dueDate: period.dueDate,
+    baseRent: booking.proposedRent,
+    foodCharges: 0,
+    electricityCharges: 0,
+    otherCharges: 0,
+    expenseCharges: 0,
+    previousBalance: 0,
+    discountAmount: 0,
+    totalPayable: booking.proposedRent,
+    totalPaid: booking.proposedRent,
+    status: "Paid"
+  });
+
+  // Link payment to bill
+  rentPayment.pgBill = initialBill._id;
+  await pgRepository.saveDoc(rentPayment);
+
+  return {
+    checkIn,
+    booking,
+    depositPayment,
+    rentPayment,
+    initialBill
+  };
+};
+
+/**
+ * Execute room/bed change for active check-in
+ */
+const changeRoom = async (checkInId, toBedId, reason, changedById) => {
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) throw new Error("Active check-in agreement not found");
+  if (checkIn.status !== "Active") throw new Error("Tenancy is not active");
+
+  const toBed = await pgRepository.findBedById(toBedId);
+  if (!toBed) throw new Error("Target bed not found");
+  if (toBed.status !== "Available") throw new Error("Target bed is not available");
+
+  const fromBed = await pgRepository.findBedById(checkIn.pgBed._id);
+  const fromRoom = await pgRepository.findRoomById(checkIn.pgRoom._id);
+  const toRoom = await pgRepository.findRoomById(toBed.pgRoom._id);
+  
+  const oldRent = checkIn.rentAmount;
+  const newRent = toRoom.baseRentPerBed;
+
+  // 1️⃣ Release Old Bed
+  if (fromBed) {
+    fromBed.status = "Available";
+    fromBed.currentTenant = null;
+    fromBed.currentCheckIn = null;
+    await pgRepository.saveDoc(fromBed);
+  }
+
+  // 2️⃣ Occupy New Bed
+  toBed.status = "Occupied";
+  toBed.currentTenant = checkIn.tenant._id;
+  toBed.currentCheckIn = checkIn._id;
+  await pgRepository.saveDoc(toBed);
+
+  // 3️⃣ Update active Check-In parameters
+  const oldBuildingId = checkIn.pgBuilding._id;
+  const oldRoomId = checkIn.pgRoom._id;
+  const oldBedId = checkIn.pgBed._id;
+
+  checkIn.pgBuilding = toBed.pgBuilding._id;
+  checkIn.pgRoom = toBed.pgRoom._id;
+  checkIn.pgBed = toBed._id;
+  checkIn.rentAmount = newRent;
+  await pgRepository.saveDoc(checkIn);
+
+  // 4️⃣ Mid-Cycle Rent Adjustment logic
+  let adjustmentAmount = 0;
+  
+  // Find current cycle's pending or paid PgBill
+  // To verify if there is an active bill for the current period
+  const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(checkIn._id) || 
+                     (await pgRepository.findBillsByCheckIn(checkIn._id))[0];
+
+  if (activeBill && oldRent !== newRent) {
+    const start = activeBill.rentStartDate;
+    const end = activeBill.rentEndDate;
+    const today = new Date();
+    
+    // Check if current date falls within this bill cycle
+    if (today >= start && today <= end) {
+      const totalDays = getDaysCountInclusive(start, end);
+      const daysInOldRoom = getDaysCountInclusive(start, today) - 1; // days spent up to transition
+      const daysInNewRoom = totalDays - daysInOldRoom;
+
+      const proRatedOld = calculateProRatedRent(oldRent, totalDays, daysInOldRoom);
+      const proRatedNew = calculateProRatedRent(newRent, totalDays, daysInNewRoom);
+      const targetRentForCycle = proRatedOld + proRatedNew;
+
+      adjustmentAmount = targetRentForCycle - oldRent;
+
+      if (adjustmentAmount !== 0) {
+        // Create an adjustment PgExpense for rent differential
+        // Positive adjustment: client owes money
+        // Negative adjustment: client gets credit
+        await pgRepository.createExpense({
+          pgBuilding: toBed.pgBuilding._id,
+          pgRoom: toBed.pgRoom._id,
+          pgBed: toBed._id,
+          expenseType: "Room Change Rent Adjustment",
+          amount: adjustmentAmount,
+          description: `Rent adjustment for mid-cycle room transfer: ${daysInOldRoom} days in old room, ${daysInNewRoom} days in new room.`,
+          status: "Unpaid"
+        });
+
+        // Trigger dynamic bill updates if current bill is pending
+        if (activeBill.status === "Pending" || activeBill.status === "Partially Paid") {
+          activeBill.expenseCharges += adjustmentAmount;
+          activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges + 
+                                    activeBill.electricityCharges + activeBill.otherCharges + 
+                                    activeBill.expenseCharges + activeBill.previousBalance - 
+                                    activeBill.discountAmount;
+          await pgRepository.saveDoc(activeBill);
+        }
+      }
+    }
+  }
+
+  // 5️⃣ Log the Room Change
+  const roomChange = await pgRepository.createRoomChange({
+    tenant: checkIn.tenant._id,
+    pgCheckIn: checkIn._id,
+    fromBuilding: oldBuildingId,
+    toBuilding: toBed.pgBuilding._id,
+    fromRoom: oldRoomId,
+    toRoom: toBed.pgRoom._id,
+    fromBed: oldBedId,
+    toBed: toBed._id,
+    fromRent: oldRent,
+    toRent: newRent,
+    fromSharingCapacity: fromRoom.sharingCapacity,
+    toSharingCapacity: toRoom.sharingCapacity,
+    fromRoomType: fromRoom.roomType,
+    toRoomType: toRoom.roomType,
+    reason,
+    changedBy: changedById
+  });
+
+  return {
+    checkIn,
+    roomChange,
+    adjustmentAmount
+  };
+};
+
+/**
+ * Handle checkout tenant and deposit settlement
+ */
+const checkoutTenant = async (checkInId, checkOutDate, deductions = [], remarks = "") => {
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) throw new Error("Active check-in not found");
+  if (checkIn.status !== "Active") throw new Error("Tenancy is already completed or inactive");
+
+  // 1️⃣ Release Bed
+  const bed = await pgRepository.findBedById(checkIn.pgBed._id);
+  if (bed) {
+    bed.status = "Available";
+    bed.currentTenant = null;
+    bed.currentCheckIn = null;
+    await pgRepository.saveDoc(bed);
+  }
+
+  // 2️⃣ Complete Check-In
+  checkIn.status = "Completed";
+  checkIn.expectedCheckOutDate = checkOutDate;
+  await pgRepository.saveDoc(checkIn);
+
+  // 3️⃣ Settle Deductions & Deposit
+  const totalDeductions = deductions.reduce((sum, item) => sum + (item.amount || 0), 0);
+  const refundAmount = checkIn.securityDepositPaid - totalDeductions;
+
+  // 4️⃣ Create Checkout record
+  const checkOut = await pgRepository.createCheckOut({
+    pgCheckIn: checkIn._id,
+    tenant: checkIn.tenant._id,
+    checkOutDate,
+    totalDeductions,
+    deductionBreakdown: deductions.map(d => ({ reason: d.reason, amount: d.amount })),
+    refundAmount,
+    remarks,
+    status: "Completed" // Marked complete immediately
+  });
+
+  return {
+    checkIn,
+    checkOut
+  };
+};
+
+export const pgTenancyService = {
+  createBookingProposal,
+  confirmCheckIn,
+  changeRoom,
+  checkoutTenant
+};
+
+export default pgTenancyService;

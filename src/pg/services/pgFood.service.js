@@ -1,0 +1,377 @@
+import pgRepository from "../repository/pg.repository.js";
+import moment from "moment-timezone";
+
+
+/**
+ * Update daily meal opt-out status for a tenant with previous-day 8:00 PM cutoff validation
+ *
+ * @param {string} tenantId - Tenant ID
+ * @param {Date|string} date - Date of the meal
+ * @param {string} mealType - "breakfast", "lunch", "snacks", or "dinner"
+ * @param {boolean} optOut - True to opt-out (set meal flag to false), false to opt-in (set to true)
+ * @returns {Promise<object>} - Updated attendance record
+ */
+const updateMealOptOut = async (tenantId, date, mealType, optOut, foodChoice) => {
+  const tz = "Asia/Kolkata";
+  const now = moment().tz(tz);
+  const mealDate = moment(date).tz(tz).startOf("day");
+  const tomorrow = moment().tz(tz).add(1, "day").startOf("day");
+
+  // Validate cutoff logic
+  if (mealDate.isSame(tomorrow, "day")) {
+    // Cutoff time: 20:00 (8:00 PM) today
+    if (now.hour() >= 20) {
+      throw new Error("Opt-out cutoff time (8:00 PM today) has passed for tomorrow's meals");
+    }
+  } else if (mealDate.isBefore(tomorrow, "day")) {
+    throw new Error("Cannot modify attendance or opt-outs for past or current day meals");
+  }
+
+  // Get active check-in to identify building
+  const checkIn = await pgRepository.findActiveCheckInByTenant(tenantId);
+  if (!checkIn) throw new Error("Tenant does not have an active PG tenancy");
+
+  // Find or create daily attendance
+  let attendance = await pgRepository.findAttendanceByTenantAndDate(tenantId, mealDate.toDate());
+  if (!attendance) {
+    attendance = await pgRepository.createAttendance({
+      tenant: tenantId,
+      pgBuilding: checkIn.pgBuilding._id,
+      date: mealDate.toDate(),
+      status: "Present",
+      meals: { breakfast: true, lunch: true, snacks: true, dinner: true },
+      optOutSubmitted: false
+    });
+  }
+
+  // Set the specific meal opt-out flag or choice
+  if (optOut) {
+    attendance.meals[mealType] = false;
+  } else {
+    attendance.meals[mealType] = foodChoice || true;
+  }
+  attendance.optOutSubmitted = true;
+  attendance.markModified("meals");
+
+  return pgRepository.saveDoc(attendance);
+};
+
+/**
+ * Calculate total meal portions required for a specific building and date
+ *
+ * @param {string} buildingId - PG Building ID
+ * @param {Date|string} date - Date to fetch prep count for
+ * @param {Array} [activeCheckIns] - Pre-fetched active check-ins list (optional, for optimization)
+ * @returns {Promise<object>} - Portion count for each meal type
+ */
+const calculateMealCounts = async (buildingId, date, activeCheckIns) => {
+  const normalizedDate = moment(date).tz("Asia/Kolkata").startOf("day").toDate();
+
+  // Find all attendance records logged for the building on that day
+  const attendances = await pgRepository.findAttendanceByBuildingAndDate(buildingId, normalizedDate);
+  const attendanceMap = new Map(attendances.map(a => [a.tenant.toString(), a]));
+
+  // Find all active check-ins in this building
+  const checkIns = activeCheckIns || await pgRepository.findActiveCheckInsInBuilding(buildingId);
+
+  // Helper to determine tenant's default choice from User preference
+  const getTenantDefaultChoice = (tenant) => {
+    if (!tenant || !tenant.foodPreference) return "Veg";
+    const pref = tenant.foodPreference;
+    if (pref === "Non-Vegetarian") return "Non-Veg";
+    return "Veg"; // Vegetarian, Vegan, No Preference
+  };
+
+  // Helper to calculate statistics for a specific meal type
+  const calculateMealStats = (mealType) => {
+    const stats = { eating: 0, skipping: 0, veg: 0, nonVeg: 0 };
+
+    checkIns.forEach((checkIn) => {
+      const defaultChoice = getTenantDefaultChoice(checkIn.tenant);
+      const att = attendanceMap.get(checkIn.tenant._id.toString());
+
+      if (att) {
+        const mealVal = att.meals[mealType];
+        // Skip condition: if status is Absent, or meal is explicitly false / "Skip"
+        if (att.status === "Absent" || mealVal === false || mealVal === "Skip" || mealVal === "None") {
+          stats.skipping++;
+        } else if (mealVal === "Veg") {
+          stats.eating++;
+          stats.veg++;
+        } else if (mealVal === "Non-Veg") {
+          stats.eating++;
+          stats.nonVeg++;
+        } else {
+          // mealVal is true (standard eating)
+          stats.eating++;
+          if (defaultChoice === "Non-Veg") {
+            stats.nonVeg++;
+          } else {
+            stats.veg++;
+          }
+        }
+      } else {
+        // No daily attendance submitted -> Default to eating
+        stats.eating++;
+        if (defaultChoice === "Non-Veg") {
+          stats.nonVeg++;
+        } else {
+          stats.veg++;
+        }
+      }
+    });
+
+    return stats;
+  };
+
+  return {
+    date: moment(date).tz("Asia/Kolkata").format("YYYY-MM-DD"),
+    totalStaying: checkIns.length,
+    breakfast: calculateMealStats("breakfast"),
+    lunch: calculateMealStats("lunch"),
+    snacks: calculateMealStats("snacks"),
+    dinner: calculateMealStats("dinner")
+  };
+};
+
+/**
+ * Saves a menu override for a specific date
+ *
+ * @param {object} overrideData
+ * @param {string} overrideData.pgBuilding
+ * @param {Date|string} overrideData.date
+ * @param {string} [overrideData.breakfast]
+ * @param {string} [overrideData.lunch]
+ * @param {string} [overrideData.snacks]
+ * @param {string} [overrideData.dinner]
+ * @returns {Promise<object>} The saved override document
+ */
+const saveMenuOverride = async (overrideData) => {
+  const { pgBuilding, date, breakfast, lunch, snacks, dinner } = overrideData;
+  const tz = "Asia/Kolkata";
+  const startOfDay = moment(date).tz(tz).startOf("day").toDate();
+  const dayOfWeek = moment(date).tz(tz).format("dddd");
+
+  // Fetch template to use as fallback for unspecified meals in a new override
+  const template = await pgRepository.findMenuTemplateByBuilding(pgBuilding);
+  const templateMap = {};
+  if (template && template.menuItems) {
+    template.menuItems.forEach((item) => {
+      if (Array.isArray(item.dayOfWeek)) {
+        item.dayOfWeek.forEach((d) => {
+          if (!templateMap[d]) templateMap[d] = {};
+          templateMap[d][item.mealType] = item.menuItem;
+        });
+      } else if (item.dayOfWeek) {
+        if (!templateMap[item.dayOfWeek]) templateMap[item.dayOfWeek] = {};
+        templateMap[item.dayOfWeek][item.mealType] = item.menuItem;
+      }
+    });
+  }
+  const dayMenu = templateMap[dayOfWeek] || {};
+
+  const getMealValue = (mealName, inputVal) => {
+    if (inputVal && inputVal.toUpperCase() === "TEMPLATE") {
+      const templateKey = mealName.charAt(0).toUpperCase() + mealName.slice(1).toLowerCase();
+      return dayMenu[templateKey] || "";
+    }
+    return inputVal;
+  };
+
+  let override = await pgRepository.findMenuScheduleByBuildingAndDate(pgBuilding, startOfDay);
+  if (override) {
+    if (breakfast !== undefined) override.breakfast = getMealValue("breakfast", breakfast);
+    if (lunch !== undefined) override.lunch = getMealValue("lunch", lunch);
+    if (snacks !== undefined) override.snacks = getMealValue("snacks", snacks);
+    if (dinner !== undefined) override.dinner = getMealValue("dinner", dinner);
+    override.isOverride = true;
+    return pgRepository.saveDoc(override);
+  } else {
+    return pgRepository.createMenuSchedule({
+      pgBuilding,
+      date: startOfDay,
+      dayOfWeek,
+      breakfast: breakfast !== undefined ? getMealValue("breakfast", breakfast) : (dayMenu["Breakfast"] || ""),
+      lunch: lunch !== undefined ? getMealValue("lunch", lunch) : (dayMenu["Lunch"] || ""),
+      snacks: snacks !== undefined ? getMealValue("snacks", snacks) : (dayMenu["Snacks"] || ""),
+      dinner: dinner !== undefined ? getMealValue("dinner", dinner) : (dayMenu["Dinner"] || ""),
+      isOverride: true
+    });
+  }
+};
+
+/**
+ * Retrieve menu schedule dynamically with flexible filtering by date, range, day of week, and meal type.
+ *
+ * @param {object} params
+ * @param {string} params.buildingId
+ * @param {string} [params.startDate]
+ * @param {string} [params.endDate]
+ * @param {string} [params.date]
+ * @param {string} [params.day]
+ * @param {string} [params.mealType]
+ * @returns {Promise<Array>}
+ */
+const getMenuSchedule = async ({ buildingId, startDate, endDate, date, day, mealType, page }) => {
+  let finalStartDate;
+  let finalEndDate;
+
+  if (date) {
+    finalStartDate = moment(date).tz("Asia/Kolkata").startOf("day").toDate();
+    finalEndDate = moment(date).tz("Asia/Kolkata").endOf("day").toDate();
+  } else if (page !== undefined) {
+    const pageNum = parseInt(page, 10) || 0;
+    finalStartDate = moment().tz("Asia/Kolkata").startOf("day").add(pageNum * 7, "days").toDate();
+    finalEndDate = moment(finalStartDate).tz("Asia/Kolkata").add(6, "days").endOf("day").toDate();
+  } else if (startDate || endDate) {
+    if (startDate && endDate) {
+      finalStartDate = moment(startDate).tz("Asia/Kolkata").startOf("day").toDate();
+      finalEndDate = moment(endDate).tz("Asia/Kolkata").endOf("day").toDate();
+    } else if (startDate) {
+      finalStartDate = moment(startDate).tz("Asia/Kolkata").startOf("day").toDate();
+      finalEndDate = moment(finalStartDate).tz("Asia/Kolkata").add(6, "days").endOf("day").toDate();
+    } else {
+      finalEndDate = moment(endDate).tz("Asia/Kolkata").endOf("day").toDate();
+      finalStartDate = moment(finalEndDate).tz("Asia/Kolkata").subtract(6, "days").startOf("day").toDate();
+    }
+  } else {
+    finalStartDate = moment().tz("Asia/Kolkata").startOf("day").toDate();
+    finalEndDate = moment(finalStartDate).tz("Asia/Kolkata").add(6, "days").endOf("day").toDate();
+  }
+
+  // Fetch overrides in range
+  const overrides = await pgRepository.findMenuSchedules({
+    buildingId,
+    startDate: finalStartDate,
+    endDate: finalEndDate
+  });
+
+  const overrideMap = new Map();
+  overrides.forEach((o) => {
+    const dateKey = moment(o.date).tz("Asia/Kolkata").format("YYYY-MM-DD");
+    overrideMap.set(dateKey, o);
+  });
+
+  // Fetch Building for mealConfig timings
+  const building = await pgRepository.findBuildingById(buildingId);
+  const mealConfig = building ? building.mealConfig : null;
+
+  // Fetch Template
+  const template = await pgRepository.findMenuTemplateByBuilding(buildingId);
+  const templateMap = {};
+  if (template && template.menuItems) {
+    template.menuItems.forEach((item) => {
+      if (Array.isArray(item.dayOfWeek)) {
+        item.dayOfWeek.forEach((d) => {
+          if (!templateMap[d]) templateMap[d] = {};
+          templateMap[d][item.mealType] = item.menuItem;
+        });
+      } else if (item.dayOfWeek) {
+        if (!templateMap[item.dayOfWeek]) templateMap[item.dayOfWeek] = {};
+        templateMap[item.dayOfWeek][item.mealType] = item.menuItem;
+      }
+    });
+  }
+
+  const getMealInfo = (mealName, menuItem) => {
+    const configKey = mealName.toLowerCase();
+    const config = mealConfig && mealConfig[configKey] ? mealConfig[configKey] : {};
+    return {
+      menuItem: menuItem || "",
+      enabled: config.enabled !== undefined ? config.enabled : true,
+      startTime: config.startTime || "",
+      endTime: config.endTime || ""
+    };
+  };
+
+  // Fetch active check-ins once for the building
+  const activeCheckIns = await pgRepository.findActiveCheckInsInBuilding(buildingId);
+
+  const schedules = [];
+  let currentDay = moment(finalStartDate).tz("Asia/Kolkata").startOf("day");
+  const lastDay = moment(finalEndDate).tz("Asia/Kolkata").endOf("day");
+
+  while (currentDay.isSameOrBefore(lastDay)) {
+    const dateStr = currentDay.format("YYYY-MM-DD");
+    const dayOfWeekStr = currentDay.format("dddd");
+
+    // Calculate portions count for this date using pre-fetched check-ins
+    const portionCounts = await calculateMealCounts(buildingId, currentDay.toDate(), activeCheckIns);
+
+    if (overrideMap.has(dateStr)) {
+      const o = overrideMap.get(dateStr).toObject();
+      schedules.push({
+        _id: o._id,
+        pgBuilding: o.pgBuilding,
+        date: dateStr, // Local IST Date String
+        dayOfWeek: o.dayOfWeek,
+        breakfast: getMealInfo("breakfast", o.breakfast),
+        lunch: getMealInfo("lunch", o.lunch),
+        snacks: getMealInfo("snacks", o.snacks),
+        dinner: getMealInfo("dinner", o.dinner),
+        isOverride: o.isOverride,
+        foodPortions: portionCounts
+      });
+    } else {
+      const dayMenu = templateMap[dayOfWeekStr] || {};
+      schedules.push({
+        _id: null,
+        pgBuilding: buildingId,
+        date: dateStr, // Local IST Date String
+        dayOfWeek: dayOfWeekStr,
+        breakfast: getMealInfo("breakfast", dayMenu["Breakfast"]),
+        lunch: getMealInfo("lunch", dayMenu["Lunch"]),
+        snacks: getMealInfo("snacks", dayMenu["Snacks"]),
+        dinner: getMealInfo("dinner", dayMenu["Dinner"]),
+        isOverride: false,
+        foodPortions: portionCounts
+      });
+    }
+    currentDay.add(1, "day");
+  }
+
+  let filteredSchedules = schedules;
+  if (day) {
+    const capitalizedDay = day.charAt(0).toUpperCase() + day.slice(1).toLowerCase();
+    filteredSchedules = filteredSchedules.filter(s => s.dayOfWeek === capitalizedDay);
+  }
+
+  if (mealType) {
+    const validMealTypes = ["breakfast", "lunch", "snacks", "dinner"];
+    const normalizedMeal = mealType.toLowerCase();
+    if (!validMealTypes.includes(normalizedMeal)) {
+      throw new Error("Invalid mealType. Must be one of Breakfast, Lunch, Snacks, or Dinner.");
+    }
+
+    return filteredSchedules.map(s => ({
+      _id: s._id || null,
+      pgBuilding: s.pgBuilding,
+      date: s.date,
+      dayOfWeek: s.dayOfWeek,
+      mealType: mealType.charAt(0).toUpperCase() + mealType.slice(1).toLowerCase(),
+      menuItem: s[normalizedMeal].menuItem,
+      enabled: s[normalizedMeal].enabled,
+      startTime: s[normalizedMeal].startTime,
+      endTime: s[normalizedMeal].endTime,
+      isOverride: s.isOverride,
+      foodPortions: s.foodPortions ? s.foodPortions[normalizedMeal] : null,
+      totalStaying: s.foodPortions ? s.foodPortions.totalStaying : 0
+    }));
+  }
+
+  return filteredSchedules;
+};
+
+const getMenuTemplate = async (buildingId) => {
+  return pgRepository.findMenuTemplateByBuilding(buildingId);
+};
+
+export const pgFoodService = {
+  updateMealOptOut,
+  calculateMealCounts,
+  getMenuSchedule,
+  getMenuTemplate,
+  saveMenuOverride
+};
+
+export default pgFoodService;

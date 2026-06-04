@@ -1,0 +1,533 @@
+import pgRepository from "../repository/pg.repository.js";
+import pgSetupService from "../services/pgSetup.service.js";
+import pgTenancyService from "../services/pgTenancy.service.js";
+import pgFoodService from "../services/pgFood.service.js";
+import pgBillingService from "../services/pgBilling.service.js";
+import pgDashboardService from "../services/pgDashboard.service.js";
+import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
+import { ApiResponse } from "../../utils/ApiResponse.js";
+import { asyncHandler } from "../../utils/asyncHandler.js";
+import moment from "moment-timezone";
+
+// ==========================================
+// 🏢 PG Building & Room Controllers
+// ==========================================
+
+export const onboardBuilding = asyncHandler(async (req, res) => {
+  const buildingPayload = {
+    ...req.body,
+    owner: req.user._id
+  };
+  const building = await pgSetupService.onboardBuilding(buildingPayload);
+  return res.status(201).json(ApiResponse.success(building, "Building onboarded successfully."));
+});
+
+export const onboardRoom = asyncHandler(async (req, res) => {
+  const result = await pgSetupService.onboardRoom(req.body);
+  return res.status(201).json(ApiResponse.success(result, "Room onboarded and beds generated successfully."));
+});
+
+export const getBuildings = asyncHandler(async (req, res) => {
+  let buildings = [];
+  if (req.userType === "owner") {
+    buildings = await pgRepository.findBuildingsByOwner(req.user._id);
+  } else if (req.userType === "manager") {
+    buildings = await pgRepository.findBuildingsByManager(req.user._id);
+  } else {
+    // Admins can see all buildings or query
+    buildings = await pgRepository.findBuildingsByOwner(req.query.ownerId || req.user._id);
+  }
+  return res.status(200).json(ApiResponse.success(buildings, "Buildings retrieved successfully."));
+});
+
+export const getRoomsByBuilding = asyncHandler(async (req, res) => {
+  const rooms = await pgRepository.findRoomsInBuilding(req.params.buildingId);
+  return res.status(200).json(ApiResponse.success(rooms, "Rooms retrieved successfully."));
+});
+
+export const getRoomsDetailsByBuilding = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  try {
+    const rooms = await pgSetupService.getRoomsDetailsByBuilding(
+      buildingId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(rooms, "Room details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getBuildingFloors = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  try {
+    const floorsData = await pgSetupService.getBuildingFloors(
+      buildingId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(floorsData, "Building floors retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getRoomDetails = asyncHandler(async (req, res) => {
+  const { roomId } = req.params;
+  try {
+    const details = await pgSetupService.getRoomDetails(
+      roomId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(details, "Room details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getBedDetails = asyncHandler(async (req, res) => {
+  const { bedId } = req.params;
+  try {
+    const details = await pgSetupService.getBedDetails(
+      bedId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(details, "Bed details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getBedsByRoom = asyncHandler(async (req, res) => {
+  const beds = await pgRepository.findBedsInRoom(req.params.roomId);
+  return res.status(200).json(ApiResponse.success(beds, "Beds retrieved successfully."));
+});
+
+export const updatePgBuilding = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+
+  try {
+    const updatedBuilding = await pgSetupService.updateBuilding(
+      buildingId,
+      req.body,
+      req.s3Uploads,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(updatedBuilding, "PG Building updated successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const updatePgRoom = asyncHandler(async (req, res) => {
+  const { roomId } = req.params;
+
+  try {
+    const updatedRoom = await pgSetupService.updateRoom(
+      roomId,
+      req.body,
+      req.s3Uploads,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(updatedRoom, "PG Room updated successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+// ==========================================
+// 📅 Tenancy & Booking Controllers
+// ==========================================
+
+export const createBookingProposal = asyncHandler(async (req, res) => {
+  const booking = await pgTenancyService.createBookingProposal(req.body);
+  return res.status(201).json(ApiResponse.success(booking, "Booking proposal submitted successfully."));
+});
+
+export const confirmCheckIn = asyncHandler(async (req, res) => {
+  const { checkoutDate } = req.body;
+  const result = await pgTenancyService.confirmCheckIn(req.params.bookingId, checkoutDate);
+  return res.status(200).json(ApiResponse.success(result, "Check-in confirmed and initial payments logged."));
+});
+
+export const changeRoom = asyncHandler(async (req, res) => {
+  const { checkInId, toBedId, reason } = req.body;
+  const result = await pgTenancyService.changeRoom(checkInId, toBedId, reason, req.user._id);
+  return res.status(200).json(ApiResponse.success(result, "Room change executed successfully."));
+});
+
+export const checkoutTenant = asyncHandler(async (req, res) => {
+  const { checkInId, checkOutDate, deductions, remarks } = req.body;
+  const result = await pgTenancyService.checkoutTenant(checkInId, checkOutDate, deductions || [], remarks || "");
+  return res.status(200).json(ApiResponse.success(result, "Checkout and deposit settlement completed."));
+});
+
+export const getBookingsByBuilding = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const bookings = await pgRepository.findBookingsByBuilding(buildingId);
+  return res.status(200).json(ApiResponse.success(bookings, "Bookings retrieved successfully."));
+});
+
+export const getActiveCheckInsByBuilding = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const activeTenants = await pgRepository.findActiveCheckInsInBuilding(buildingId);
+  return res.status(200).json(ApiResponse.success(activeTenants, "Active tenants retrieved successfully."));
+});
+
+
+// ==========================================
+// 🍳 Mess & Food Controllers
+// ==========================================
+
+export const createOrUpdateMenuTemplate = asyncHandler(async (req, res) => {
+  let template = await pgRepository.findMenuTemplateByBuilding(req.body.pgBuilding);
+  if (template) {
+    template.menuItems = req.body.menuItems;
+    template.markModified("menuItems");
+    await pgRepository.saveDoc(template);
+  } else {
+    template = await pgRepository.createMenuTemplate(req.body);
+  }
+
+  if (req.body.mealConfig) {
+    const building = await pgRepository.findBuildingById(req.body.pgBuilding);
+    if (building) {
+      building.mealConfig = req.body.mealConfig;
+      await pgRepository.saveDoc(building);
+    }
+  }
+
+  return res.status(200).json(ApiResponse.success(template, "Menu template saved successfully."));
+});
+
+export const getMenuTemplate = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const template = await pgFoodService.getMenuTemplate(buildingId);
+  return res.status(200).json(ApiResponse.success(template, "Menu template retrieved successfully."));
+});
+
+export const saveMenuOverride = asyncHandler(async (req, res) => {
+  const result = await pgFoodService.saveMenuOverride(req.body);
+  return res.status(200).json(ApiResponse.success(result, "Menu override saved successfully."));
+});
+
+export const updateMealOptOut = asyncHandler(async (req, res) => {
+  const { date, mealType, optOut, foodChoice } = req.body;
+  const attendance = await pgFoodService.updateMealOptOut(req.user._id, date, mealType, optOut, foodChoice);
+  return res.status(200).json(ApiResponse.success(attendance, "Meal attendance status updated successfully."));
+});
+
+export const getMealPrepCounts = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const { date } = req.query;
+  const targetDate = date ? new Date(date) : new Date();
+  const counts = await pgFoodService.calculateMealCounts(buildingId, targetDate);
+  return res.status(200).json(ApiResponse.success(counts, "Meal prep portions count retrieved successfully."));
+});
+
+export const getMenuSchedule = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const { startDate, endDate, date, day, mealType, page } = req.query;
+  try {
+    const schedules = await pgFoodService.getMenuSchedule({
+      buildingId,
+      startDate,
+      endDate,
+      date,
+      day,
+      mealType,
+      page
+    });
+    return res.status(200).json(ApiResponse.success(schedules, "Menu schedule retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+// ==========================================
+// 💳 Billing & Payment Controllers
+// ==========================================
+
+export const generateUpcomingCycleBills = asyncHandler(async (req, res) => {
+  const result = await pgBillingService.generateCycleBills();
+  return res.status(200).json(ApiResponse.success(result, "Anniversary billing run completed."));
+});
+
+export const logPayment = asyncHandler(async (req, res) => {
+  const { pgCheckIn, pgBill, paymentType, amount, paymentDate, paymentMode, transactionId } = req.body;
+
+  const checkIn = await pgRepository.findCheckInById(pgCheckIn);
+  if (!checkIn) throw new Error("Check-in record not found");
+
+  const building = await pgRepository.findBuildingById(checkIn.pgBuilding._id);
+  const ownerId = building.owner;
+
+  let prefix = "RNT";
+  if (paymentType === "Security Deposit") prefix = "SDP";
+  else if (paymentType === "Expense") prefix = "EXP";
+
+  const receiptNumber = await generateReceiptNumber(ownerId, prefix, new Date());
+
+  let bill = null;
+  if (pgBill) {
+    bill = await pgRepository.findBillById(pgBill);
+    if (!bill) throw new Error("Bill not found");
+    bill.totalPaid += amount;
+    if (bill.totalPaid >= bill.totalPayable) {
+      bill.status = "Paid";
+    } else {
+      bill.status = "Partially Paid";
+    }
+    await pgRepository.saveDoc(bill);
+  }
+
+  const payment = await pgRepository.createPayment({
+    pgCheckIn,
+    tenant: checkIn.tenant._id,
+    pgBill: pgBill || null,
+    paymentType,
+    amount,
+    paymentDate: paymentDate || new Date(),
+    paymentMode,
+    transactionId: transactionId || null,
+    receiptNumber
+  });
+
+  return res.status(201).json(ApiResponse.success(payment, "Payment logged successfully."));
+});
+
+export const getMyBills = asyncHandler(async (req, res) => {
+  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
+  if (!checkIn) {
+    return res.status(200).json(ApiResponse.success([], "No active check-in found for tenant."));
+  }
+  const bills = await pgRepository.findBillsByCheckIn(checkIn._id);
+  return res.status(200).json(ApiResponse.success(bills, "Bills retrieved successfully."));
+});
+
+export const getMyPayments = asyncHandler(async (req, res) => {
+  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
+  if (!checkIn) {
+    return res.status(200).json(ApiResponse.success([], "No active check-in found for tenant."));
+  }
+  const payments = await pgRepository.findPaymentsByCheckIn(checkIn._id);
+  return res.status(200).json(ApiResponse.success(payments, "Payments retrieved successfully."));
+});
+
+// ==========================================
+// 🌴 Leave Requests Controllers
+// ==========================================
+
+export const createLeaveRequest = asyncHandler(async (req, res) => {
+  const { startDate, endDate, reason } = req.body;
+  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
+  if (!checkIn) throw new Error("No active PG check-in agreement found for tenant");
+
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+
+  const overlap = await pgRepository.findLeavesOverlap(req.user._id, start, end);
+  if (overlap) throw new Error("Leave request dates overlap with an existing approved or pending leave");
+
+  const leaveRequest = await pgRepository.createLeaveRequest({
+    tenant: req.user._id,
+    pgCheckIn: checkIn._id,
+    pgBuilding: checkIn.pgBuilding._id,
+    pgRoom: checkIn.pgRoom._id,
+    pgBed: checkIn.pgBed._id,
+    startDate: start,
+    endDate: end,
+    reason: reason || "",
+    status: "Pending"
+  });
+
+  return res.status(201).json(ApiResponse.success(leaveRequest, "Leave request submitted successfully."));
+});
+
+export const approveLeaveRequest = asyncHandler(async (req, res) => {
+  const { leaveRequestId } = req.params;
+  const { discountAmount } = req.body;
+
+  const leaveRequest = await pgRepository.findLeaveRequestById(leaveRequestId);
+  if (!leaveRequest) throw new Error("Leave request not found");
+  if (leaveRequest.status !== "Pending") throw new Error(`Leave request is already ${leaveRequest.status}`);
+
+  leaveRequest.status = "Approved";
+  leaveRequest.approvedBy = req.user._id;
+  leaveRequest.approvedAt = new Date();
+  leaveRequest.discountAmount = discountAmount || 0;
+
+  await pgRepository.saveDoc(leaveRequest);
+
+  // Auto-generate PgAttendance for dates as Absent & meals = false
+  let curr = moment(leaveRequest.startDate).tz("Asia/Kolkata").startOf("day");
+  const end = moment(leaveRequest.endDate).tz("Asia/Kolkata").startOf("day");
+
+  while (curr.isSameOrBefore(end)) {
+    let att = await pgRepository.findAttendanceByTenantAndDate(leaveRequest.tenant._id, curr.toDate());
+    if (att) {
+      att.status = "Absent";
+      att.meals = { breakfast: false, lunch: false, snacks: false, dinner: false };
+      await pgRepository.saveDoc(att);
+    } else {
+      await pgRepository.createAttendance({
+        tenant: leaveRequest.tenant._id,
+        pgBuilding: leaveRequest.pgBuilding._id,
+        date: curr.toDate(),
+        status: "Absent",
+        meals: { breakfast: false, lunch: false, snacks: false, dinner: false },
+        optOutSubmitted: true
+      });
+    }
+    curr.add(1, "day");
+  }
+
+  return res.status(200).json(ApiResponse.success(leaveRequest, "Leave request approved and attendance auto-logged."));
+});
+
+// ==========================================
+// 🔧 Expense & Complaint Controllers
+// ==========================================
+
+export const createExpense = asyncHandler(async (req, res) => {
+  const expense = await pgRepository.createExpense(req.body);
+  await pgBillingService.integrateNewExpense(expense._id);
+  return res.status(201).json(ApiResponse.success(expense, "Expense logged and integrated into active bill."));
+});
+
+export const createComplaint = asyncHandler(async (req, res) => {
+  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
+  if (!checkIn) throw new Error("Tenant has no active check-in");
+
+  const complaintPayload = {
+    ...req.body,
+    tenant: req.user._id,
+    pgBuilding: checkIn.pgBuilding._id,
+    pgRoom: checkIn.pgRoom._id,
+    status: "Open"
+  };
+
+  const complaint = await pgRepository.createComplaint(complaintPayload);
+  return res.status(201).json(ApiResponse.success(complaint, "Complaint registered successfully."));
+});
+
+export const getComplaintsByBuilding = asyncHandler(async (req, res) => {
+  const complaints = await pgRepository.findComplaintsByBuilding(req.params.buildingId);
+  return res.status(200).json(ApiResponse.success(complaints, "Complaints retrieved successfully."));
+});
+
+// ==========================================
+// 👤 Visitor Logging Controllers
+// ==========================================
+
+export const logVisitorCheckIn = asyncHandler(async (req, res) => {
+  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
+  if (!checkIn) throw new Error("Tenant has no active check-in");
+
+  const visitorPayload = {
+    ...req.body,
+    tenant: req.user._id,
+    checkInTime: new Date()
+  };
+
+  const visitor = await pgRepository.createVisitor(visitorPayload);
+  return res.status(201).json(ApiResponse.success(visitor, "Visitor check-in logged successfully."));
+});
+
+export const logVisitorCheckOut = asyncHandler(async (req, res) => {
+  const visitor = await pgRepository.findVisitorById(req.params.visitorId);
+  if (!visitor) throw new Error("Visitor log not found");
+
+  visitor.checkOutTime = new Date();
+  await pgRepository.saveDoc(visitor);
+
+  return res.status(200).json(ApiResponse.success(visitor, "Visitor check-out logged successfully."));
+});
+
+export const searchPgProperties = asyncHandler(async (req, res) => {
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+  const { search, searchType, buildingId } = req.query;
+
+  const result = await pgSetupService.searchPgProperties({
+    user: req.user,
+    userType: req.userType,
+    search,
+    searchType,
+    buildingId,
+    page,
+    limit,
+  });
+
+  return res.status(200).json(
+    ApiResponse.success(
+      result.results,
+      "Search results fetched successfully.",
+      result.meta
+    )
+  );
+});
+
+export const deletePgBuilding = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const building = await pgRepository.findBuildingById(buildingId);
+  if (!building) {
+    return res.status(404).json(ApiResponse.error("PG Building not found."));
+  }
+
+  // Ensure owner authorization
+  if (building.owner.toString() !== req.user._id.toString()) {
+    return res.status(403).json(ApiResponse.error("Access denied. You do not own this PG building."));
+  }
+
+  try {
+    await pgSetupService.deleteBuilding(buildingId);
+    return res.status(200).json(ApiResponse.success(null, "PG Building, associated rooms, and beds deleted successfully."));
+  } catch (error) {
+    return res.status(400).json(ApiResponse.error(error.message));
+  }
+});
+
+export const deletePgRoom = asyncHandler(async (req, res) => {
+  const { roomId } = req.params;
+  const room = await pgRepository.findRoomById(roomId);
+  if (!room) {
+    return res.status(404).json(ApiResponse.error("PG Room not found."));
+  }
+
+  // Ensure owner or manager authorization
+  const building = room.pgBuilding;
+  if (!building) {
+    return res.status(404).json(ApiResponse.error("Building details not found for this room."));
+  }
+  
+  const isOwnerOfBuilding = req.userType === "owner" && building.owner.toString() === req.user._id.toString();
+  const isManagerOfBuilding = req.userType === "manager" && building.manager && building.manager.toString() === req.user._id.toString();
+  if (!isOwnerOfBuilding && !isManagerOfBuilding) {
+    return res.status(403).json(ApiResponse.error("Access denied. You are not authorized to delete this room."));
+  }
+
+  try {
+    await pgSetupService.deleteRoom(roomId);
+    return res.status(200).json(ApiResponse.success(null, "PG Room and associated beds deleted successfully."));
+  } catch (error) {
+    return res.status(400).json(ApiResponse.error(error.message));
+  }
+});
+
+export const getPgDashboard = asyncHandler(async (req, res) => {
+  const result = await pgDashboardService.getDashboardData(req.user, req.userType, req.query);
+  return res.status(200).json(ApiResponse.success(result, "PG Dashboard metrics retrieved successfully."));
+});
