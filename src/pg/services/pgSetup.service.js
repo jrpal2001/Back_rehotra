@@ -497,7 +497,7 @@ const deleteRoom = async (roomId) => {
  * @param {string} userType - "owner" | "manager"
  * @returns {Promise<Array>} - List of formatted rooms with occupancy details
  */
-const getRoomsDetailsByBuilding = async (buildingId, user, userType) => {
+const getRoomsDetailsByBuilding = async (buildingId, user, userType, filters = {}) => {
   // 1️⃣ Validate ObjectId
   if (!mongoose.Types.ObjectId.isValid(buildingId)) {
     const err = new Error("Invalid Building ID.");
@@ -522,8 +522,37 @@ const getRoomsDetailsByBuilding = async (buildingId, user, userType) => {
     throw err;
   }
 
-  // 4️⃣ Fetch rooms and beds
-  const rooms = await pgRepository.findRoomsInBuilding(buildingId);
+  // 4️⃣ Fetch rooms and beds with filters
+  const roomFilter = {};
+
+  if (filters.search) {
+    roomFilter.roomNumber = { $regex: filters.search, $options: "i" };
+  }
+
+  if (filters.minRent !== undefined && filters.minRent !== "" || filters.maxRent !== undefined && filters.maxRent !== "") {
+    roomFilter.baseRentPerBed = {};
+    if (filters.minRent !== undefined && filters.minRent !== "") {
+      roomFilter.baseRentPerBed.$gte = Number(filters.minRent);
+    }
+    if (filters.maxRent !== undefined && filters.maxRent !== "") {
+      roomFilter.baseRentPerBed.$lte = Number(filters.maxRent);
+    }
+  }
+
+  if (filters.sharing !== undefined && filters.sharing !== "") {
+    roomFilter.sharingCapacity = Number(filters.sharing);
+  }
+
+  if (filters.floor !== undefined && filters.floor !== "") {
+    roomFilter.floorNo = Number(filters.floor);
+  }
+
+  const page = parseInt(filters.page, 10) || 1;
+  const limit = parseInt(filters.limit, 10) || 10;
+  const skip = (page - 1) * limit;
+
+  const total = await pgRepository.countRoomsInBuilding(buildingId, roomFilter);
+  const rooms = await pgRepository.findRoomsInBuilding(buildingId, roomFilter, { skip, limit });
   const beds = await pgRepository.findBedsInBuilding(buildingId);
 
   // Group beds by room ID
@@ -571,7 +600,15 @@ const getRoomsDetailsByBuilding = async (buildingId, user, userType) => {
     return a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true, sensitivity: 'base' });
   });
 
-  return formattedRooms;
+  return {
+    rooms: formattedRooms,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit)
+    }
+  };
 };
 
 /**

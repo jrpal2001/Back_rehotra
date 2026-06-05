@@ -59,8 +59,15 @@ const findRoomById = async (id) => {
   return PgRoom.findById(id).populate("pgBuilding");
 };
 
-const findRoomsInBuilding = async (buildingId) => {
-  return PgRoom.find({ pgBuilding: buildingId });
+const findRoomsInBuilding = async (buildingId, query = {}, options = {}) => {
+  const q = PgRoom.find({ pgBuilding: buildingId, ...query });
+  if (options.skip !== undefined) q.skip(options.skip);
+  if (options.limit !== undefined) q.limit(options.limit);
+  return q;
+};
+
+const countRoomsInBuilding = async (buildingId, query = {}) => {
+  return PgRoom.countDocuments({ pgBuilding: buildingId, ...query });
 };
 
 const createRoom = async (data) => {
@@ -663,6 +670,7 @@ export const pgRepository = {
   // Room
   findRoomById,
   findRoomsInBuilding,
+  countRoomsInBuilding,
   createRoom,
   updateRoomById,
   deleteRoomById,

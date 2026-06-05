@@ -164,6 +164,33 @@ graph TD
 *   **Expected Response**: `201 Created` returning the saved room details alongside **3 auto-generated beds** (`101-A`, `101-B`, and `101-C`).
 *   *Prerequisite*: Save the first bed `_id` as `bedId` and the room `_id` as `roomId`.
 
+### 2b. Get Room Details by Building (With Search & Filters)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/building/{{buildingId}}/rooms-details`
+*   **Query Parameters**:
+    *   `search` (Optional, string): Search for a specific room number (e.g., `101`).
+    *   `minRent` (Optional, number): Minimum base rent per bed.
+    *   `maxRent` (Optional, number): Maximum base rent per bed.
+    *   `sharing` (Optional, number): Filter by room sharing capacity (e.g., `3`).
+    *   `floor` (Optional, number): Filter by floor number (e.g., `1` for 1st floor).
+    *   `page` (Optional, number): Page number for pagination (default: `1`).
+    *   `limit` (Optional, number): Number of rooms per page (default: `10`).
+*   **Expected Response**: `200 OK` returning paginated room details:
+    ```json
+    {
+      "success": true,
+      "message": "Room details retrieved successfully.",
+      "data": [...], // Array of room objects
+      "meta": {
+        "total": 1,
+        "page": 1,
+        "limit": 10,
+        "totalPages": 1
+      }
+    }
+    ```
+
 ### 3. Save Menu Template
 *   **Role**: Owner / Manager
 *   **Method**: `POST`
@@ -247,6 +274,25 @@ graph TD
     ```
 *   **Expected Response**: `200 OK` returning the active `PgCheckIn` record, initial deposit `PgPayment` log, first rent `PgPayment` log, and initial `Paid` `PgBill` cycle.
 *   *Prerequisite*: Save the active `PgCheckIn` `_id` as `checkInId`.
+
+### 5b. Direct Bed Assignment
+*   **Role**: Owner / Manager
+*   **Method**: `POST`
+*   **URL**: `{{baseUrl}}/pg/booking/direct-assign`
+*   **Body (JSON)**:
+    ```json
+    {
+      "tenant": "{{tenantId}}",
+      "pgBed": "{{bedId}}",
+      "rentAmount": 8500,
+      "securityDepositPaid": 10000,
+      "checkInDate": "2026-06-04",
+      "expectedCheckOutDate": "2027-06-03", // Optional expected checkout date, can be null
+      "bedAmenities": [{"name": "Wi-Fi"}, {"name": "TV", "count": 1}] // Optional amenities list
+    }
+    ```
+*   **Expected Response**: `200 OK` returning the active `PgCheckIn` record and the initial `Pending` `PgBill` cycle. No payments are auto-generated (they should be added manually). Additionally, a Firebase push notification is triggered to the tenant.
+
 
 ### 6. Save Menu Override (Holiday / Special Date Menu)
 *   **Role**: Owner / Manager
@@ -968,4 +1014,62 @@ graph TD
       }
     }
     ```
+
+### 35. Get Buildings list for Bed Assignment
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/assign-bed/buildings`
+*   **Expected Response**: `200 OK` listing the Owner/Manager's buildings with simplified fields:
+    ```json
+    {
+      "success": true,
+      "message": "Buildings retrieved successfully for bed assignment.",
+      "data": [
+        {
+          "_id": "60a1e97be31ce07c843fd81a2",
+          "name": "Greenwood Boys PG",
+          "buildingCity": "Bengaluru",
+          "buildingAddress": "123 Tech Park Road"
+        }
+      ]
+    }
+    ```
+
+### 36. Get Empty Beds in Building for Bed Assignment
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/assign-bed/building/{{buildingId}}/empty-beds`
+*   **Expected Response**: `200 OK` listing rooms containing only empty (Available) beds:
+    ```json
+    {
+      "success": true,
+      "message": "Empty beds grouped by room retrieved successfully.",
+      "data": [
+        {
+          "roomId": "60a1e97be31ce07c843fd81a3",
+          "roomNumber": "101",
+          "roomType": "AC",
+          "floorNo": 1,
+          "baseRentPerBed": 8500,
+          "securityDepositPerBed": 12000,
+          "isOffline": false,
+          "building": {
+            "id": "60a1e97be31ce07c843fd81a2",
+            "name": "Greenwood Boys PG",
+            "city": "Bengaluru",
+            "address": "123 Tech Park Road"
+          },
+          "beds": [
+            {
+              "bedId": "60a1e97be31ce07c843fd81a4",
+              "bedCode": "101-A",
+              "status": "Available",
+              "isOffline": false
+            }
+          ]
+        }
+      ]
+    }
+    ```
+
 

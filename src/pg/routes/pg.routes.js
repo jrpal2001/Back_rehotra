@@ -27,6 +27,7 @@ import {
   confirmCheckIn,
   changeRoom,
   checkoutTenant,
+  directAssignBed,
   getBookingsByBuilding,
   getActiveCheckInsByBuilding,
   updatePgBuilding,
@@ -47,6 +48,8 @@ import {
   createComplaint,
   getComplaintsByBuilding,
   getPgTenants,
+  getBuildingsForBedAssignment,
+  getEmptyBedsForBedAssignment,
   logVisitorCheckIn,
   logVisitorCheckOut,
   searchPgProperties,
@@ -83,6 +86,7 @@ import {
   confirmCheckInSchema,
   changeRoomSchema,
   checkoutTenantSchema,
+  directAssignBedSchema,
   menuTemplateSchema,
   mealOptOutSchema,
   menuOverrideSchema,
@@ -148,11 +152,14 @@ router.get("/tolet/tenant/rooms/:roomId/beds", isTenant, getTenantOnlineBeds);
 // ==========================================
 router.post("/booking/propose", isOwnerOrManager, validate(createBookingProposalSchema), createBookingProposal);
 router.post("/booking/:bookingId/confirm", isOwnerOrManager, validate(confirmCheckInSchema), confirmCheckIn);
+router.post("/booking/direct-assign", isOwnerOrManager, validate(directAssignBedSchema), directAssignBed);
 router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), changeRoom);
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
 router.get("/building/:buildingId/bookings", isOwnerOrManager, getBookingsByBuilding);
 router.get("/building/:buildingId/active-tenants", isOwnerOrManager, getActiveCheckInsByBuilding);
 router.get("/tenants", isOwnerOrManagerOrAdmin, getPgTenants);
+router.get("/assign-bed/buildings", isOwnerOrManager, getBuildingsForBedAssignment);
+router.get("/assign-bed/building/:buildingId/empty-beds", isOwnerOrManager, getEmptyBedsForBedAssignment);
 
 // ==========================================
 // 🍳 Mess & Food Routes

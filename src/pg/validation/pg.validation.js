@@ -417,3 +417,29 @@ export const toggleToletStatusSchema = Joi.object({
   })
 });
 
+export const directAssignBedSchema = Joi.object({
+  tenant: objectIdSchema.required().messages({
+    "any.required": "Tenant ID is required."
+  }),
+  pgBed: objectIdSchema.required().messages({
+    "any.required": "pgBed ID is required."
+  }),
+  rentAmount: Joi.number().min(0).required().messages({
+    "any.required": "Rent amount is required.",
+    "number.min": "Rent amount cannot be negative."
+  }),
+  securityDepositPaid: Joi.number().min(0).required().messages({
+    "any.required": "Security deposit paid is required.",
+    "number.min": "Security deposit cannot be negative."
+  }),
+  checkInDate: Joi.date().required().messages({
+    "any.required": "Check-in date is required.",
+    "date.base": "Invalid check-in date."
+  }),
+  expectedCheckOutDate: Joi.date().iso().allow(null).optional().messages({
+    "date.format": "expectedCheckOutDate must be a valid ISO date."
+  }),
+  bedAmenities: Joi.array().items(amenitySchema).optional()
+});
+
+

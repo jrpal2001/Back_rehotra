@@ -2,6 +2,7 @@ import pgRepository from "../repository/pg.repository.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { calculateRentPeriod, calculateProRatedRent, getDaysCountInclusive } from "../utils/pgHelper.js";
 import mongoose from "mongoose";
+import moment from "moment-timezone";
 
 /**
  * Propose a new booking for a tenant on a specific bed
@@ -13,10 +14,6 @@ const createBookingProposal = async (bookingData) => {
   const bed = await pgRepository.findBedById(pgBed);
   if (!bed) throw new Error("Target bed not found");
   if (bed.status !== "Available") throw new Error("Target bed is not available for booking");
-
-  // 2️⃣ Verify if tenant already has an active check-in
-  const activeCheckIn = await pgRepository.findActiveCheckInByTenant(tenant);
-  if (activeCheckIn) throw new Error("Tenant already has an active check-in in a PG");
 
   // 3️⃣ Create PgBooking proposal
   const bookingPayload = {
@@ -127,6 +124,43 @@ const confirmCheckIn = async (bookingId, checkoutDate = null) => {
   // Link payment to bill
   rentPayment.pgBill = initialBill._id;
   await pgRepository.saveDoc(rentPayment);
+
+  // Catch up subsequent billing periods if checkInDate is backdated
+  const tz = "Asia/Kolkata";
+  const today = moment().tz(tz).startOf("day");
+  
+  let lastBill = initialBill;
+  let nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
+
+  while (nextCycleStart.isSameOrBefore(today)) {
+    const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate());
+    
+    const nextBill = await pgRepository.createBill({
+      pgCheckIn: checkIn._id,
+      tenant: booking.tenant._id,
+      pgBuilding: booking.pgBuilding._id,
+      pgRoom: booking.pgRoom._id,
+      pgBed: booking.pgBed._id,
+      month: nextPeriod.month,
+      year: nextPeriod.year,
+      rentStartDate: nextPeriod.rentStartDate,
+      rentEndDate: nextPeriod.rentEndDate,
+      dueDate: nextPeriod.dueDate,
+      baseRent: booking.proposedRent,
+      foodCharges: 0,
+      electricityCharges: 0,
+      otherCharges: 0,
+      expenseCharges: 0,
+      previousBalance: lastBill.totalPayable - lastBill.totalPaid,
+      discountAmount: 0,
+      totalPayable: booking.proposedRent + (lastBill.totalPayable - lastBill.totalPaid),
+      totalPaid: 0,
+      status: "Pending"
+    });
+
+    lastBill = nextBill;
+    nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
+  }
 
   return {
     checkIn,
@@ -304,11 +338,131 @@ const checkoutTenant = async (checkInId, checkOutDate, deductions = [], remarks 
   };
 };
 
+/**
+ * Directly assign a bed to a tenant (without booking proposal)
+ */
+const directAssignBed = async (assignmentData) => {
+  const { tenant, pgBed, rentAmount, securityDepositPaid, checkInDate, expectedCheckOutDate = null, bedAmenities = null } = assignmentData;
+
+  // 1️⃣ Verify Bed availability
+  const bed = await pgRepository.findBedById(pgBed);
+  if (!bed) throw new Error("Target bed not found");
+  if (bed.status !== "Available") throw new Error("Target bed is not available for assignment");
+
+  // 3️⃣ Create active PgCheckIn
+  const checkIn = await pgRepository.createCheckIn({
+    tenant,
+    pgBuilding: bed.pgBuilding._id,
+    pgRoom: bed.pgRoom._id,
+    pgBed: bed._id,
+    checkInDate,
+    expectedCheckOutDate,
+    rentAmount,
+    securityDepositPaid,
+    rentDueDay: new Date(checkInDate).getDate(),
+    status: "Active",
+    addOns: {
+      food: { enabled: false, plan: "None", monthlyCharges: 0 },
+      laundry: { enabled: false, monthlyCharges: 0 }
+    }
+  });
+
+  // 4️⃣ Update Bed status to occupied
+  bed.status = "Occupied";
+  bed.currentTenant = tenant;
+  bed.currentCheckIn = checkIn._id;
+  if (bedAmenities) {
+    bed.bedAmenities = bedAmenities;
+  }
+  await pgRepository.saveDoc(bed);
+
+  // Populate checkIn for the response
+  await checkIn.populate([
+    { path: "tenant", select: "_id fullName phone email" },
+    { path: "pgBuilding" },
+    { path: "pgRoom" },
+    { path: "pgBed" }
+  ]);
+
+  // 5️⃣ Find Building Owner ID
+  const building = await pgRepository.findBuildingById(bed.pgBuilding._id);
+
+  // 6️⃣ Generate initial Pending PgBill for first cycle (no automatic payment logging)
+  const period = calculateRentPeriod(checkInDate, checkInDate);
+  const initialBill = await pgRepository.createBill({
+    pgCheckIn: checkIn._id,
+    tenant,
+    pgBuilding: bed.pgBuilding._id,
+    pgRoom: bed.pgRoom._id,
+    pgBed: bed._id,
+    month: period.month,
+    year: period.year,
+    rentStartDate: period.rentStartDate,
+    rentEndDate: period.rentEndDate,
+    dueDate: period.dueDate,
+    baseRent: rentAmount,
+    foodCharges: 0,
+    electricityCharges: 0,
+    otherCharges: 0,
+    expenseCharges: 0,
+    previousBalance: 0,
+    discountAmount: 0,
+    totalPayable: rentAmount,
+    totalPaid: 0,
+    status: "Pending"
+  });
+
+  // Catch up subsequent billing periods if checkInDate is backdated
+  const tz = "Asia/Kolkata";
+  const today = moment().tz(tz).startOf("day");
+  
+  let lastBill = initialBill;
+  let nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
+
+  while (nextCycleStart.isSameOrBefore(today)) {
+    const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate());
+    
+    const nextBill = await pgRepository.createBill({
+      pgCheckIn: checkIn._id,
+      tenant,
+      pgBuilding: bed.pgBuilding._id,
+      pgRoom: bed.pgRoom._id,
+      pgBed: bed._id,
+      month: nextPeriod.month,
+      year: nextPeriod.year,
+      rentStartDate: nextPeriod.rentStartDate,
+      rentEndDate: nextPeriod.rentEndDate,
+      dueDate: nextPeriod.dueDate,
+      baseRent: rentAmount,
+      foodCharges: 0,
+      electricityCharges: 0,
+      otherCharges: 0,
+      expenseCharges: 0,
+      previousBalance: lastBill.totalPayable - lastBill.totalPaid,
+      discountAmount: 0,
+      totalPayable: rentAmount + (lastBill.totalPayable - lastBill.totalPaid),
+      totalPaid: 0,
+      status: "Pending"
+    });
+
+    lastBill = nextBill;
+    nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
+  }
+
+  return {
+    checkIn,
+    initialBill,
+    bed,
+    building
+  };
+};
+
 export const pgTenancyService = {
   createBookingProposal,
   confirmCheckIn,
   changeRoom,
-  checkoutTenant
+  checkoutTenant,
+  directAssignBed
 };
 
 export default pgTenancyService;

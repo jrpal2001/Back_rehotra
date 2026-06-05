@@ -5,7 +5,7 @@ import pgFoodService from "../services/pgFood.service.js";
 import pgBillingService from "../services/pgBilling.service.js";
 import pgDashboardService from "../services/pgDashboard.service.js";
 import pgToletService from "../services/pgTolet.service.js";
-import { notifyPgComplaintCreated } from "../../services/notification.service.js";
+import { notifyPgComplaintCreated, notifyPgBedAssigned } from "../../services/notification.service.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
@@ -50,13 +50,17 @@ export const getRoomsByBuilding = asyncHandler(async (req, res) => {
 
 export const getRoomsDetailsByBuilding = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
+  const { search, minRent, maxRent, sharing, floor, page, limit } = req.query;
   try {
-    const rooms = await pgSetupService.getRoomsDetailsByBuilding(
+    const result = await pgSetupService.getRoomsDetailsByBuilding(
       buildingId,
       req.user,
-      req.userType
+      req.userType,
+      { search, minRent, maxRent, sharing, floor, page, limit }
     );
-    return res.status(200).json(ApiResponse.success(rooms, "Room details retrieved successfully."));
+    return res.status(200).json(
+      ApiResponse.success(result.rooms, "Room details retrieved successfully.", result.pagination)
+    );
   } catch (err) {
     const status = err.statusCode || 400;
     return res.status(status).json(ApiResponse.error(err.message));
@@ -834,3 +838,97 @@ export const getPgTenants = asyncHandler(async (req, res) => {
     }
   }, "Tenants retrieved successfully."));
 });
+
+export const getBuildingsForBedAssignment = asyncHandler(async (req, res) => {
+  let buildings = [];
+  if (req.userType === "owner") {
+    buildings = await pgRepository.findBuildingsByOwner(req.user._id);
+  } else if (req.userType === "manager") {
+    buildings = await pgRepository.findBuildingsByManager(req.user._id);
+  } else {
+    buildings = await pgRepository.findBuildingsByOwner(req.query.ownerId || req.user._id);
+  }
+  
+  const list = buildings.map(b => ({
+    _id: b._id,
+    name: b.name,
+    buildingCity: b.buildingCity,
+    buildingAddress: b.buildingAddress
+  }));
+  return res.status(200).json(ApiResponse.success(list, "Buildings retrieved successfully for bed assignment."));
+});
+
+export const getEmptyBedsForBedAssignment = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  
+  // Verify ownership/management access
+  let buildingIds = [];
+  if (req.userType === "owner") {
+    const buildings = await pgRepository.findBuildingsByOwner(req.user._id);
+    buildingIds = buildings.map(b => b._id.toString());
+  } else if (req.userType === "manager") {
+    const buildings = await pgRepository.findBuildingsByManager(req.user._id);
+    buildingIds = buildings.map(b => b._id.toString());
+  }
+  
+  if (req.userType !== "admin" && !buildingIds.includes(buildingId.toString())) {
+    return res.status(403).json(ApiResponse.error("Access Denied. You do not own/manage this building."));
+  }
+  
+  const result = await pgToletService.getEmptyBedsGroupedByRoom(req.user, req.userType, buildingId);
+  return res.status(200).json(ApiResponse.success(result, "Empty beds grouped by room retrieved successfully."));
+});
+
+export const directAssignBed = asyncHandler(async (req, res) => {
+  const { tenant, pgBed, rentAmount, securityDepositPaid, checkInDate, expectedCheckOutDate, bedAmenities } = req.body;
+
+  // 1. Fetch bed to verify ownership
+  const bed = await pgRepository.findBedById(pgBed);
+  if (!bed) {
+    return res.status(404).json(ApiResponse.error("Target bed not found."));
+  }
+
+  // 2. Verify ownership/management access
+  let hasAccess = false;
+  if (req.userType === "owner") {
+    hasAccess = bed.pgBuilding.owner.toString() === req.user._id.toString();
+  } else if (req.userType === "manager") {
+    hasAccess = bed.pgBuilding.manager && bed.pgBuilding.manager.toString() === req.user._id.toString();
+  } else if (req.userType === "admin") {
+    hasAccess = true;
+  }
+
+  if (!hasAccess) {
+    return res.status(403).json(ApiResponse.error("Access Denied. You do not own/manage this PG building."));
+  }
+
+  // 3. Call service to execute check-in
+  const result = await pgTenancyService.directAssignBed({
+    tenant,
+    pgBed,
+    rentAmount,
+    securityDepositPaid,
+    checkInDate: new Date(checkInDate),
+    expectedCheckOutDate: expectedCheckOutDate ? new Date(expectedCheckOutDate) : null,
+    bedAmenities
+  });
+
+
+  // 4. Send notification to the tenant
+  try {
+    const tenantDetails = {
+      buildingName: result.building.name,
+      roomNumber: bed.pgRoom?.roomNumber || "N/A",
+      bedCode: bed.bedCode,
+      rentAmount,
+      securityDepositPaid
+    };
+    await notifyPgBedAssigned(tenant, tenantDetails);
+    console.log("✅ Direct Bed assignment notification sent to tenant.");
+  } catch (notifyErr) {
+    console.error("❌ Failed to send push notification to tenant:", notifyErr.message);
+  }
+
+  return res.status(200).json(ApiResponse.success(result, "Bed directly assigned to tenant and initial bill generated successfully."));
+});
+

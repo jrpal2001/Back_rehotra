@@ -36,6 +36,7 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "SETTLEMENT_UNASSIGN_REMINDER": null,
     "SETTLEMENT_PERMISSION_REQUESTED": null,
     "SETTLEMENT_PERMISSION_GRANTED": null,
+    "PG_BED_ASSIGNED": null,
 };
 
 /**
@@ -839,6 +840,27 @@ export async function notifySettlementPermissionGranted(ownerId, managerId, deta
 }
 
 /**
+ * 🛏️ Notify tenant when directly assigned to a bed
+ */
+export async function notifyPgBedAssigned(tenantId, details) {
+    const { buildingName, roomNumber, bedCode, rentAmount, securityDepositPaid } = details;
+
+    const title = `🛏️ Bed Assigned - Welcome to ${buildingName}`;
+    const body = `You have been checked in to Room ${roomNumber}, Bed ${bedCode}.\nRent: ₹${rentAmount} | Deposit: ₹${securityDepositPaid}`;
+
+    const data = {
+        type: "PG_BED_ASSIGNED",
+        buildingName: buildingName || "",
+        roomNumber: roomNumber || "",
+        bedCode: bedCode || "",
+        rentAmount: String(rentAmount || 0),
+        securityDepositPaid: String(securityDepositPaid || 0)
+    };
+
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
  * 📋 Export all notification functions
  */
 export const notificationService = {
@@ -877,7 +899,8 @@ export const notificationService = {
     notifyVisitRequestPending,
     notifyVisitRequestAccepted,
     notifyVisitRequestRejected,
-    notifyPgComplaintCreated
+    notifyPgComplaintCreated,
+    notifyPgBedAssigned
 };
 
 export default notificationService;
