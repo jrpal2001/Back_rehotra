@@ -5,7 +5,7 @@ import pgFoodService from "../services/pgFood.service.js";
 import pgBillingService from "../services/pgBilling.service.js";
 import pgDashboardService from "../services/pgDashboard.service.js";
 import pgToletService from "../services/pgTolet.service.js";
-import { notifyPgComplaintCreated, notifyPgBedAssigned } from "../../services/notification.service.js";
+import { notifyPgComplaintCreated, notifyPgBedAssigned, notifyPgTenancyConditionsUpdated } from "../../services/notification.service.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
@@ -135,6 +135,22 @@ export const updatePgBuilding = asyncHandler(async (req, res) => {
   }
 });
 
+export const getBuildingDetails = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+
+  try {
+    const building = await pgSetupService.getBuildingDetails(
+      buildingId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(building, "PG Building details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
 export const updatePgRoom = asyncHandler(async (req, res) => {
   const { roomId } = req.params;
 
@@ -178,6 +194,52 @@ export const checkoutTenant = asyncHandler(async (req, res) => {
   const { checkInId, checkOutDate, deductions, remarks } = req.body;
   const result = await pgTenancyService.checkoutTenant(checkInId, checkOutDate, deductions || [], remarks || "");
   return res.status(200).json(ApiResponse.success(result, "Checkout and deposit settlement completed."));
+});
+
+export const updateTenancyConditions = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const updatedCheckIn = await pgTenancyService.updateTenancyConditions(
+      checkInId,
+      req.body,
+      req.user,
+      req.userType
+    );
+
+    // Send push notification to the tenant
+    const tenantId = updatedCheckIn.tenant._id || updatedCheckIn.tenant;
+    const buildingName = updatedCheckIn.pgBuilding ? updatedCheckIn.pgBuilding.name : "PG Building";
+    const roomNumber = updatedCheckIn.pgRoom ? updatedCheckIn.pgRoom.roomNumber : "";
+    const bedCode = updatedCheckIn.pgBed ? updatedCheckIn.pgBed.bedCode : "";
+
+    await notifyPgTenancyConditionsUpdated(tenantId, {
+      buildingName,
+      roomNumber,
+      bedCode,
+      rentAmount: updatedCheckIn.pendingUpdates.rentAmount,
+      effectiveDate: updatedCheckIn.pendingUpdates.effectiveDate
+    });
+
+    return res.status(200).json(ApiResponse.success(updatedCheckIn, "Tenancy conditions updated and scheduled successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getTenancyConditions = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const conditions = await pgTenancyService.getTenancyConditions(
+      checkInId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(conditions, "Tenancy conditions retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
 });
 
 export const getBookingsByBuilding = asyncHandler(async (req, res) => {

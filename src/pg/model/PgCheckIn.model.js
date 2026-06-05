@@ -22,6 +22,14 @@ const pgCheckInSchema = new Schema({
       enabled: { type: Boolean, default: false },
       monthlyCharges: { type: Number, default: 0 }
     }
+  },
+  pendingUpdates: {
+    rentAmount: { type: Number, default: null },
+    bedAmenities: [{
+      name: { type: String, required: true },
+      count: { type: Number, default: null }
+    }],
+    effectiveDate: { type: Date, default: null }
   }
 }, { timestamps: true });
 

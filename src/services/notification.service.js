@@ -9,6 +9,7 @@ import { User } from "../models/users/User.model.js";
 import Admin from "../models/admin/Admin.js";
 import Notification from "../firebase/notification.model.js";
 import { NotificationSetting } from "../models/notification.model.js";
+import moment from "moment-timezone";
 
 /**
  * 🔧 Map notification types to setting keys
@@ -37,6 +38,7 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "SETTLEMENT_PERMISSION_REQUESTED": null,
     "SETTLEMENT_PERMISSION_GRANTED": null,
     "PG_BED_ASSIGNED": null,
+    "PG_TENANCY_CONDITIONS_UPDATED": null,
 };
 
 /**
@@ -861,6 +863,28 @@ export async function notifyPgBedAssigned(tenantId, details) {
 }
 
 /**
+ * 📢 Notify tenant when tenancy conditions (rent/amenities) are updated for the next cycle
+ */
+export async function notifyPgTenancyConditionsUpdated(tenantId, details) {
+    const { buildingName, roomNumber, bedCode, rentAmount, effectiveDate } = details;
+
+    const formattedDate = moment(effectiveDate).format("DD-MM-YYYY");
+    const title = `📢 Tenancy Conditions Updated`;
+    const body = `Your PG tenancy conditions have been updated. The changes will apply starting from ${formattedDate}.\nNew Monthly Rent: ₹${rentAmount}`;
+
+    const data = {
+        type: "PG_TENANCY_CONDITIONS_UPDATED",
+        buildingName: buildingName || "",
+        roomNumber: roomNumber || "",
+        bedCode: bedCode || "",
+        rentAmount: String(rentAmount || 0),
+        effectiveDate: String(effectiveDate || "")
+    };
+
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
  * 📋 Export all notification functions
  */
 export const notificationService = {
@@ -900,7 +924,8 @@ export const notificationService = {
     notifyVisitRequestAccepted,
     notifyVisitRequestRejected,
     notifyPgComplaintCreated,
-    notifyPgBedAssigned
+    notifyPgBedAssigned,
+    notifyPgTenancyConditionsUpdated
 };
 
 export default notificationService;

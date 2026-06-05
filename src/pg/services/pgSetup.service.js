@@ -916,6 +916,35 @@ const getBedDetails = async (bedId, user, userType) => {
   };
 };
 
+const getBuildingDetails = async (buildingId, user, userType) => {
+  // 1️⃣ Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+    const err = new Error("Invalid Building ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 2️⃣ Find the building
+  const building = await pgRepository.findBuildingById(buildingId);
+  if (!building) {
+    const err = new Error("PG Building not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // 3️⃣ Verify Owner or Manager authorization
+  const isOwnerOfBuilding = userType === "owner" && building.owner.toString() === user._id.toString();
+  const isManagerOfBuilding = userType === "manager" && building.manager && building.manager.toString() === user._id.toString();
+  if (userType !== "admin" && !isOwnerOfBuilding && !isManagerOfBuilding) {
+    const err = new Error("You are not authorized to view details for this building.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  await building.populate("totalRooms totalBeds");
+  return building;
+};
+
 export const pgSetupService = {
   onboardBuilding,
   onboardRoom,
@@ -927,7 +956,8 @@ export const pgSetupService = {
   getRoomsDetailsByBuilding,
   getBuildingFloors,
   getRoomDetails,
-  getBedDetails
+  getBedDetails,
+  getBuildingDetails
 };
 
 export default pgSetupService;

@@ -46,6 +46,26 @@ const generateCycleBills = async () => {
         // 4️⃣ Compute next cycle dates
         const period = calculateRentPeriod(checkIn.checkInDate, nextCycleStart.toDate());
 
+        // Apply scheduled updates if due for this next cycle
+        if (checkIn.pendingUpdates && checkIn.pendingUpdates.effectiveDate) {
+          const effectiveDate = moment(checkIn.pendingUpdates.effectiveDate).tz(tz).startOf("day");
+          if (nextCycleStart.isSameOrAfter(effectiveDate)) {
+            if (checkIn.pendingUpdates.rentAmount !== undefined && checkIn.pendingUpdates.rentAmount !== null) {
+              checkIn.rentAmount = checkIn.pendingUpdates.rentAmount;
+            }
+            if (checkIn.pendingUpdates.bedAmenities && checkIn.pendingUpdates.bedAmenities.length > 0) {
+              const bedId = checkIn.pgBed._id || checkIn.pgBed;
+              const bed = await pgRepository.findBedById(bedId);
+              if (bed) {
+                bed.bedAmenities = checkIn.pendingUpdates.bedAmenities;
+                await pgRepository.saveDoc(bed);
+              }
+            }
+            checkIn.pendingUpdates = null;
+            await pgRepository.saveDoc(checkIn);
+          }
+        }
+
         // 5️⃣ Base Rent and Add-ons
         const baseRent = checkIn.rentAmount;
         let foodCharges = 0;

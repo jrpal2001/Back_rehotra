@@ -119,6 +119,43 @@ graph TD
 *   **Expected Response**: `201 Created` returning the created building details.
 *   *Prerequisite*: Save the returned building `_id` as `buildingId`.
 
+### 1.1 Get Building Details (Before Update)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/building/{{buildingId}}`
+*   **Description**: Fetches the complete details of a specific PG building, including computed total rooms and beds, before performing any updates.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+        "success": true,
+        "message": "PG Building details retrieved successfully.",
+        "data": {
+            "_id": "6a1e977431ce07c843fd8199",
+            "name": "Greenwood Boys PG",
+            "description": "Premium boys PG with Wi-Fi and 3 meals daily",
+            "buildingAddress": "123 Tech Park Road",
+            "buildingCity": "Bengaluru",
+            "buildingState": "Karnataka",
+            "buildingPinCode": "560103",
+            "totalRooms": 12,
+            "totalBeds": 36
+        }
+    }
+    ```
+
+### 1.2 Update PG Building
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/building/{{buildingId}}`
+*   **Description**: Updates building fields. Multipart/form-data or JSON parameters are identical to the onboard endpoint options.
+*   **Body (JSON)**:
+    ```json
+    {
+      "name": "Greenwood Premium Boys PG"
+    }
+    ```
+*   **Expected Response**: `200 OK` with the updated PG building object.
+
 ### 2. Onboard Room
 *   **Role**: Owner / Manager
 *   **Method**: `POST`
@@ -190,6 +227,49 @@ graph TD
       }
     }
     ```
+
+### 2c. Get Room Details (Before Update)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/room/{{roomId}}`
+*   **Description**: Retrieves the complete details of a specific PG room (including its beds, current active tenants, and past tenants) before performing any updates.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Room details retrieved successfully.",
+      "data": {
+        "room": {
+          "roomId": "6a1e97be31ce07c843fd81a1",
+          "roomNumber": "101",
+          "floorNo": 1,
+          "roomType": "AC",
+          "bathroomType": "Attached",
+          "sharingCapacity": 3,
+          "baseRentPerBed": 8500,
+          "securityDepositPerBed": 10000,
+          "roomAmenities": [{"name": "AC", "count": 1}],
+          "roomImages": []
+        },
+        "beds": [...],
+        "activeTenants": [...],
+        "lastTenants": [...]
+      }
+    }
+    ```
+
+### 2d. Update PG Room
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/room/{{roomId}}`
+*   **Description**: Updates room fields (e.g. rent, sharing, amenities, images). Multipart/form-data or JSON parameters are identical to the onboard room options.
+*   **Body (JSON)**:
+    ```json
+    {
+      "baseRentPerBed": 9000
+    }
+    ```
+*   **Expected Response**: `200 OK` with the updated PG room object.
 
 ### 3. Save Menu Template
 *   **Role**: Owner / Manager
@@ -463,6 +543,63 @@ graph TD
     }
     ```
 *   **Expected Response**: `200 OK` returning the completed checkout document. Refund amount will equal `securityDepositPaid - 1000`. The bed status reverts to `"Available"`.
+
+### 15b. Get Tenancy Conditions (Before Update)
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/conditions`
+*   **Description**: Retrieves the current rent, current bed amenities, and any already-scheduled updates (`pendingUpdates`) for an active check-in before performing an update.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Tenancy conditions retrieved successfully.",
+      "data": {
+        "checkInId": "6a21bbae1a5f6e4b7b1192fc",
+        "rentAmount": 8500,
+        "bedAmenities": [
+          { "name": "Wi-Fi" }
+        ],
+        "pendingUpdates": null
+      }
+    }
+    ```
+
+### 15c. Update Tenancy Conditions (Schedule for Next Cycle)
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/conditions`
+*   **Description**: Updates the rent and amenities of a check-in. The changes are saved as pending updates and are automatically applied from the start date of the next billing cycle (the day after the current bill ends). A push notification is sent to the tenant.
+*   **Body (JSON)**:
+    ```json
+    {
+      "rentAmount": 9500,
+      "bedAmenities": [
+        { "name": "Wi-Fi" },
+        { "name": "TV", "count": 1 }
+      ]
+    }
+    ```
+*   **Expected Response**: `200 OK` returning the check-in document with `pendingUpdates` schedule.
+    ```json
+    {
+      "success": true,
+      "message": "Tenancy conditions updated and scheduled successfully.",
+      "data": {
+        "_id": "6a21bbae1a5f6e4b7b1192fc",
+        "tenant": "6a17f753a2042157214cd6e3",
+        "rentAmount": 8500,
+        "pendingUpdates": {
+          "rentAmount": 9500,
+          "bedAmenities": [
+            { "name": "Wi-Fi" },
+            { "name": "TV", "count": 1 }
+          ],
+          "effectiveDate": "2026-07-12T00:00:00.000Z"
+        }
+      }
+    }
+    ```
 
 ---
 

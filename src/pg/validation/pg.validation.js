@@ -442,4 +442,13 @@ export const directAssignBedSchema = Joi.object({
   bedAmenities: Joi.array().items(amenitySchema).optional()
 });
 
+export const updateTenancyConditionsSchema = Joi.object({
+  rentAmount: Joi.number().min(0).optional().messages({
+    "number.min": "Rent amount cannot be negative."
+  }),
+  bedAmenities: Joi.array().items(amenitySchema).optional()
+}).or("rentAmount", "bedAmenities").messages({
+  "object.missing": "At least one of rentAmount or bedAmenities must be provided."
+});
+
 

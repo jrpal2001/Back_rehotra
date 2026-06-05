@@ -28,9 +28,12 @@ import {
   changeRoom,
   checkoutTenant,
   directAssignBed,
+  updateTenancyConditions,
+  getTenancyConditions,
   getBookingsByBuilding,
   getActiveCheckInsByBuilding,
   updatePgBuilding,
+  getBuildingDetails,
   updatePgRoom,
   createOrUpdateMenuTemplate,
   getMenuTemplate,
@@ -87,6 +90,7 @@ import {
   changeRoomSchema,
   checkoutTenantSchema,
   directAssignBedSchema,
+  updateTenancyConditionsSchema,
   menuTemplateSchema,
   mealOptOutSchema,
   menuOverrideSchema,
@@ -108,8 +112,10 @@ router.use(verifyJWT);
 // ==========================================
 router.post("/building/onboard", isOwner, upload.any(), uploadManagerDocsToS3, processPgBuildingUploads, validate(onboardBuildingSchema), onboardBuilding);
 router.patch("/building/:buildingId", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgBuildingUploads, validate(updatePgBuildingSchema), updatePgBuilding);
+router.get("/building/:buildingId", isOwnerOrManager, getBuildingDetails);
 router.post("/room/onboard", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgRoomUploads, validate(onboardRoomSchema), onboardRoom);
 router.patch("/room/:roomId", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgRoomUploads, validate(updateRoomSchema), updatePgRoom);
+router.get("/room/:roomId", isOwnerOrManager, getRoomDetails);
 router.get("/buildings", getBuildings);
 router.get("/dashboard", isOwnerOrManager, getPgDashboard);
 router.get("/dashboard/beds/rents/total", isOwnerOrManager, getPgDashboardTotalRents);
@@ -150,12 +156,14 @@ router.get("/tolet/tenant/rooms/:roomId/beds", isTenant, getTenantOnlineBeds);
 // ==========================================
 // 📅 Tenancy & Booking Routes
 // ==========================================
-router.post("/booking/propose", isOwnerOrManager, validate(createBookingProposalSchema), createBookingProposal);
-router.post("/booking/:bookingId/confirm", isOwnerOrManager, validate(confirmCheckInSchema), confirmCheckIn);
+// router.post("/booking/propose", isOwnerOrManager, validate(createBookingProposalSchema), createBookingProposal);
+// router.post("/booking/:bookingId/confirm", isOwnerOrManager, validate(confirmCheckInSchema), confirmCheckIn);
 router.post("/booking/direct-assign", isOwnerOrManager, validate(directAssignBedSchema), directAssignBed);
 router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), changeRoom);
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
-router.get("/building/:buildingId/bookings", isOwnerOrManager, getBookingsByBuilding);
+router.patch("/booking/:checkInId/conditions", isOwnerOrManager, validate(updateTenancyConditionsSchema), updateTenancyConditions);
+router.get("/booking/:checkInId/conditions", isOwnerOrManager, getTenancyConditions);
+// router.get("/building/:buildingId/bookings", isOwnerOrManager, getBookingsByBuilding);
 router.get("/building/:buildingId/active-tenants", isOwnerOrManager, getActiveCheckInsByBuilding);
 router.get("/tenants", isOwnerOrManagerOrAdmin, getPgTenants);
 router.get("/assign-bed/buildings", isOwnerOrManager, getBuildingsForBedAssignment);

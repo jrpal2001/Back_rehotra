@@ -457,12 +457,129 @@ const directAssignBed = async (assignmentData) => {
   };
 };
 
+/**
+ * Update tenancy conditions (rent, bed amenities) scheduled to apply starting from next cycle
+ */
+const updateTenancyConditions = async (checkInId, updateData, user, userType) => {
+  const { rentAmount, bedAmenities } = updateData;
+
+  // 1️⃣ Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 2️⃣ Find the check-in
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Active PG check-in not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+  if (checkIn.status !== "Active") {
+    const err = new Error("Check-in is not active.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 3️⃣ Verify authorization (Only building owner/manager/admin)
+  const building = checkIn.pgBuilding;
+  if (!building) {
+    const err = new Error("PG Building details not found for this check-in.");
+    err.statusCode = 404;
+    throw err;
+  }
+  const isOwnerOfBuilding = userType === "owner" && building.owner.toString() === user._id.toString();
+  const isManagerOfBuilding = userType === "manager" && building.manager && building.manager.toString() === user._id.toString();
+  if (userType !== "admin" && !isOwnerOfBuilding && !isManagerOfBuilding) {
+    const err = new Error("You are not authorized to update conditions for this tenancy.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // 4️⃣ Find the latest generated bill to determine the current rent cycle
+  const bills = await pgRepository.findBillsByCheckIn(checkIn._id);
+  let nextCycleStart;
+  const tz = "Asia/Kolkata";
+  
+  if (bills.length === 0) {
+    const period = calculateRentPeriod(checkIn.checkInDate, checkIn.checkInDate);
+    nextCycleStart = moment(period.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
+  } else {
+    const latestBill = bills[0]; // Ordered by rentStartDate desc
+    nextCycleStart = moment(latestBill.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
+  }
+
+  // 5️⃣ Store pending updates
+  const currentPending = checkIn.pendingUpdates || {};
+  checkIn.pendingUpdates = {
+    rentAmount: rentAmount !== undefined ? rentAmount : (currentPending.rentAmount !== undefined && currentPending.rentAmount !== null ? currentPending.rentAmount : checkIn.rentAmount),
+    bedAmenities: bedAmenities !== undefined ? bedAmenities : (currentPending.bedAmenities !== undefined && currentPending.bedAmenities !== null ? currentPending.bedAmenities : (checkIn.pgBed ? checkIn.pgBed.bedAmenities : [])),
+    effectiveDate: nextCycleStart
+  };
+
+  await pgRepository.saveDoc(checkIn);
+
+  return checkIn;
+};
+
+/**
+ * Fetch current tenancy conditions (rent, bed amenities, pendingUpdates) by checkInId
+ */
+const getTenancyConditions = async (checkInId, user, userType) => {
+  // 1️⃣ Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 2️⃣ Find the check-in
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Active PG check-in not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+  if (checkIn.status !== "Active") {
+    const err = new Error("Check-in is not active.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 3️⃣ Verify authorization (Only building owner/manager/admin)
+  const building = checkIn.pgBuilding;
+  if (!building) {
+    const err = new Error("PG Building details not found for this check-in.");
+    err.statusCode = 404;
+    throw err;
+  }
+  const isOwnerOfBuilding = userType === "owner" && building.owner.toString() === user._id.toString();
+  const isManagerOfBuilding = userType === "manager" && building.manager && building.manager.toString() === user._id.toString();
+  if (userType !== "admin" && !isOwnerOfBuilding && !isManagerOfBuilding) {
+    const err = new Error("You are not authorized to view conditions for this tenancy.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // 4️⃣ Return formatted tenancy conditions
+  return {
+    checkInId: checkIn._id,
+    rentAmount: checkIn.rentAmount,
+    bedAmenities: checkIn.pgBed ? checkIn.pgBed.bedAmenities || [] : [],
+    pendingUpdates: checkIn.pendingUpdates || null
+  };
+};
+
 export const pgTenancyService = {
   createBookingProposal,
   confirmCheckIn,
   changeRoom,
   checkoutTenant,
-  directAssignBed
+  directAssignBed,
+  updateTenancyConditions,
+  getTenancyConditions
 };
 
 export default pgTenancyService;
