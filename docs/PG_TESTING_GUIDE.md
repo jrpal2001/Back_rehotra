@@ -443,15 +443,40 @@ graph TD
 *   **Body (JSON)**:
     ```json
     {
-      "pgBuilding": "{{buildingId}}",
-      "pgRoom": "{{roomId}}",
-      "pgBed": "{{bedId}}",
+      "pgCheckIn": "{{checkInId}}",
       "expenseType": "AC Remote Replacement",
       "amount": 450,
       "description": "Tenant lost the AC remote controller."
     }
     ```
-*   **Expected Response**: `201 Created`. Since there is an active check-in at `bedId`, this expense is automatically marked `Paid` and appended to the current cycle's pending bill under `expenseCharges`.
+*   **Expected Response**: `201 Created`. Since there is an active check-in at `checkInId`, the building, room, and bed are automatically pulled from it. The expense is added to the current billing cycle (or the next cycle if the current cycle is already paid). The expense `status` remains `"Unpaid"` initially.
+
+### 9b. Get Check-In Unpaid Expenses
+*   **Role**: Tenant (own tenancy) or Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/expenses`
+*   **Expected Response**: `200 OK` returning unpaid expenses logged for the current and next calendar months.
+    ```json
+    {
+      "success": true,
+      "message": "Expenses retrieved successfully.",
+      "data": [
+        {
+          "_id": "6a21bbae1a5f6e4b7b1192fc",
+          "pgCheckIn": "{{checkInId}}",
+          "pgBuilding": "{{buildingId}}",
+          "pgRoom": "{{roomId}}",
+          "pgBed": "{{bedId}}",
+          "pgBill": "{{billId}}",
+          "expenseType": "AC Remote Replacement",
+          "amount": 450,
+          "description": "Tenant lost the AC remote controller.",
+          "status": "Unpaid",
+          "dateLogged": "2026-06-05T08:35:59.000Z"
+        }
+      ]
+    }
+    ```
 
 ### 10. Get Tenant Bills
 *   **Role**: Tenant
@@ -475,7 +500,7 @@ graph TD
       "transactionId": "TXN987654321"
     }
     ```
-*   **Expected Response**: `201 Created` returning the saved `PgPayment` containing a unique generated receipt code (e.g. `RNT-XXXXXXXX`). The bill status changes to `Paid`.
+*   **Expected Response**: `201 Created` returning the saved `PgPayment` containing a unique generated receipt code (e.g. `RNT-XXXXXXXX`). The bill status changes to `Paid`, and any expenses linked to this bill (`pgBill`) automatically have their status updated to `"Paid"`.
 
 ---
 
@@ -488,12 +513,13 @@ graph TD
 *   **Body (JSON)**:
     ```json
     {
+      "checkInId": "{{checkInId}}",
       "startDate": "2026-06-20",
       "endDate": "2026-06-25",
       "reason": "Traveling home for holidays"
     }
     ```
-*   **Expected Response**: `201 Created` returning the pending leave request.
+*   **Expected Response**: `201 Created` returning the pending leave request. A Firebase push notification is also dispatched to the building's Owner and Manager (if mapped).
 *   *Prerequisite*: Save the leave request `_id` as `leaveRequestId`.
 
 ### 13. Approve Leave Request (with Discount)
@@ -503,10 +529,55 @@ graph TD
 *   **Body (JSON)**:
     ```json
     {
-      "discountAmount": 1000 // Credit to be applied to the next billing invoice
+      "leaveDiscountAmount": 1000 // Credit to be applied to the next billing invoice
     }
     ```
 *   **Expected Response**: `200 OK` confirming the approval. The system automatically upserts daily `PgAttendance` records for June 20th–25th marking the tenant as `Absent` and turning off meal indicators.
+
+### 13b. Get Leave Requests List (Filter by Status)
+*   **Role**: Tenant (own requests) or Owner / Manager / Admin
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/leave-requests`
+*   **Query Parameters**:
+    *   `status` (optional): Filter requests by status. Case-insensitive, supports slight typos:
+        *   `pending` or `painding` maps to `Pending`
+        *   `approved` or `aprove` maps to `Approved`
+        *   `rejected` or `reject` maps to `Rejected`
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Leave requests retrieved successfully.",
+      "data": [
+        {
+          "_id": "6a21bbae1a5f6e4b7b1192fc",
+          "tenant": {
+            "_id": "6a17f753a2042157214cd6e3",
+            "fullName": "John Doe",
+            "phone": "9876543210",
+            "email": "john.doe@example.com"
+          },
+          "pgCheckIn": "6a21bbae1a5f6e4b7b1192fc",
+          "pgBuilding": "6a21bbae1a5f6e4b7b1192fd",
+          "pgRoom": "6a21bbae1a5f6e4b7b1192fe",
+          "pgBed": "6a21bbae1a5f6e4b7b1192ff",
+          "startDate": "2026-06-20T00:00:00.000Z",
+          "endDate": "2026-06-25T00:00:00.000Z",
+          "reason": "Traveling home for holidays",
+          "status": "Approved",
+          "leaveDiscountAmount": 1000,
+          "leaveDiscountApplied": false,
+          "approvedBy": {
+            "_id": "6a17f753a2042157214cd6e2",
+            "fullName": "Jane Owner",
+            "role": "owner"
+          },
+          "createdAt": "2026-06-05T07:00:00.000Z",
+          "updatedAt": "2026-06-05T07:10:00.000Z"
+        }
+      ]
+    }
+    ```
 
 ---
 

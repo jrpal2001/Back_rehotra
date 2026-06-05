@@ -5,12 +5,13 @@ import pgFoodService from "../services/pgFood.service.js";
 import pgBillingService from "../services/pgBilling.service.js";
 import pgDashboardService from "../services/pgDashboard.service.js";
 import pgToletService from "../services/pgTolet.service.js";
-import { notifyPgComplaintCreated, notifyPgBedAssigned, notifyPgTenancyConditionsUpdated } from "../../services/notification.service.js";
+import { notifyPgComplaintCreated, notifyPgBedAssigned, notifyPgTenancyConditionsUpdated, notifyPgLeaveRequestCreated } from "../../services/notification.service.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import moment from "moment-timezone";
 import mongoose from "mongoose";
+import PgExpense from "../model/PgExpense.model.js";
 
 // ==========================================
 // 🏢 PG Building & Room Controllers
@@ -242,6 +243,23 @@ export const getTenancyConditions = asyncHandler(async (req, res) => {
   }
 });
 
+export const getLeaveRequests = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  const { status } = req.query;
+  try {
+    const leaves = await pgTenancyService.getLeaveRequests(
+      checkInId,
+      status,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(leaves, "Leave requests retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
 export const getBookingsByBuilding = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
   const bookings = await pgRepository.findBookingsByBuilding(buildingId);
@@ -356,6 +374,11 @@ export const logPayment = asyncHandler(async (req, res) => {
     bill.totalPaid += amount;
     if (bill.totalPaid >= bill.totalPayable) {
       bill.status = "Paid";
+      // Mark all expenses linked to this bill as Paid
+      await PgExpense.updateMany(
+        { pgBill: bill._id },
+        { $set: { status: "Paid" } }
+      );
     } else {
       bill.status = "Partially Paid";
     }
@@ -400,14 +423,21 @@ export const getMyPayments = asyncHandler(async (req, res) => {
 // ==========================================
 
 export const createLeaveRequest = asyncHandler(async (req, res) => {
-  const { startDate, endDate, reason } = req.body;
-  const checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
-  if (!checkIn) throw new Error("No active PG check-in agreement found for tenant");
+  const { startDate, endDate, reason, checkInId } = req.body;
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn || checkIn.status !== "Active") {
+    throw new Error("Active PG check-in agreement not found for the provided checkInId");
+  }
+
+  // Verify that the check-in belongs to the tenant making the request
+  if (checkIn.tenant._id.toString() !== req.user._id.toString()) {
+    throw new Error("You are not authorized to create a leave request for this check-in");
+  }
 
   const start = new Date(startDate);
   const end = new Date(endDate);
 
-  const overlap = await pgRepository.findLeavesOverlap(req.user._id, start, end);
+  const overlap = await pgRepository.findLeavesOverlap(req.user._id, checkInId, start, end);
   if (overlap) throw new Error("Leave request dates overlap with an existing approved or pending leave");
 
   const leaveRequest = await pgRepository.createLeaveRequest({
@@ -422,21 +452,57 @@ export const createLeaveRequest = asyncHandler(async (req, res) => {
     status: "Pending"
   });
 
+  // Send Firebase push notifications to owner and manager
+  const building = checkIn.pgBuilding;
+  if (building) {
+    const ownerId = building.owner;
+    const managerId = building.manager;
+
+    const details = {
+      tenantName: req.user.fullName || checkIn.tenant?.fullName || "A Tenant",
+      buildingName: building.name,
+      roomNumber: checkIn.pgRoom?.roomNumber || "N/A",
+      bedCode: checkIn.pgBed?.bedCode || "N/A",
+      startDate: start,
+      endDate: end,
+      reason: reason || ""
+    };
+
+    try {
+      await notifyPgLeaveRequestCreated(ownerId, managerId, details);
+      console.log("✅ Leave request Firebase notification sent to owner/manager successfully.");
+    } catch (notifErr) {
+      console.error("❌ Failed to send Firebase notification for PG leave request:", notifErr.message);
+    }
+  }
+
   return res.status(201).json(ApiResponse.success(leaveRequest, "Leave request submitted successfully."));
 });
 
 export const approveLeaveRequest = asyncHandler(async (req, res) => {
   const { leaveRequestId } = req.params;
-  const { discountAmount } = req.body;
+  const { action, leaveDiscountAmount, rejectionReason } = req.body;
 
   const leaveRequest = await pgRepository.findLeaveRequestById(leaveRequestId);
   if (!leaveRequest) throw new Error("Leave request not found");
   if (leaveRequest.status !== "Pending") throw new Error(`Leave request is already ${leaveRequest.status}`);
 
+  // ── REJECT ──
+  if (action === "reject") {
+    leaveRequest.status = "Rejected";
+    leaveRequest.rejectedBy = req.user._id;
+    leaveRequest.rejectedAt = new Date();
+    leaveRequest.rejectionReason = rejectionReason || null;
+
+    await pgRepository.saveDoc(leaveRequest);
+    return res.status(200).json(ApiResponse.success(leaveRequest, "Leave request rejected."));
+  }
+
+  // ── APPROVE ──
   leaveRequest.status = "Approved";
   leaveRequest.approvedBy = req.user._id;
   leaveRequest.approvedAt = new Date();
-  leaveRequest.discountAmount = discountAmount || 0;
+  leaveRequest.leaveDiscountAmount = leaveDiscountAmount || 0;
 
   await pgRepository.saveDoc(leaveRequest);
 
@@ -471,9 +537,57 @@ export const approveLeaveRequest = asyncHandler(async (req, res) => {
 // ==========================================
 
 export const createExpense = asyncHandler(async (req, res) => {
-  const expense = await pgRepository.createExpense(req.body);
+  const { pgCheckIn, expenseType, amount, description } = req.body;
+
+  const checkIn = await pgRepository.findCheckInById(pgCheckIn);
+  if (!checkIn) {
+    return res.status(404).json(ApiResponse.error("Check-in record not found."));
+  }
+
+  const expense = await pgRepository.createExpense({
+    pgCheckIn,
+    pgBuilding: checkIn.pgBuilding._id || checkIn.pgBuilding,
+    pgRoom: checkIn.pgRoom._id || checkIn.pgRoom,
+    pgBed: checkIn.pgBed._id || checkIn.pgBed,
+    expenseType,
+    amount,
+    description,
+    status: "Unpaid"
+  });
+
   await pgBillingService.integrateNewExpense(expense._id);
-  return res.status(201).json(ApiResponse.success(expense, "Expense logged and integrated into active bill."));
+
+  const updatedExpense = await pgRepository.findExpenseById(expense._id);
+
+  return res.status(201).json(ApiResponse.success(updatedExpense, "Expense logged and integrated into bill."));
+});
+
+export const getCheckInExpenses = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    return res.status(404).json(ApiResponse.error("Check-in record not found."));
+  }
+
+  // Access control check: Tenant can only view their own expenses
+  if (req.userType === "Tenant" && checkIn.tenant._id.toString() !== req.user._id.toString()) {
+    return res.status(403).json(ApiResponse.error("Unauthorized to access expenses for this check-in."));
+  }
+
+  const tz = "Asia/Kolkata";
+  const startOfCurrentMonth = moment().tz(tz).startOf("month").toDate();
+  const endOfNextMonth = moment().tz(tz).add(1, "month").endOf("month").toDate();
+
+  const query = {
+    pgCheckIn: checkInId,
+    status: "Unpaid",
+    dateLogged: { $gte: startOfCurrentMonth, $lte: endOfNextMonth }
+  };
+
+  const expenses = await PgExpense.find(query).sort({ dateLogged: -1 });
+
+  return res.status(200).json(ApiResponse.success(expenses, "Expenses retrieved successfully."));
 });
 
 export const createComplaint = asyncHandler(async (req, res) => {
@@ -632,7 +746,7 @@ export const deletePgRoom = asyncHandler(async (req, res) => {
   if (!building) {
     return res.status(404).json(ApiResponse.error("Building details not found for this room."));
   }
-  
+
   const isOwnerOfBuilding = req.userType === "owner" && building.owner.toString() === req.user._id.toString();
   const isManagerOfBuilding = req.userType === "manager" && building.manager && building.manager.toString() === req.user._id.toString();
   if (!isOwnerOfBuilding && !isManagerOfBuilding) {
@@ -842,7 +956,7 @@ export const getPgTenants = asyncHandler(async (req, res) => {
         directQueryConditions.push({ owner: ownerId });
       }
     }
-    
+
     const directTenantIds = await Tenant.find({ $or: directQueryConditions }).distinct("_id");
     directTenantIds.forEach(id => tenantIdsSet.add(id.toString()));
   }
@@ -910,7 +1024,7 @@ export const getBuildingsForBedAssignment = asyncHandler(async (req, res) => {
   } else {
     buildings = await pgRepository.findBuildingsByOwner(req.query.ownerId || req.user._id);
   }
-  
+
   const list = buildings.map(b => ({
     _id: b._id,
     name: b.name,
@@ -922,7 +1036,7 @@ export const getBuildingsForBedAssignment = asyncHandler(async (req, res) => {
 
 export const getEmptyBedsForBedAssignment = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
-  
+
   // Verify ownership/management access
   let buildingIds = [];
   if (req.userType === "owner") {
@@ -932,11 +1046,11 @@ export const getEmptyBedsForBedAssignment = asyncHandler(async (req, res) => {
     const buildings = await pgRepository.findBuildingsByManager(req.user._id);
     buildingIds = buildings.map(b => b._id.toString());
   }
-  
+
   if (req.userType !== "admin" && !buildingIds.includes(buildingId.toString())) {
     return res.status(403).json(ApiResponse.error("Access Denied. You do not own/manage this building."));
   }
-  
+
   const result = await pgToletService.getEmptyBedsGroupedByRoom(req.user, req.userType, buildingId);
   return res.status(200).json(ApiResponse.success(result, "Empty beds grouped by room retrieved successfully."));
 });

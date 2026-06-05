@@ -39,6 +39,7 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "SETTLEMENT_PERMISSION_GRANTED": null,
     "PG_BED_ASSIGNED": null,
     "PG_TENANCY_CONDITIONS_UPDATED": null,
+    "PG_LEAVE_REQUEST_CREATED": null,
 };
 
 /**
@@ -501,6 +502,39 @@ export async function notifyPgComplaintCreated(ownerId, managerId, details) {
 
 
 /**
+ * 🌴 Notify owner/manager when a tenant submits a leave request
+ */
+export async function notifyPgLeaveRequestCreated(ownerId, managerId, details) {
+    const { tenantName, buildingName, roomNumber, bedCode, startDate, endDate, reason } = details;
+
+    const title = `🌴 PG Leave Request: ${tenantName}`;
+
+    let body = `🏢 ${buildingName || 'PG'}`;
+    if (roomNumber) body += ` | Room ${roomNumber}`;
+    if (bedCode) body += ` | Bed ${bedCode}`;
+    
+    const formattedStart = moment(startDate).tz("Asia/Kolkata").format("DD MMM YYYY");
+    const formattedEnd = moment(endDate).tz("Asia/Kolkata").format("DD MMM YYYY");
+    body += `\n📅 Leave: ${formattedStart} to ${formattedEnd}`;
+    if (reason) body += `\n📝 Reason: ${reason}`;
+
+    const data = {
+        type: "PG_LEAVE_REQUEST_CREATED",
+        tenantName: tenantName || "",
+        buildingName: buildingName || "",
+        roomNumber: roomNumber || "",
+        bedCode: bedCode || "",
+        startDate: startDate ? new Date(startDate).toISOString() : "",
+        endDate: endDate ? new Date(endDate).toISOString() : "",
+        reason: reason || ""
+    };
+
+    const userIds = [ownerId, managerId].filter(Boolean);
+    return sendNotificationToUsers(userIds, title, body, data);
+}
+
+
+/**
  * 🏠 Notify owner/manager when new tenant is added to a flat
  * No setting key - always sends
  */
@@ -925,7 +959,8 @@ export const notificationService = {
     notifyVisitRequestRejected,
     notifyPgComplaintCreated,
     notifyPgBedAssigned,
-    notifyPgTenancyConditionsUpdated
+    notifyPgTenancyConditionsUpdated,
+    notifyPgLeaveRequestCreated
 };
 
 export default notificationService;

@@ -841,7 +841,7 @@ const getBedDetails = async (bedId, user, userType) => {
   let currentTenant = null;
   if (bed.status === "Occupied" && bed.currentCheckIn) {
     const checkIn = await PgCheckIn.findById(bed.currentCheckIn)
-      .populate("tenant", "_id fullName phone email rehotraID");
+      .populate("tenant", "-securityDeposit -parking -conditions -rentHistory -FcmTokens -token -owner -manager -building -flat -rentIncreaseHistory -refreshTokens");
     if (checkIn) {
       currentTenant = {
         checkInId: checkIn._id,
@@ -849,6 +849,7 @@ const getBedDetails = async (bedId, user, userType) => {
         tenantName: checkIn.tenant ? checkIn.tenant.fullName : "Unknown",
         phone: checkIn.tenant ? checkIn.tenant.phone : "Unknown",
         email: checkIn.tenant ? checkIn.tenant.email : "",
+        tenant: checkIn.tenant || null, // Full tenant details
         moveInDate: checkIn.checkInDate,
         expectedCheckOutDate: checkIn.expectedCheckOutDate,
         rentAmount: checkIn.rentAmount,

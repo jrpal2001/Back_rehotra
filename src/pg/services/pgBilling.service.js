@@ -33,7 +33,7 @@ const generateCycleBills = async () => {
 
       // 3️⃣ Verify if today is between 3 to 5 days before the next cycle start date
       const daysRemaining = nextCycleStart.diff(today, "days");
-      
+
       if (daysRemaining <= 5 && daysRemaining >= 0) {
         // Check if we have already generated a bill for this next cycle to avoid duplicates
         const alreadyExists = await PgBill.findOne({
@@ -87,15 +87,11 @@ const generateCycleBills = async () => {
         const approvedLeaves = await pgRepository.findApprovedUnappliedLeaves(checkIn._id);
         let discountAmount = 0;
         approvedLeaves.forEach((leave) => {
-          discountAmount += leave.discountAmount || 0;
+          discountAmount += leave.leaveDiscountAmount || 0;
         });
 
-        // 8️⃣ Fetch Unpaid Expenses logged during the previous cycle to append
-        const unpaidExpenses = await pgRepository.findUnpaidExpensesForBedRoomBuilding({
-          pgBuilding: checkIn.pgBuilding._id,
-          pgRoom: checkIn.pgRoom._id,
-          pgBed: checkIn.pgBed._id
-        });
+        // 8️⃣ Fetch Unpaid Expenses logged that do not belong to any bill yet
+        const unpaidExpenses = await pgRepository.findUnpaidExpensesForCheckIn(checkIn._id);
 
         let expenseCharges = 0;
         unpaidExpenses.forEach((exp) => {
@@ -136,15 +132,15 @@ const generateCycleBills = async () => {
         if (approvedLeaves.length > 0) {
           await PgLeaveRequest.updateMany(
             { _id: { $in: approvedLeaves.map(l => l._id) } },
-            { $set: { discountApplied: true } }
+            { $set: { leaveDiscountApplied: true } }
           );
         }
 
-        // Mark expenses as paid and link to the new bill (if any)
+        // Link unpaid expenses to the new bill
         if (unpaidExpenses.length > 0) {
           await PgExpense.updateMany(
             { _id: { $in: unpaidExpenses.map(e => e._id) } },
-            { $set: { status: "Paid" } }
+            { $set: { pgBill: nextBill._id } }
           );
         }
 
@@ -171,39 +167,30 @@ const integrateNewExpense = async (expenseId) => {
   const expense = await pgRepository.findExpenseById(expenseId);
   if (!expense || expense.status !== "Unpaid") return null;
 
-  // Search if there is an active tenant checked-in at this location (bed takes precedence, then room)
-  let activeCheckIn = null;
-  if (expense.pgBed) {
-    activeCheckIn = await pgRepository.findActiveCheckInByBed(expense.pgBed);
-  }
+  const checkIn = await pgRepository.findCheckInById(expense.pgCheckIn);
+  if (!checkIn) return null;
 
-  // If no check-in on that specific bed (e.g. general room damage), fallback to check-ins in the room
-  if (!activeCheckIn && expense.pgRoom) {
-    const roomCheckIns = await pgRepository.findActiveCheckInsInBuilding(expense.pgBuilding);
-    activeCheckIn = roomCheckIns.find(c => c.pgRoom._id.toString() === expense.pgRoom.toString());
-  }
+  // Find all bills for this check-in, sorted by rentStartDate desc (newest first)
+  const bills = await pgRepository.findBillsByCheckIn(checkIn._id);
+  if (bills.length === 0) return null;
 
-  if (!activeCheckIn) return null;
+  const latestBill = bills[0];
 
-  // Find a pending or partially paid bill for this active check-in
-  const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(activeCheckIn._id);
-  if (activeBill) {
-    // Dynamically append the expense to the bill
-    activeBill.expenseCharges += expense.amount;
-    activeBill.totalPayable = Math.max(
+  // If the latest bill is NOT paid, we add it to the latest bill (current month bill)
+  if (latestBill.status !== "Paid") {
+    latestBill.expenseCharges += expense.amount;
+    latestBill.totalPayable = Math.max(
       0,
-      activeBill.baseRent + activeBill.foodCharges + activeBill.electricityCharges + 
-      activeBill.otherCharges + activeBill.expenseCharges + activeBill.previousBalance - 
-      activeBill.discountAmount
+      latestBill.baseRent + latestBill.foodCharges + latestBill.electricityCharges + 
+      latestBill.otherCharges + latestBill.expenseCharges + latestBill.previousBalance - 
+      latestBill.discountAmount
     );
-    
-    await pgRepository.saveDoc(activeBill);
+    await pgRepository.saveDoc(latestBill);
 
-    // Mark the expense as Paid since it has been added to the invoice ledger
-    expense.status = "Paid";
+    expense.pgBill = latestBill._id;
+    // Status stays "Unpaid"
     await pgRepository.saveDoc(expense);
-
-    return activeBill;
+    return latestBill;
   }
 
   return null;

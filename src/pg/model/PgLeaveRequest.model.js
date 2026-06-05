@@ -13,8 +13,11 @@ const pgLeaveRequestSchema = new Schema({
   status: { type: String, enum: ["Pending", "Approved", "Rejected"], default: "Pending" },
   approvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   approvedAt: { type: Date, default: null },
-  discountAmount: { type: Number, default: 0 },
-  discountApplied: { type: Boolean, default: false }
+  rejectedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  rejectedAt: { type: Date, default: null },
+  rejectionReason: { type: String, trim: true, default: null },
+  leaveDiscountAmount: { type: Number, default: 0 },
+  leaveDiscountApplied: { type: Boolean, default: false }
 }, { timestamps: true });
 
 export const PgLeaveRequest = mongoose.model("PgLeaveRequest", pgLeaveRequestSchema);

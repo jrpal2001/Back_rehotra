@@ -332,6 +332,9 @@ export const mealOptOutSchema = Joi.object({
 
 // 🌴 Leave Request Schema
 export const createLeaveRequestSchema = Joi.object({
+  checkInId: objectIdSchema.required().messages({
+    "any.required": "checkInId is required."
+  }),
   startDate: Joi.date().required().messages({
     "any.required": "startDate is required."
   }),
@@ -344,9 +347,15 @@ export const createLeaveRequestSchema = Joi.object({
 
 // 🌴 Approve Leave Request Schema
 export const approveLeaveRequestSchema = Joi.object({
-  discountAmount: Joi.number().min(0).required().messages({
-    "any.required": "discountAmount is required.",
-    "number.min": "discountAmount cannot be negative."
+  action: Joi.string().valid("approve", "reject").required().messages({
+    "any.required": "action is required (approve or reject).",
+    "any.only": "action must be either 'approve' or 'reject'."
+  }),
+  leaveDiscountAmount: Joi.number().min(0).optional().default(0).messages({
+    "number.min": "leaveDiscountAmount cannot be negative."
+  }),
+  rejectionReason: Joi.string().trim().max(500).optional().allow("").messages({
+    "string.max": "rejectionReason cannot exceed 500 characters."
   })
 });
 
@@ -372,11 +381,9 @@ export const logPaymentSchema = Joi.object({
 
 // 🔧 Log Expense Schema
 export const logExpenseSchema = Joi.object({
-  pgBuilding: objectIdSchema.required().messages({
-    "any.required": "pgBuilding ID is required."
+  pgCheckIn: objectIdSchema.required().messages({
+    "any.required": "pgCheckIn ID is required."
   }),
-  pgRoom: objectIdSchema.optional(),
-  pgBed: objectIdSchema.optional(),
   expenseType: Joi.string().required().trim().messages({
     "any.required": "expenseType is required."
   }),

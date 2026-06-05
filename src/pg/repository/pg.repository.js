@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import PgBuilding from "../model/PgBuilding.model.js";
 import moment from "moment-timezone";
 import PgRoom from "../model/PgRoom.model.js";
@@ -256,6 +257,10 @@ const findUnpaidExpensesForBedRoomBuilding = async ({ pgBuilding, pgRoom, pgBed 
   return PgExpense.find(filter);
 };
 
+const findUnpaidExpensesForCheckIn = async (checkInId) => {
+  return PgExpense.find({ pgCheckIn: checkInId, status: "Unpaid", pgBill: null });
+};
+
 const createExpense = async (data) => {
   const expense = new PgExpense(data);
   return expense.save();
@@ -338,13 +343,14 @@ const findApprovedUnappliedLeaves = async (checkInId) => {
   return PgLeaveRequest.find({
     pgCheckIn: checkInId,
     status: "Approved",
-    discountApplied: false
+    leaveDiscountApplied: false
   });
 };
 
-const findLeavesOverlap = async (tenantId, startDate, endDate) => {
+const findLeavesOverlap = async (tenantId, checkInId, startDate, endDate) => {
   return PgLeaveRequest.findOne({
     tenant: tenantId,
+    pgCheckIn: checkInId,
     status: { $ne: "Rejected" },
     $or: [
       { startDate: { $lte: endDate, $gte: startDate } },
@@ -711,6 +717,7 @@ export const pgRepository = {
   // Expense
   findExpenseById,
   findUnpaidExpensesForBedRoomBuilding,
+  findUnpaidExpensesForCheckIn,
   createExpense,
   // Complaint
   findComplaintById,

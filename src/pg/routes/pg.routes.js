@@ -30,6 +30,7 @@ import {
   directAssignBed,
   updateTenancyConditions,
   getTenancyConditions,
+  getLeaveRequests,
   getBookingsByBuilding,
   getActiveCheckInsByBuilding,
   updatePgBuilding,
@@ -48,6 +49,7 @@ import {
   createLeaveRequest,
   approveLeaveRequest,
   createExpense,
+  getCheckInExpenses,
   createComplaint,
   getComplaintsByBuilding,
   getPgTenants,
@@ -163,6 +165,7 @@ router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), change
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
 router.patch("/booking/:checkInId/conditions", isOwnerOrManager, validate(updateTenancyConditionsSchema), updateTenancyConditions);
 router.get("/booking/:checkInId/conditions", isOwnerOrManager, getTenancyConditions);
+
 // router.get("/building/:buildingId/bookings", isOwnerOrManager, getBookingsByBuilding);
 router.get("/building/:buildingId/active-tenants", isOwnerOrManager, getActiveCheckInsByBuilding);
 router.get("/tenants", isOwnerOrManagerOrAdmin, getPgTenants);
@@ -191,12 +194,14 @@ router.get("/my/payments", isTenant, getMyPayments);
 // 🌴 Leave Requests Routes
 // ==========================================
 router.post("/leave-request", isTenant, validate(createLeaveRequestSchema), createLeaveRequest);
-router.post("/leave-request/:leaveRequestId/approve", isOwnerOrManager, validate(approveLeaveRequestSchema), approveLeaveRequest);
+router.get("/booking/:checkInId/leave-requests", getLeaveRequests);
+router.post("/leave-request/:leaveRequestId", isOwnerOrManager, validate(approveLeaveRequestSchema), approveLeaveRequest);
 
 // ==========================================
 // 🔧 Expense & Complaint Routes
 // ==========================================
 router.post("/expense/log", isOwnerOrManager, validate(logExpenseSchema), createExpense);
+router.get("/booking/:checkInId/expenses", getCheckInExpenses);
 router.post("/complaint/create", isTenant, createComplaint);
 router.get("/building/:buildingId/complaints", isOwnerOrManager, getComplaintsByBuilding);
 

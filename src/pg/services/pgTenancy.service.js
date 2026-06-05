@@ -3,6 +3,7 @@ import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { calculateRentPeriod, calculateProRatedRent, getDaysCountInclusive } from "../utils/pgHelper.js";
 import mongoose from "mongoose";
 import moment from "moment-timezone";
+import PgLeaveRequest from "../model/PgLeaveRequest.model.js";
 
 /**
  * Propose a new booking for a tenant on a specific bed
@@ -128,13 +129,13 @@ const confirmCheckIn = async (bookingId, checkoutDate = null) => {
   // Catch up subsequent billing periods if checkInDate is backdated
   const tz = "Asia/Kolkata";
   const today = moment().tz(tz).startOf("day");
-  
+
   let lastBill = initialBill;
   let nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
 
   while (nextCycleStart.isSameOrBefore(today)) {
     const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate());
-    
+
     const nextBill = await pgRepository.createBill({
       pgCheckIn: checkIn._id,
       tenant: booking.tenant._id,
@@ -186,7 +187,7 @@ const changeRoom = async (checkInId, toBedId, reason, changedById) => {
   const fromBed = await pgRepository.findBedById(checkIn.pgBed._id);
   const fromRoom = await pgRepository.findRoomById(checkIn.pgRoom._id);
   const toRoom = await pgRepository.findRoomById(toBed.pgRoom._id);
-  
+
   const oldRent = checkIn.rentAmount;
   const newRent = toRoom.baseRentPerBed;
 
@@ -217,17 +218,17 @@ const changeRoom = async (checkInId, toBedId, reason, changedById) => {
 
   // 4️⃣ Mid-Cycle Rent Adjustment logic
   let adjustmentAmount = 0;
-  
+
   // Find current cycle's pending or paid PgBill
   // To verify if there is an active bill for the current period
-  const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(checkIn._id) || 
-                     (await pgRepository.findBillsByCheckIn(checkIn._id))[0];
+  const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(checkIn._id) ||
+    (await pgRepository.findBillsByCheckIn(checkIn._id))[0];
 
   if (activeBill && oldRent !== newRent) {
     const start = activeBill.rentStartDate;
     const end = activeBill.rentEndDate;
     const today = new Date();
-    
+
     // Check if current date falls within this bill cycle
     if (today >= start && today <= end) {
       const totalDays = getDaysCountInclusive(start, end);
@@ -244,7 +245,8 @@ const changeRoom = async (checkInId, toBedId, reason, changedById) => {
         // Create an adjustment PgExpense for rent differential
         // Positive adjustment: client owes money
         // Negative adjustment: client gets credit
-        await pgRepository.createExpense({
+        const rentAdjustmentExpense = await pgRepository.createExpense({
+          pgCheckIn: checkIn._id,
           pgBuilding: toBed.pgBuilding._id,
           pgRoom: toBed.pgRoom._id,
           pgBed: toBed._id,
@@ -255,13 +257,16 @@ const changeRoom = async (checkInId, toBedId, reason, changedById) => {
         });
 
         // Trigger dynamic bill updates if current bill is pending
-        if (activeBill.status === "Pending" || activeBill.status === "Partially Paid") {
+        if (activeBill && (activeBill.status === "Pending" || activeBill.status === "Partially Paid")) {
           activeBill.expenseCharges += adjustmentAmount;
-          activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges + 
-                                    activeBill.electricityCharges + activeBill.otherCharges + 
-                                    activeBill.expenseCharges + activeBill.previousBalance - 
-                                    activeBill.discountAmount;
+          activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges +
+            activeBill.electricityCharges + activeBill.otherCharges +
+            activeBill.expenseCharges + activeBill.previousBalance -
+            activeBill.discountAmount;
           await pgRepository.saveDoc(activeBill);
+
+          rentAdjustmentExpense.pgBill = activeBill._id;
+          await pgRepository.saveDoc(rentAdjustmentExpense);
         }
       }
     }
@@ -415,13 +420,13 @@ const directAssignBed = async (assignmentData) => {
   // Catch up subsequent billing periods if checkInDate is backdated
   const tz = "Asia/Kolkata";
   const today = moment().tz(tz).startOf("day");
-  
+
   let lastBill = initialBill;
   let nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
 
   while (nextCycleStart.isSameOrBefore(today)) {
     const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate());
-    
+
     const nextBill = await pgRepository.createBill({
       pgCheckIn: checkIn._id,
       tenant,
@@ -502,7 +507,7 @@ const updateTenancyConditions = async (checkInId, updateData, user, userType) =>
   const bills = await pgRepository.findBillsByCheckIn(checkIn._id);
   let nextCycleStart;
   const tz = "Asia/Kolkata";
-  
+
   if (bills.length === 0) {
     const period = calculateRentPeriod(checkIn.checkInDate, checkIn.checkInDate);
     nextCycleStart = moment(period.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
@@ -572,6 +577,70 @@ const getTenancyConditions = async (checkInId, user, userType) => {
   };
 };
 
+/**
+ * Fetch leave requests for a check-in with optional status filtering
+ */
+const getLeaveRequests = async (checkInId, statusFilter, user, userType) => {
+  // 1️⃣ Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 2️⃣ Find the check-in
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Active PG check-in not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // 3️⃣ Verify authorization (Tenant, Owner, Manager, Admin)
+  const isTenantOfCheckIn = userType === "tenant" && checkIn.tenant && checkIn.tenant._id.toString() === user._id.toString();
+  const building = checkIn.pgBuilding;
+  const isOwnerOfBuilding = userType === "owner" && building && building.owner.toString() === user._id.toString();
+  const isManagerOfBuilding = userType === "manager" && building && building.manager && building.manager.toString() === user._id.toString();
+
+  if (userType !== "admin" && !isTenantOfCheckIn && !isOwnerOfBuilding && !isManagerOfBuilding) {
+    const err = new Error("You are not authorized to view leave requests for this tenancy.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // 4️⃣ Build query
+  const query = { pgCheckIn: checkInId };
+  if (statusFilter) {
+    const cleanStatus = statusFilter.trim().toLowerCase();
+    if (cleanStatus === "approved" || cleanStatus === "aprove") {
+      query.status = "Approved";
+    } else if (cleanStatus === "rejected" || cleanStatus === "reject") {
+      query.status = "Rejected";
+    } else if (cleanStatus === "pending" || cleanStatus === "painding") {
+      query.status = "Pending";
+    }
+  }
+
+  // 5️⃣ Fetch leave requests
+  const leaves = await PgLeaveRequest.find(query)
+    .lean({ virtuals: false })
+    .populate("tenant", "_id fullName phone email")
+    .populate("approvedBy", "_id fullName role")
+    .populate("pgBuilding", "_id name")
+    .populate("pgRoom", "_id name roomNumber")
+    .populate("pgBed", "_id name bedCode")
+    .sort({ startDate: -1 });
+
+  // Remove duplicate virtual 'id' fields from populated references
+  const cleanLeaves = leaves.map((leave) => {
+    if (leave.pgBuilding) delete leave.pgBuilding.id;
+    if (leave.pgRoom) delete leave.pgRoom.id;
+    if (leave.pgBed) delete leave.pgBed.id;
+    return leave;
+  });
+  return cleanLeaves;
+};
+
 export const pgTenancyService = {
   createBookingProposal,
   confirmCheckIn,
@@ -579,7 +648,8 @@ export const pgTenancyService = {
   checkoutTenant,
   directAssignBed,
   updateTenancyConditions,
-  getTenancyConditions
+  getTenancyConditions,
+  getLeaveRequests
 };
 
 export default pgTenancyService;
