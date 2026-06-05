@@ -80,8 +80,11 @@ const generateCycleBills = async () => {
         }
 
         // 6️⃣ Carry-Forward Balance (Dues or Credits)
-        // carryOver = previousBill.totalPayable - previousBill.totalPaid
-        const previousBalance = latestBill.totalPayable - latestBill.totalPaid;
+        // carryOver = (previousBill.totalPayable - previousBill.totalPaid) - leftoverCredit
+        const charges = latestBill.baseRent + latestBill.foodCharges + latestBill.electricityCharges + 
+                        latestBill.otherCharges + latestBill.expenseCharges + latestBill.previousBalance;
+        const leftoverCredit = Math.max(0, latestBill.discountAmount - charges);
+        const previousBalance = (latestBill.totalPayable - latestBill.totalPaid) - leftoverCredit;
 
         // 7️⃣ Fetch Approved Unapplied Leaves for this cycle
         const approvedLeaves = await pgRepository.findApprovedUnappliedLeaves(checkIn._id);
@@ -93,8 +96,17 @@ const generateCycleBills = async () => {
         // 8️⃣ Fetch Unpaid Expenses logged that do not belong to any bill yet
         const unpaidExpenses = await pgRepository.findUnpaidExpensesForCheckIn(checkIn._id);
 
+        // Fetch recurring templates for this check-in
+        const recurringExpenses = await PgExpense.find({
+          pgCheckIn: checkIn._id,
+          isRecurring: true
+        });
+
         let expenseCharges = 0;
         unpaidExpenses.forEach((exp) => {
+          expenseCharges += exp.amount || 0;
+        });
+        recurringExpenses.forEach((exp) => {
           expenseCharges += exp.amount || 0;
         });
 
@@ -144,6 +156,23 @@ const generateCycleBills = async () => {
           );
         }
 
+        // Generate concrete instances for active recurring templates
+        for (const reqExp of recurringExpenses) {
+          await PgExpense.create({
+            pgCheckIn: checkIn._id,
+            pgBuilding: checkIn.pgBuilding._id || null,
+            pgRoom: checkIn.pgRoom._id || null,
+            pgBed: checkIn.pgBed._id || null,
+            expenseType: reqExp.expenseType,
+            amount: reqExp.amount,
+            description: reqExp.description,
+            isRecurring: false,
+            status: "Unpaid",
+            dateLogged: new Date(),
+            pgBill: nextBill._id
+          });
+        }
+
         generatedBills.push(nextBill);
       }
     } catch (err) {
@@ -178,19 +207,47 @@ const integrateNewExpense = async (expenseId) => {
 
   // If the latest bill is NOT paid, we add it to the latest bill (current month bill)
   if (latestBill.status !== "Paid") {
-    latestBill.expenseCharges += expense.amount;
-    latestBill.totalPayable = Math.max(
-      0,
-      latestBill.baseRent + latestBill.foodCharges + latestBill.electricityCharges + 
-      latestBill.otherCharges + latestBill.expenseCharges + latestBill.previousBalance - 
-      latestBill.discountAmount
-    );
-    await pgRepository.saveDoc(latestBill);
+    if (expense.isRecurring) {
+      // Create concrete, non-recurring instance and link it to the latest bill.
+      // The master template remains with pgBill: null.
+      const concreteExpense = await PgExpense.create({
+        pgCheckIn: expense.pgCheckIn,
+        pgBuilding: expense.pgBuilding || null,
+        pgRoom: expense.pgRoom || null,
+        pgBed: expense.pgBed || null,
+        expenseType: expense.expenseType,
+        amount: expense.amount,
+        description: expense.description,
+        isRecurring: false,
+        status: "Unpaid",
+        dateLogged: new Date(),
+        pgBill: latestBill._id
+      });
 
-    expense.pgBill = latestBill._id;
-    // Status stays "Unpaid"
-    await pgRepository.saveDoc(expense);
-    return latestBill;
+      latestBill.expenseCharges += concreteExpense.amount;
+      latestBill.totalPayable = Math.max(
+        0,
+        latestBill.baseRent + latestBill.foodCharges + latestBill.electricityCharges + 
+        latestBill.otherCharges + latestBill.expenseCharges + latestBill.previousBalance - 
+        latestBill.discountAmount
+      );
+      await pgRepository.saveDoc(latestBill);
+      return latestBill;
+    } else {
+      latestBill.expenseCharges += expense.amount;
+      latestBill.totalPayable = Math.max(
+        0,
+        latestBill.baseRent + latestBill.foodCharges + latestBill.electricityCharges + 
+        latestBill.otherCharges + latestBill.expenseCharges + latestBill.previousBalance - 
+        latestBill.discountAmount
+      );
+      await pgRepository.saveDoc(latestBill);
+
+      expense.pgBill = latestBill._id;
+      // Status stays "Unpaid"
+      await pgRepository.saveDoc(expense);
+      return latestBill;
+    }
   }
 
   return null;

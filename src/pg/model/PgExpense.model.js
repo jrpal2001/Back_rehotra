@@ -11,6 +11,7 @@ const pgExpenseSchema = new Schema({
   amount: { type: Number, required: true },
   description: { type: String },
   status: { type: String, enum: ["Unpaid", "Paid"], default: "Unpaid" },
+  isRecurring: { type: Boolean, default: false },
   dateLogged: { type: Date, default: Date.now }
 }, { timestamps: true });
 

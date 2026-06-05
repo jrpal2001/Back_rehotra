@@ -46,10 +46,13 @@ import {
   logPayment,
   getMyBills,
   getMyPayments,
+  applyBillDiscount,
   createLeaveRequest,
   approveLeaveRequest,
   createExpense,
   getCheckInExpenses,
+  deleteExpense,
+  updateExpense,
   createComplaint,
   getComplaintsByBuilding,
   getPgTenants,
@@ -101,7 +104,9 @@ import {
   logPaymentSchema,
   logExpenseSchema,
   logVisitorSchema,
-  toggleToletStatusSchema
+  toggleToletStatusSchema,
+  applyDiscountSchema,
+  updateExpenseSchema
 } from "../validation/pg.validation.js";
 
 const router = express.Router();
@@ -189,6 +194,7 @@ router.post("/billing/generate-cycle-bills", isOwnerOrManagerOrAdmin, generateUp
 router.post("/payment/log", isOwnerOrManager, validate(logPaymentSchema), logPayment);
 router.get("/my/bills", isTenant, getMyBills);
 router.get("/my/payments", isTenant, getMyPayments);
+router.patch("/bill/:billId/discount", isOwnerOrManager, validate(applyDiscountSchema), applyBillDiscount);
 
 // ==========================================
 // 🌴 Leave Requests Routes
@@ -202,6 +208,8 @@ router.post("/leave-request/:leaveRequestId", isOwnerOrManager, validate(approve
 // ==========================================
 router.post("/expense/log", isOwnerOrManager, validate(logExpenseSchema), createExpense);
 router.get("/booking/:checkInId/expenses", getCheckInExpenses);
+router.delete("/expense/:expenseId", isOwnerOrManager, deleteExpense);
+router.patch("/expense/:expenseId", isOwnerOrManager, validate(updateExpenseSchema), updateExpense);
 router.post("/complaint/create", isTenant, createComplaint);
 router.get("/building/:buildingId/complaints", isOwnerOrManager, getComplaintsByBuilding);
 

@@ -258,7 +258,7 @@ const findUnpaidExpensesForBedRoomBuilding = async ({ pgBuilding, pgRoom, pgBed 
 };
 
 const findUnpaidExpensesForCheckIn = async (checkInId) => {
-  return PgExpense.find({ pgCheckIn: checkInId, status: "Unpaid", pgBill: null });
+  return PgExpense.find({ pgCheckIn: checkInId, status: "Unpaid", pgBill: null, isRecurring: { $ne: true } });
 };
 
 const createExpense = async (data) => {

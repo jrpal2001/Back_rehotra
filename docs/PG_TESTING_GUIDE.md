@@ -368,6 +368,7 @@ graph TD
       "securityDepositPaid": 10000,
       "checkInDate": "2026-06-04",
       "expectedCheckOutDate": "2027-06-03", // Optional expected checkout date, can be null
+      "rentDueDay": 5, // Optional: Specific day of the month for rent due (1-31). Defaults to checkInDate day.
       "bedAmenities": [{"name": "Wi-Fi"}, {"name": "TV", "count": 1}] // Optional amenities list
     }
     ```
@@ -446,7 +447,8 @@ graph TD
       "pgCheckIn": "{{checkInId}}",
       "expenseType": "AC Remote Replacement",
       "amount": 450,
-      "description": "Tenant lost the AC remote controller."
+      "description": "Tenant lost the AC remote controller.",
+      "isRecurring": false
     }
     ```
 *   **Expected Response**: `201 Created`. Since there is an active check-in at `checkInId`, the building, room, and bed are automatically pulled from it. The expense is added to the current billing cycle (or the next cycle if the current cycle is already paid). The expense `status` remains `"Unpaid"` initially.
@@ -455,26 +457,71 @@ graph TD
 *   **Role**: Tenant (own tenancy) or Owner / Manager
 *   **Method**: `GET`
 *   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/expenses`
-*   **Expected Response**: `200 OK` returning unpaid expenses logged for the current and next calendar months.
+*   **Expected Response**: `200 OK` returning unpaid expenses logged for the current and next calendar months separated into two arrays.
     ```json
     {
       "success": true,
       "message": "Expenses retrieved successfully.",
-      "data": [
-        {
-          "_id": "6a21bbae1a5f6e4b7b1192fc",
-          "pgCheckIn": "{{checkInId}}",
-          "pgBuilding": "{{buildingId}}",
-          "pgRoom": "{{roomId}}",
-          "pgBed": "{{bedId}}",
-          "pgBill": "{{billId}}",
-          "expenseType": "AC Remote Replacement",
-          "amount": 450,
-          "description": "Tenant lost the AC remote controller.",
-          "status": "Unpaid",
-          "dateLogged": "2026-06-05T08:35:59.000Z"
-        }
-      ]
+      "data": {
+        "currentMonthExpenses": [
+          {
+            "_id": "6a21bbae1a5f6e4b7b1192fc",
+            "pgCheckIn": "{{checkInId}}",
+            "pgBuilding": "{{buildingId}}",
+            "pgRoom": "{{roomId}}",
+            "pgBed": "{{bedId}}",
+            "pgBill": "{{billId}}",
+            "expenseType": "AC Remote Replacement",
+            "amount": 450,
+            "description": "Tenant lost the AC remote controller.",
+            "status": "Unpaid",
+            "dateLogged": "2026-06-05T08:35:59.000Z"
+          }
+        ],
+        "nextMonthExpenses": []
+      }
+    }
+    ```
+
+### 9c. Remove / Delete Expense
+*   **Role**: Owner / Manager
+*   **Method**: `DELETE`
+*   **URL**: `{{baseUrl}}/pg/expense/{{expenseId}}`
+*   **Description**: Deletes a specific expense by ID. If it was already linked to an unpaid bill, the bill's `expenseCharges` and `totalPayable` are automatically recalculated and updated. Deleted expenses associated with paid bills are rejected.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Expense removed successfully and bill updated.",
+      "data": null
+    }
+    ```
+
+### 9d. Update Expense
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/expense/{{expenseId}}`
+*   **Body (JSON)**:
+    ```json
+    {
+      "expenseType": "Updated Expense Type",
+      "amount": 500,
+      "isRecurring": false
+    }
+    ```
+*   **Description**: Updates a specific expense record. If the expense is linked to an unpaid bill and the amount changes, the bill's `expenseCharges` and `totalPayable` are automatically adjusted. If the linked bill is paid, the update is rejected. If `isRecurring` is toggled from `true` to `false`, the template is marked as `"Paid"` so it stops spawning concrete invoices for future months.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Expense updated successfully.",
+      "data": {
+        "_id": "6a21bbae1a5f6e4b7b1192fc",
+        "expenseType": "Updated Expense Type",
+        "amount": 500,
+        "isRecurring": false,
+        "status": "Unpaid"
+      }
     }
     ```
 
@@ -501,6 +548,20 @@ graph TD
     }
     ```
 *   **Expected Response**: `201 Created` returning the saved `PgPayment` containing a unique generated receipt code (e.g. `RNT-XXXXXXXX`). The bill status changes to `Paid`, and any expenses linked to this bill (`pgBill`) automatically have their status updated to `"Paid"`.
+
+### 11b. Apply Manual Discount to Bill
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/bill/{{billId}}/discount`
+*   **Body (JSON)**:
+    ```json
+    {
+      "discountAmount": 190,
+      "remarks": "Special promotional discount"
+    }
+    ```
+*   **Description**: Applies a discount amount and remarks directly to a bill. Recalculates the bill's `totalPayable` and status. If the discount exceeds the total charges, the remainder carries forward to the next month's bill as a credit.
+*   **Expected Response**: `200 OK` returning the updated bill details.
 
 ---
 

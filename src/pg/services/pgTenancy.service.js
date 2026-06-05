@@ -347,7 +347,7 @@ const checkoutTenant = async (checkInId, checkOutDate, deductions = [], remarks 
  * Directly assign a bed to a tenant (without booking proposal)
  */
 const directAssignBed = async (assignmentData) => {
-  const { tenant, pgBed, rentAmount, securityDepositPaid, checkInDate, expectedCheckOutDate = null, bedAmenities = null } = assignmentData;
+  const { tenant, pgBed, rentAmount, securityDepositPaid, checkInDate, expectedCheckOutDate = null, bedAmenities = null, rentDueDay = null } = assignmentData;
 
   // 1️⃣ Verify Bed availability
   const bed = await pgRepository.findBedById(pgBed);
@@ -364,7 +364,7 @@ const directAssignBed = async (assignmentData) => {
     expectedCheckOutDate,
     rentAmount,
     securityDepositPaid,
-    rentDueDay: new Date(checkInDate).getDate(),
+    rentDueDay: rentDueDay !== null && rentDueDay !== undefined ? rentDueDay : new Date(checkInDate).getDate(),
     status: "Active",
     addOns: {
       food: { enabled: false, plan: "None", monthlyCharges: 0 },

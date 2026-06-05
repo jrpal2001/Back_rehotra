@@ -418,6 +418,64 @@ export const getMyPayments = asyncHandler(async (req, res) => {
   return res.status(200).json(ApiResponse.success(payments, "Payments retrieved successfully."));
 });
 
+export const applyBillDiscount = asyncHandler(async (req, res) => {
+  const { billId } = req.params;
+  const { discountAmount, remarks } = req.body;
+
+  const bill = await pgRepository.findBillById(billId);
+  if (!bill) {
+    return res.status(404).json(ApiResponse.error("Bill not found."));
+  }
+
+  // Verify access: owner or manager of the PG building
+  let hasAccess = false;
+  if (req.userType === "owner") {
+    hasAccess = bill.pgBuilding.owner.toString() === req.user._id.toString();
+  } else if (req.userType === "manager") {
+    hasAccess = bill.pgBuilding.manager && bill.pgBuilding.manager.toString() === req.user._id.toString();
+  } else if (req.userType === "admin") {
+    hasAccess = true;
+  }
+
+  if (!hasAccess) {
+    return res.status(403).json(ApiResponse.error("Access Denied. You do not own/manage this PG building."));
+  }
+
+  // Update discount details
+  bill.discountAmount = discountAmount;
+  bill.discountRemarks = remarks || null;
+
+  // Recalculate totalPayable
+  bill.totalPayable = Math.max(
+    0,
+    bill.baseRent +
+      bill.foodCharges +
+      bill.electricityCharges +
+      bill.otherCharges +
+      bill.expenseCharges +
+      bill.previousBalance -
+      bill.discountAmount
+  );
+
+  // Update payment status
+  if (bill.totalPaid >= bill.totalPayable) {
+    bill.status = "Paid";
+    // Mark all expenses linked to this bill as Paid
+    await PgExpense.updateMany(
+      { pgBill: bill._id },
+      { $set: { status: "Paid" } }
+    );
+  } else if (bill.totalPaid > 0) {
+    bill.status = "Partially Paid";
+  } else {
+    bill.status = "Pending";
+  }
+
+  await pgRepository.saveDoc(bill);
+
+  return res.status(200).json(ApiResponse.success(bill, "Discount applied and bill updated successfully."));
+});
+
 // ==========================================
 // 🌴 Leave Requests Controllers
 // ==========================================
@@ -577,17 +635,146 @@ export const getCheckInExpenses = asyncHandler(async (req, res) => {
 
   const tz = "Asia/Kolkata";
   const startOfCurrentMonth = moment().tz(tz).startOf("month").toDate();
+  const endOfCurrentMonth = moment().tz(tz).endOf("month").toDate();
+  const startOfNextMonth = moment().tz(tz).add(1, "month").startOf("month").toDate();
   const endOfNextMonth = moment().tz(tz).add(1, "month").endOf("month").toDate();
 
-  const query = {
+  const currentMonthExpenses = await PgExpense.find({
     pgCheckIn: checkInId,
     status: "Unpaid",
-    dateLogged: { $gte: startOfCurrentMonth, $lte: endOfNextMonth }
-  };
+    isRecurring: { $ne: true },
+    dateLogged: { $gte: startOfCurrentMonth, $lte: endOfCurrentMonth }
+  }).sort({ dateLogged: -1 });
 
-  const expenses = await PgExpense.find(query).sort({ dateLogged: -1 });
+  const nextMonthExpenses = await PgExpense.find({
+    pgCheckIn: checkInId,
+    status: "Unpaid",
+    isRecurring: { $ne: true },
+    dateLogged: { $gte: startOfNextMonth, $lte: endOfNextMonth }
+  }).sort({ dateLogged: -1 });
 
-  return res.status(200).json(ApiResponse.success(expenses, "Expenses retrieved successfully."));
+  return res.status(200).json(ApiResponse.success({
+    currentMonthExpenses,
+    nextMonthExpenses
+  }, "Expenses retrieved successfully."));
+});
+
+export const deleteExpense = asyncHandler(async (req, res) => {
+  const { expenseId } = req.params;
+
+  const expense = await pgRepository.findExpenseById(expenseId);
+  if (!expense) {
+    return res.status(404).json(ApiResponse.error("Expense record not found."));
+  }
+
+  // If the expense is linked to a bill, deduct it and update the bill
+  if (expense.pgBill) {
+    const bill = await pgRepository.findBillById(expense.pgBill);
+    if (bill) {
+      if (bill.status === "Paid") {
+        return res.status(400).json(ApiResponse.error("Cannot delete an expense associated with a paid bill."));
+      }
+
+      bill.expenseCharges = Math.max(0, bill.expenseCharges - expense.amount);
+      bill.totalPayable = Math.max(
+        0,
+        bill.baseRent + bill.foodCharges + bill.electricityCharges + 
+        bill.otherCharges + bill.expenseCharges + bill.previousBalance - 
+        bill.discountAmount
+      );
+      await pgRepository.saveDoc(bill);
+    }
+  }
+
+  await PgExpense.findByIdAndDelete(expenseId);
+
+  return res.status(200).json(ApiResponse.success(null, "Expense removed successfully and bill updated."));
+});
+
+export const updateExpense = asyncHandler(async (req, res) => {
+  const { expenseId } = req.params;
+  const { expenseType, amount, description, isRecurring } = req.body;
+
+  const expense = await PgExpense.findById(expenseId);
+  if (!expense) {
+    return res.status(404).json(ApiResponse.error("Expense record not found."));
+  }
+
+  // Access control
+  const checkIn = await pgRepository.findCheckInById(expense.pgCheckIn);
+  if (!checkIn) {
+    return res.status(404).json(ApiResponse.error("Associated check-in not found."));
+  }
+
+  let hasAccess = false;
+  if (req.userType === "owner") {
+    hasAccess = checkIn.pgBuilding.owner.toString() === req.user._id.toString();
+  } else if (req.userType === "manager") {
+    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager.toString() === req.user._id.toString();
+  } else if (req.userType === "admin") {
+    hasAccess = true;
+  }
+
+  if (!hasAccess) {
+    return res.status(403).json(ApiResponse.error("Access Denied. You do not own/manage this PG building."));
+  }
+
+  // Handle isRecurring conversion validation
+  if (isRecurring === true && expense.pgBill) {
+    return res.status(400).json(ApiResponse.error("Cannot convert an expense linked to a bill into a recurring template."));
+  }
+
+  // If the expense is linked to a bill, calculate adjustments
+  if (expense.pgBill) {
+    const bill = await pgRepository.findBillById(expense.pgBill);
+    if (bill) {
+      if (bill.status === "Paid") {
+        return res.status(400).json(ApiResponse.error("Cannot update an expense associated with a paid bill."));
+      }
+
+      if (amount !== undefined && amount !== expense.amount) {
+        const amountDiff = amount - expense.amount;
+        bill.expenseCharges = Math.max(0, bill.expenseCharges + amountDiff);
+        bill.totalPayable = Math.max(
+          0,
+          bill.baseRent + bill.foodCharges + bill.electricityCharges + 
+          bill.otherCharges + bill.expenseCharges + bill.previousBalance - 
+          bill.discountAmount
+        );
+
+        if (bill.totalPaid >= bill.totalPayable) {
+          bill.status = "Paid";
+          await PgExpense.updateMany(
+            { pgBill: bill._id },
+            { $set: { status: "Paid" } }
+          );
+        } else if (bill.totalPaid > 0) {
+          bill.status = "Partially Paid";
+        } else {
+          bill.status = "Pending";
+        }
+
+        await pgRepository.saveDoc(bill);
+      }
+    }
+  }
+
+  // Handle changing isRecurring from true to false: stop future billing
+  if (isRecurring === false && expense.isRecurring === true) {
+    expense.status = "Paid"; // Mark template as Paid so it is never billed as a one-time unpaid expense
+  } else if (isRecurring === true && expense.isRecurring === false) {
+    expense.status = "Unpaid";
+  }
+
+  // Update fields
+  if (expenseType !== undefined) expense.expenseType = expenseType;
+  if (amount !== undefined) expense.amount = amount;
+  if (description !== undefined) expense.description = description;
+  if (isRecurring !== undefined) expense.isRecurring = isRecurring;
+
+  await pgRepository.saveDoc(expense);
+
+  return res.status(200).json(ApiResponse.success(expense, "Expense updated successfully."));
 });
 
 export const createComplaint = asyncHandler(async (req, res) => {
@@ -1056,7 +1243,7 @@ export const getEmptyBedsForBedAssignment = asyncHandler(async (req, res) => {
 });
 
 export const directAssignBed = asyncHandler(async (req, res) => {
-  const { tenant, pgBed, rentAmount, securityDepositPaid, checkInDate, expectedCheckOutDate, bedAmenities } = req.body;
+  const { tenant, pgBed, rentAmount, securityDepositPaid, checkInDate, expectedCheckOutDate, bedAmenities, rentDueDay } = req.body;
 
   // 1. Fetch bed to verify ownership
   const bed = await pgRepository.findBedById(pgBed);
@@ -1086,7 +1273,8 @@ export const directAssignBed = asyncHandler(async (req, res) => {
     securityDepositPaid,
     checkInDate: new Date(checkInDate),
     expectedCheckOutDate: expectedCheckOutDate ? new Date(expectedCheckOutDate) : null,
-    bedAmenities
+    bedAmenities,
+    rentDueDay
   });
 
 

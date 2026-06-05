@@ -19,6 +19,7 @@ const pgBillSchema = new Schema({
   expenseCharges: { type: Number, default: 0 }, // For room/bed expenses appended to the bill
   previousBalance: { type: Number, default: 0 }, // (+) for unpaid balance from prev month; (-) for carry-forward overpayment credit
   discountAmount: { type: Number, default: 0 }, // deducted from approved leaves
+  discountRemarks: { type: String, default: null },
   totalPayable: { type: Number, required: true }, // baseRent + foodCharges + electricityCharges + otherCharges + expenseCharges + previousBalance - discountAmount
   totalPaid: { type: Number, default: 0 },
   status: { type: String, enum: ["Pending", "Paid", "Partially Paid", "Overdue"], default: "Pending" }

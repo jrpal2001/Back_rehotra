@@ -391,7 +391,17 @@ export const logExpenseSchema = Joi.object({
     "any.required": "Amount is required.",
     "number.min": "Amount cannot be negative."
   }),
-  description: Joi.string().trim().allow("").optional()
+  description: Joi.string().trim().allow("").optional(),
+  isRecurring: Joi.boolean().default(false).optional()
+});
+
+export const updateExpenseSchema = Joi.object({
+  expenseType: Joi.string().trim().optional(),
+  amount: Joi.number().min(0).optional().messages({
+    "number.min": "Amount cannot be negative."
+  }),
+  description: Joi.string().trim().allow("").optional(),
+  isRecurring: Joi.boolean().optional()
 });
 
 // 👤 Visitor Schema
@@ -446,6 +456,10 @@ export const directAssignBedSchema = Joi.object({
   expectedCheckOutDate: Joi.date().iso().allow(null).optional().messages({
     "date.format": "expectedCheckOutDate must be a valid ISO date."
   }),
+  rentDueDay: Joi.number().integer().min(1).max(31).optional().messages({
+    "number.min": "rentDueDay must be at least 1.",
+    "number.max": "rentDueDay cannot exceed 31."
+  }),
   bedAmenities: Joi.array().items(amenitySchema).optional()
 });
 
@@ -456,6 +470,14 @@ export const updateTenancyConditionsSchema = Joi.object({
   bedAmenities: Joi.array().items(amenitySchema).optional()
 }).or("rentAmount", "bedAmenities").messages({
   "object.missing": "At least one of rentAmount or bedAmenities must be provided."
+});
+
+export const applyDiscountSchema = Joi.object({
+  discountAmount: Joi.number().min(0).required().messages({
+    "any.required": "discountAmount is required.",
+    "number.min": "discountAmount cannot be negative."
+  }),
+  remarks: Joi.string().trim().allow("").optional()
 });
 
 
