@@ -219,11 +219,60 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       }
     }
 
-    // Find nearby service providers
-    const serviceProviders = await Service.find(query).limit(50);
+    // 1️⃣ Find user's own created service providers (ignore filters, sort by recent created one)
+    let ownProviders = [];
+    if (req.user?._id) {
+      ownProviders = await Service.find({ createdBy: req.user._id }).sort({ createdAt: -1 });
+    }
 
-    // Calculate distance for each provider
-    const providersWithDistance = serviceProviders.map(provider => {
+    // 2️⃣ Exclude user's own providers from the standard query
+    if (req.user?._id) {
+      query.createdBy = { $ne: req.user._id };
+    }
+
+    // Find other nearby service providers
+    const otherProviders = await Service.find(query).limit(50);
+
+    // Calculate distance and format own providers
+    const ownFormatted = ownProviders.map(provider => {
+      const providerLon = provider.location?.coordinates?.[0];
+      const providerLat = provider.location?.coordinates?.[1];
+
+      // Calculate distance using Haversine formula
+      const distance = (providerLon !== undefined && providerLat !== undefined)
+        ? calculateDistance(latitude, longitude, providerLat, providerLon)
+        : 0;
+
+      return {
+        _id: provider._id,
+        fullName: provider.fullName,
+        phoneNumber: provider.phoneNumber,
+        serviceProvided: provider.serviceProvided,
+        serviceType: provider.serviceType,
+        serviceCharges: provider.serviceCharges,
+        workingHours: provider.workingHours,
+        serviceAreaAvailability: provider.serviceAreaAvailability,
+        serviceRangeKm: provider.serviceRangeKm,
+        profileImage: provider.profileImage,
+        isVerified: provider.isVerified,
+        isAvailable: provider.isAvailable,
+        experience: provider.experience,
+        location: {
+          latitude: providerLat,
+          longitude: providerLon
+        },
+        distance: {
+          km: distance,
+          meters: Math.round(distance * 1000)
+        },
+        isWithinRange: distance <= provider.serviceRangeKm,
+        createdByMe: true,
+        createdAt: provider.createdAt
+      };
+    });
+
+    // Calculate distance and format other providers
+    const otherFormatted = otherProviders.map(provider => {
       const providerLon = provider.location.coordinates[0];
       const providerLat = provider.location.coordinates[1];
 
@@ -257,9 +306,17 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
           km: distance,
           meters: Math.round(distance * 1000)
         },
-        isWithinRange: distance <= provider.serviceRangeKm
+        isWithinRange: distance <= provider.serviceRangeKm,
+        createdByMe: false,
+        createdAt: provider.createdAt
       };
     });
+
+    // 3️⃣ Sort other providers by recent created time (createdAt descending)
+    otherFormatted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    // Combine both: user's own providers first, then others
+    const providersWithDistance = [...ownFormatted, ...otherFormatted];
 
     // ⭐ PAGINATION ⭐
     const { page = 1, limit = 10 } = req.query; // Accept pagination via query params
