@@ -40,6 +40,7 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "PG_BED_ASSIGNED": null,
     "PG_TENANCY_CONDITIONS_UPDATED": null,
     "PG_LEAVE_REQUEST_CREATED": null,
+    "PG_TENANT_CHECKOUT": null,
 };
 
 /**
@@ -919,6 +920,31 @@ export async function notifyPgTenancyConditionsUpdated(tenantId, details) {
 }
 
 /**
+ * 🚪 Notify tenant when they check out / settlement is finalized
+ */
+export async function notifyPgTenantCheckedOut(tenantId, details) {
+    const { buildingName, roomNumber, bedCode, refundAmount, checkOutDate } = details;
+
+    const formattedDate = moment(checkOutDate).format("DD-MM-YYYY");
+    const title = `🚪 PG Checked Out - ${buildingName}`;
+    let body = `You have been checked out from Room ${roomNumber}, Bed ${bedCode} on ${formattedDate}.`;
+    if (refundAmount !== undefined && refundAmount !== null && refundAmount > 0) {
+        body += ` Refund Amount: ₹${refundAmount}`;
+    }
+
+    const data = {
+        type: "PG_TENANT_CHECKOUT",
+        buildingName: buildingName || "",
+        roomNumber: roomNumber || "",
+        bedCode: bedCode || "",
+        checkOutDate: String(checkOutDate || ""),
+        refundAmount: String(refundAmount || 0)
+    };
+
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
  * 📋 Export all notification functions
  */
 export const notificationService = {
@@ -960,7 +986,8 @@ export const notificationService = {
     notifyPgComplaintCreated,
     notifyPgBedAssigned,
     notifyPgTenancyConditionsUpdated,
-    notifyPgLeaveRequestCreated
+    notifyPgLeaveRequestCreated,
+    notifyPgTenantCheckedOut
 };
 
 export default notificationService;

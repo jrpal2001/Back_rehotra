@@ -321,25 +321,34 @@ const checkoutTenant = async (checkInId, checkOutDate, deductions = [], remarks 
   checkIn.expectedCheckOutDate = checkOutDate;
   await pgRepository.saveDoc(checkIn);
 
-  // 3️⃣ Settle Deductions & Deposit
-  const totalDeductions = deductions.reduce((sum, item) => sum + (item.amount || 0), 0);
-  const refundAmount = checkIn.securityDepositPaid - totalDeductions;
+  // 3️⃣ Check if tenant has paid a security deposit
+  if (checkIn.securityDepositPaid && checkIn.securityDepositPaid > 0) {
+    // Settle Deductions & Deposit
+    const totalDeductions = deductions.reduce((sum, item) => sum + (item.amount || 0), 0);
+    const refundAmount = checkIn.securityDepositPaid - totalDeductions;
 
-  // 4️⃣ Create Checkout record
-  const checkOut = await pgRepository.createCheckOut({
-    pgCheckIn: checkIn._id,
-    tenant: checkIn.tenant._id,
-    checkOutDate,
-    totalDeductions,
-    deductionBreakdown: deductions.map(d => ({ reason: d.reason, amount: d.amount })),
-    refundAmount,
-    remarks,
-    status: "Completed" // Marked complete immediately
-  });
+    // Create Checkout record (directly approved / Completed)
+    const checkOut = await pgRepository.createCheckOut({
+      pgCheckIn: checkIn._id,
+      tenant: checkIn.tenant._id,
+      checkOutDate,
+      totalDeductions,
+      deductionBreakdown: deductions.map(d => ({ reason: d.reason, amount: d.amount })),
+      refundAmount,
+      remarks,
+      status: "Completed" // Marked complete immediately
+    });
 
+    return {
+      checkIn,
+      checkOut
+    };
+  }
+
+  // If no security deposit paid, no checkout settlement record is needed
   return {
     checkIn,
-    checkOut
+    checkOut: null
   };
 };
 

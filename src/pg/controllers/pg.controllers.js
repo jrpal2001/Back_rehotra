@@ -5,7 +5,7 @@ import pgFoodService from "../services/pgFood.service.js";
 import pgBillingService from "../services/pgBilling.service.js";
 import pgDashboardService from "../services/pgDashboard.service.js";
 import pgToletService from "../services/pgTolet.service.js";
-import { notifyPgComplaintCreated, notifyPgBedAssigned, notifyPgTenancyConditionsUpdated, notifyPgLeaveRequestCreated } from "../../services/notification.service.js";
+import { notifyPgComplaintCreated, notifyPgBedAssigned, notifyPgTenancyConditionsUpdated, notifyPgLeaveRequestCreated, notifyPgTenantCheckedOut } from "../../services/notification.service.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
@@ -195,6 +195,23 @@ export const changeRoom = asyncHandler(async (req, res) => {
 export const checkoutTenant = asyncHandler(async (req, res) => {
   const { checkInId, checkOutDate, deductions, remarks } = req.body;
   const result = await pgTenancyService.checkoutTenant(checkInId, checkOutDate, deductions || [], remarks || "");
+
+  // Send push notification to the tenant
+  try {
+    const tenantId = result.checkIn.tenant._id || result.checkIn.tenant;
+    const details = {
+      buildingName: result.checkIn.pgBuilding ? result.checkIn.pgBuilding.name : "PG Building",
+      roomNumber: result.checkIn.pgRoom ? result.checkIn.pgRoom.roomNumber : "N/A",
+      bedCode: result.checkIn.pgBed ? result.checkIn.pgBed.bedCode : "N/A",
+      refundAmount: result.checkOut ? result.checkOut.refundAmount : 0,
+      checkOutDate
+    };
+    await notifyPgTenantCheckedOut(tenantId, details);
+    console.log("✅ Checkout notification sent to tenant.");
+  } catch (notifyErr) {
+    console.error("❌ Failed to send checkout notification to tenant:", notifyErr.message);
+  }
+
   return res.status(200).json(ApiResponse.success(result, "Checkout and deposit settlement completed."));
 });
 
@@ -1257,7 +1274,8 @@ export const getBuildingsForBedAssignment = asyncHandler(async (req, res) => {
     _id: b._id,
     name: b.name,
     buildingCity: b.buildingCity,
-    buildingAddress: b.buildingAddress
+    buildingAddress: b.buildingAddress,
+    totalFloors: b.totalFloors
   }));
   return res.status(200).json(ApiResponse.success(list, "Buildings retrieved successfully for bed assignment."));
 });

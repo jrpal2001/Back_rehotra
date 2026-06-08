@@ -746,19 +746,74 @@ graph TD
 *   **Role**: Owner / Manager
 *   **Method**: `POST`
 *   **URL**: `{{baseUrl}}/pg/checkout`
-*   **Body (JSON)**:
-    ```json
-    {
-      "checkInId": "{{checkInId}}",
-      "checkOutDate": "2026-06-30",
-      "deductions": [
-        { "reason": "Room wall painting stains", "amount": 800 },
-        { "reason": "Water tap damage", "amount": 200 }
-      ],
-      "remarks": "Check-out completed, room keys returned."
-    }
-    ```
-*   **Expected Response**: `200 OK` returning the completed checkout document. Refund amount will equal `securityDepositPaid - 1000`. The bed status reverts to `"Available"`.
+*   **Description**: Checks out a tenant and frees their bed. The behavior differs depending on whether the tenant has paid a security deposit:
+
+    #### Flow A: Settlement with Security Deposit (when `securityDepositPaid > 0`)
+    *   **Body (JSON)**:
+        ```json
+        {
+          "checkInId": "{{checkInId}}",
+          "checkOutDate": "2026-06-30",
+          "deductions": [
+            { "reason": "Room wall painting stains", "amount": 800 },
+            { "reason": "Water tap damage", "amount": 200 }
+          ],
+          "remarks": "Check-out completed, room keys returned."
+        }
+        ```
+    *   **Expected Response**: `200 OK` returning the completed check-in and the newly created `checkOut` settlement record. Refund amount will equal `securityDepositPaid - totalDeductions`. The bed status reverts to `"Available"`, and the tenant receives a push notification.
+        ```json
+        {
+          "success": true,
+          "message": "Checkout and deposit settlement completed.",
+          "data": {
+            "checkIn": {
+              "_id": "{{checkInId}}",
+              "status": "Completed",
+              "expectedCheckOutDate": "2026-06-30T00:00:00.000Z"
+            },
+            "checkOut": {
+              "_id": "6a21bbae1a5f6e4b7b1192fd",
+              "pgCheckIn": "{{checkInId}}",
+              "tenant": "{{tenantId}}",
+              "checkOutDate": "2026-06-30T00:00:00.000Z",
+              "totalDeductions": 1000,
+              "deductionBreakdown": [
+                { "reason": "Room wall painting stains", "amount": 800 },
+                { "reason": "Water tap damage", "amount": 200 }
+              ],
+              "refundAmount": 9000,
+              "remarks": "Check-out completed, room keys returned.",
+              "status": "Completed"
+            }
+          }
+        }
+        ```
+
+    #### Flow B: Direct Unassignment (when `securityDepositPaid === 0`)
+    *   **Body (JSON)**:
+        ```json
+        {
+          "checkInId": "{{checkInId}}",
+          "checkOutDate": "2026-06-30",
+          "remarks": "No deposit paid. Direct unassign."
+        }
+        ```
+    *   **Expected Response**: `200 OK` returning the completed check-in and `checkOut: null`. Since no deposit was paid, no settlement `PgCheckOut` record is created. The bed status reverts to `"Available"`, and the tenant receives a push notification.
+        ```json
+        {
+          "success": true,
+          "message": "Checkout and deposit settlement completed.",
+          "data": {
+            "checkIn": {
+              "_id": "{{checkInId}}",
+              "status": "Completed",
+              "expectedCheckOutDate": "2026-06-30T00:00:00.000Z"
+            },
+            "checkOut": null
+          }
+        }
+        ```
 
 ### 15b. Get Tenancy Conditions (Before Update)
 *   **Role**: Owner / Manager
