@@ -96,7 +96,7 @@ export const createLease = asyncHandler(async (req, res) => {
   });
 
   return res.status(201).json(
-    ApiResponse.success(result, "Lease agreement request sent to tenant.")
+    ApiResponse.success(result, "Lease agreement created and activated successfully.")
   );
 });
 

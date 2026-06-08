@@ -21,6 +21,7 @@ import {
   notifyAssignmentAccepted,
   notifyAssignmentRejected,
   notifyNewTenantAdded,
+  notifyTenantAssignedDirectly,
 } from "../services/notification.service.js";
 
 const IST = "Asia/Kolkata";
@@ -214,7 +215,7 @@ const createLease = async ({ user, userType, body }) => {
   }
   const durationMonths = end.diff(start, "months") || 1;
 
-  // 8. Create lease (status defaults to "Pending Acceptance")
+  // 8. Create lease (status is set directly to "Active")
   const leaseData = {
     tenant: tenantId,
     flat: flatId,
@@ -232,25 +233,37 @@ const createLease = async ({ user, userType, body }) => {
     leasePaymentStatus: "Pending",
     agreementDocument: agreementDocument || null,
     terms: terms || {},
+    status: "Active", // Directly active
   };
 
   const lease = await leaseRepository.createLeaseAgreement(leaseData);
 
-  // 9. Link tenant to owner's collection
+  // 9. Generate upfront maintenance payments if included
+  let maintenanceInstallments = 0;
+  if (lease.terms?.maintenanceIncluded && lease.terms?.maintenanceCharges > 0) {
+    const schedule = generateMaintenanceSchedule(lease);
+    if (schedule.length > 0) {
+      await leaseRepository.createMaintenancePayments(schedule);
+      maintenanceInstallments = schedule.length;
+    }
+  }
+
+  // 10. Link tenant to owner's collection
   await leaseRepository.updateOwnerTenants(lease.owner, tenantId, "add");
 
-  // 10. Update Tenant Profile (partial - not active yet)
+  // 11. Update Tenant Profile to active immediately
   await leaseRepository.updateTenantProfile(tenantId, {
     building: lease.building,
     flat: lease.flat,
     owner: lease.owner,
     manager: lease.manager,
-    isActiveTenant: false, // Remains false until acceptance
+    isActiveTenant: true, // Directly active
   });
 
-  // 11. Mark flat as reserved (double-booking protection) and update lease/terms details
+  // 12. Update flat confirmed occupant and sync lease details immediately
   flat.isAvailable = false;
   flat.tolet = false;
+  flat.tenant = tenantId; // Confirmed occupant immediately
   flat.leaseAmount = leaseAmount || 0;
   flat.leaseMaintenanceAmount = terms?.maintenanceCharges || 0;
   if (terms?.parking) {
@@ -268,18 +281,21 @@ const createLease = async ({ user, userType, body }) => {
   }
   await flat.save();
 
-  // 12. Send notification to tenant
+  // 13. Send direct check-in notifications
   try {
-    await notifyAssignmentPending(tenantId, {
+    const ownerNameStr = (flat.owner?.fullName) || "Owner";
+    await notifyTenantAssignedDirectly(tenantId, {
       flatNumber: flat.flatNumber,
       buildingName: flat.building?.buildingName || "Building",
-      ownerName: flat.owner?.fullName || "Owner",
+      ownerName: ownerNameStr,
     });
+    // Legacy notification to owner/manager
+    await notifyNewTenantAdded(lease.owner, lease.manager, tenant.fullName || "Tenant", flat.flatNumber);
   } catch (err) {
     console.error("⚠️ Failed to send lease notification:", err.message);
   }
 
-  return { lease };
+  return { lease, maintenanceInstallments };
 };
 
 /**

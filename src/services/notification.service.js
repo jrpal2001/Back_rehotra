@@ -41,6 +41,7 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "PG_TENANCY_CONDITIONS_UPDATED": null,
     "PG_LEAVE_REQUEST_CREATED": null,
     "PG_TENANT_CHECKOUT": null,
+    "FLAT_ASSIGNED": null,
 };
 
 /**
@@ -945,6 +946,17 @@ export async function notifyPgTenantCheckedOut(tenantId, details) {
 }
 
 /**
+ * 🏠 Notify tenant when owner/manager assigns them to a flat directly
+ */
+export async function notifyTenantAssignedDirectly(tenantId, details) {
+    const { flatNumber, buildingName, ownerName } = details;
+    const title = `🏠 Flat Assigned - Welcome to ${buildingName}`;
+    const body = `You have been assigned to Flat ${flatNumber} by ${ownerName || "Owner"}.`;
+    const data = { type: "FLAT_ASSIGNED", flatNumber: flatNumber || "", buildingName: buildingName || "" };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
  * 📋 Export all notification functions
  */
 export const notificationService = {
@@ -987,7 +999,8 @@ export const notificationService = {
     notifyPgBedAssigned,
     notifyPgTenancyConditionsUpdated,
     notifyPgLeaveRequestCreated,
-    notifyPgTenantCheckedOut
+    notifyPgTenantCheckedOut,
+    notifyTenantAssignedDirectly
 };
 
 export default notificationService;

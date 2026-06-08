@@ -19,9 +19,9 @@ import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import Assignment from "../models/Assignment.model.js";
 import moment from "moment-timezone";
-import { notifyNewTenantAdded, notifyAssignmentPending } from "../services/notification.service.js";
+import { notifyNewTenantAdded, notifyAssignmentPending, notifyTenantAssignedDirectly } from "../services/notification.service.js";
 import { authService } from "../services/auth.service.js";
-import { makePeriod } from "./rent.controller.js";
+import { makePeriod, getReportPeriod } from "./rent.controller.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
 import { LeaseAgreement } from "../lease/LeaseAgreement.model.js";
 import { LandSell } from "../models/landsell.model.js";
@@ -943,8 +943,7 @@ const assignTenant = asyncHandler(async (req, res) => {
     });
 
     // ==============================
-    // 🆕 Create Assignment Record with "Pending Acceptance" (Source of Truth)
-    // Tenant must accept before assignment goes Active
+    // 🆕 Create Assignment Record directly as "Active" (Source of Truth)
     // ==============================
     const paymentMode = conditions?.paymentMode || "Postpaid";
     const paidDateForEveryMonth = conditions?.paidDateForEveryMonth || 5;
@@ -967,7 +966,7 @@ const assignTenant = asyncHandler(async (req, res) => {
       createdBy: user._id,
       createdByRole: user.role,
       tenantType: "Primary",
-      status: "Pending Acceptance",  // 🆕 Not Active until tenant accepts
+      status: "Active",  // 🆕 Direct active
       rentAmount: finalRentAmount,
       leaseStart: conditions?.rentStartDate || new Date(),
       leaseEnd: conditions?.leaseEnd || leaseEnd || null,
@@ -1013,7 +1012,7 @@ const assignTenant = asyncHandler(async (req, res) => {
     });
 
     // ==============================
-    // 🔒 Lock Flat (prevent double-booking) but do NOT activate tenant yet
+    // 🔒 Lock Flat and Set Active Tenant
     // ==============================
     flat.isAvailable = false;
     if (tenant.maritalStatus === "Bachelor" && flat.membersAllowed > 1) {
@@ -1024,13 +1023,13 @@ const assignTenant = asyncHandler(async (req, res) => {
     flat.tolet = false;
     flat.flatImage = [];
     flat.toletSince = null;
-    // Do NOT set flat.tenant yet — only after tenant accepts
+    flat.tenant = tenant._id; // Set tenant reference immediately
     await flat.save();
 
     await building.updateFlatStats();
 
     // ==============================
-    // 🔄 Backward Compat: Update Tenant deprecated fields (partial — not activated)
+    // 🔄 Backward Compat: Update Tenant deprecated fields
     // ==============================
     tenant.building = buildingId;
     tenant.flat = flatId;
@@ -1080,19 +1079,71 @@ const assignTenant = asyncHandler(async (req, res) => {
       payments: [],
     };
 
-    // 🆕 Do NOT set tenant.isActiveTenant = true yet — only after acceptance
-    // tenant.isActiveTenant remains false
+    tenant.isActiveTenant = true; // Directly active
     tenant.rentStatus = "Pending";
     await tenant.save();
 
-    // 📱 Send notification to tenant for acceptance
+    // ==============================
+    // 📅 Auto-generate first rent record
+    // ==============================
+    const tempTenantForPeriod = {
+      conditions: {
+        rentStartDate: conditions?.rentStartDate || assignment.leaseStart || new Date(),
+        paymentMode: paymentMode,
+        paidDateForEveryMonth: paidDateForEveryMonth,
+      },
+      leaseStart: assignment.leaseStart || new Date(),
+    };
+
+    const rentStartDateForPeriod = conditions?.rentStartDate
+      ? new Date(conditions.rentStartDate)
+      : new Date();
+    const firstPeriod = makePeriod(tempTenantForPeriod, rentStartDateForPeriod);
+
+    const { reportMonth, reportYear } = getReportPeriod(paymentMode, firstPeriod.month, firstPeriod.year);
+
+    const firstRent = await Rent.create({
+      tenant: tenant._id,
+      flat: flatId,
+      building: buildingId,
+      owner: flat.owner,
+      manager: flat.manager || null,
+      assignment: assignment._id,
+      month: firstPeriod.month,
+      year: firstPeriod.year,
+      reportMonth,
+      reportYear,
+      rentStartDate: firstPeriod.rentStartDate,
+      rentEndDate: firstPeriod.rentEndDate,
+      rentDueDate: firstPeriod.rentDueDate,
+      baseRent: assignment.rentAmount,
+      maintenanceCharges: finalMaintenanceCharges || 0,
+      previousBalance: 0,
+      expenses: 0,
+      totalPaid: 0,
+      totalPayable: assignment.rentAmount + (finalMaintenanceCharges || 0),
+      remainingBalance: assignment.rentAmount + (finalMaintenanceCharges || 0),
+      paymentStatus: "Pending",
+    });
+
+    assignment.rentHistory.push(firstRent._id);
+    await assignment.save();
+
+    // 📱 Send notifications
     try {
       const ownerDoc = await Owner.findById(flat.owner).select("fullName").lean();
-      await notifyAssignmentPending(tenant._id, {
+      await notifyTenantAssignedDirectly(tenant._id, {
         flatNumber: flat.flatNumber,
         buildingName: building.buildingName,
         ownerName: ownerDoc?.fullName || "Owner",
       });
+      // Legacy notification to owner/manager
+      await notifyNewTenantAdded(
+        flat.owner,
+        flat.manager || null,
+        tenant.fullName || "Tenant",
+        flat.flatNumber
+      );
     } catch (notifyErr) {
       console.error("⚠️ Push notification failed (continuing):", notifyErr.message);
     }
@@ -1104,14 +1155,21 @@ const assignTenant = asyncHandler(async (req, res) => {
           flatId: flat._id,
           buildingId: building._id,
           assignmentId: assignment._id,
-          assignmentStatus: "Pending Acceptance",  // 🆕 Let frontend know
+          assignmentStatus: "Active",
           rentAmount: finalRentAmount,
           securityDeposit: finalSecurityDeposit,
           maintenanceCharges: finalMaintenanceCharges,
           rentNegotiated: flat.rentNegotiable,
-          conditions
+          conditions,
+          firstRent: {
+            rentId: firstRent._id,
+            month: firstRent.month,
+            year: firstRent.year,
+            dueDate: firstPeriod.rentDueDate,
+            paymentMode,
+          }
         },
-        "Tenant assignment created. Waiting for tenant acceptance.",
+        "Tenant assigned directly and assignment is now active.",
         null
       )
     );
