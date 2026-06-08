@@ -1747,7 +1747,7 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       })
       .populate("owner", "fullName phone email rehotraID profilePhoto")
       .populate("manager", "fullName phone email rehotraID profilePhoto")
-      .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable updatedAt manager leaseAmount leaseMaintenanceAmount usageType")
+      .select("flatNumber flatType floorLabel floorNumber rent securityDeposit maintenanceCharges membersAllowed areaInSqFt layoutDetails flatImage preferences toletSince rentNegotiable createdAt updatedAt manager leaseAmount leaseMaintenanceAmount usageType")
       .sort(toletSortOptions)
       .skip(skip)
       .limit(limit)
@@ -1779,8 +1779,12 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       }
     }
 
+    const flatOwnerId = flat.building?.owner?._id || flat.owner?._id;
+    const createdByMe = flatOwnerId?.toString() === user._id.toString();
+
     return {
       flatId: flat._id,
+      type: "toletFlat",
       flatNumber: flat.flatNumber,
       flatType: flat.flatType,
       floorLabel: flat.floorLabel,
@@ -1800,6 +1804,7 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       flatImages: flat.flatImage || [],
       preferences: flat.preferences || {},
       toletSince: flat.toletSince,
+      createdAt: flat.createdAt,
       updatedAt: flat.updatedAt,
       // Building
       buildingId: flat.building?._id,
@@ -1812,7 +1817,7 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       propertyDirection: flat.building?.propertyDirection,
       buildingAmenities: flat.building?.amenities || {},
       // Owner (other owner)
-      ownerId: flat.building?.owner?._id || flat.owner?._id,
+      ownerId: flatOwnerId,
       ownerName: flat.building?.owner?.fullName || flat.owner?.fullName,
       ownerPhone: flat.building?.owner?.phone || flat.owner?.phone,
       ownerEmail: flat.building?.owner?.email || flat.owner?.email,
@@ -1827,10 +1832,11 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       managerProfilePhoto: flat.manager?.profilePhoto || flat.building?.managers?.[0]?.profilePhoto || "",
       // Distance
       distanceKm,
+      createdByMe,
     };
   });
 
-  // ===== ADD DISTANCE TO BUILDING SALES =====
+  // ===== ADD DISTANCE AND createdByMe TO BUILDING SALES =====
   const buildingSales = buildingSalesRaw.map((property) => {
     const coords = parseLocation(property.location);
     let distanceKm = null;
@@ -1839,13 +1845,17 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       distanceKm = calculateDistance(latitude, longitude, coords.latitude, coords.longitude);
     }
 
+    const createdByMe = property.listedBy?.toString() === user._id.toString();
+
     return {
       ...property,
+      type: "buildingSale",
       distanceKm,
+      createdByMe,
     };
   });
 
-  // ===== ADD DISTANCE TO LAND SALES =====
+  // ===== ADD DISTANCE AND createdByMe TO LAND SALES =====
   const landSales = landSalesRaw.map((property) => {
     const coords = parseLocation(property.location);
     let distanceKm = null;
@@ -1854,10 +1864,22 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
       distanceKm = calculateDistance(latitude, longitude, coords.latitude, coords.longitude);
     }
 
+    const createdByMe = property.listedBy?.toString() === user._id.toString();
+
     return {
       ...property,
+      type: "landSale",
       distanceKm,
+      createdByMe,
     };
+  });
+
+  // ===== CREATE COMBINED ARRAY SORTED BY RECENT CREATED TIME =====
+  const all = [...toletFlats, ...buildingSales, ...landSales];
+  all.sort((a, b) => {
+    const dateA = a.createdAt ? new Date(a.createdAt) : new Date(0);
+    const dateB = b.createdAt ? new Date(b.createdAt) : new Date(0);
+    return dateB - dateA; // Sort descending (recent first)
   });
 
   return res.status(200).json(
@@ -1866,6 +1888,7 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
         toletFlats,
         buildingSales,
         landSales,
+        all,
       },
       "All properties fetched successfully",
       {
