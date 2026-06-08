@@ -361,9 +361,7 @@ export const approveLeaveRequestSchema = Joi.object({
 
 // 💳 Log Payment Schema
 export const logPaymentSchema = Joi.object({
-  pgCheckIn: objectIdSchema.required().messages({
-    "any.required": "pgCheckIn ID is required."
-  }),
+  pgCheckIn: objectIdSchema.optional(),
   pgBill: objectIdSchema.optional(),
   paymentType: Joi.string().valid("Rent", "Security Deposit", "Expense").required().messages({
     "any.required": "paymentType is required."
@@ -377,6 +375,8 @@ export const logPaymentSchema = Joi.object({
     "any.required": "paymentMode is required."
   }),
   transactionId: Joi.string().trim().allow("").optional()
+}).or("pgCheckIn", "pgBill").messages({
+  "object.missing": "At least one of pgCheckIn or pgBill must be provided."
 });
 
 // 🔧 Log Expense Schema
@@ -478,6 +478,21 @@ export const applyDiscountSchema = Joi.object({
     "number.min": "discountAmount cannot be negative."
   }),
   remarks: Joi.string().trim().allow("").optional()
+});
+
+export const assignPgBuildingManagerSchema = Joi.object({
+  buildingId: objectIdSchema.required().messages({
+    "any.required": "buildingId is required."
+  }),
+  managerId: objectIdSchema.required().messages({
+    "any.required": "managerId is required."
+  })
+});
+
+export const unassignPgBuildingManagerSchema = Joi.object({
+  buildingId: objectIdSchema.required().messages({
+    "any.required": "buildingId is required."
+  })
 });
 
 

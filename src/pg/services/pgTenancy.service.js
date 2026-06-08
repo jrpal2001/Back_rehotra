@@ -641,6 +641,342 @@ const getLeaveRequests = async (checkInId, statusFilter, user, userType) => {
   return cleanLeaves;
 };
 
+// Format floor label based on floorNo or roomNumber fallback (internal helper copy)
+const getFloorLabel = (floorNo, roomNumber) => {
+  if (floorNo !== undefined && floorNo !== null) {
+    const num = parseInt(floorNo, 10);
+    if (num === 0) return "Ground Floor";
+    const suffix = num === 1 ? "st" : num === 2 ? "nd" : num === 3 ? "rd" : "th";
+    return `${num}${suffix} Floor`;
+  }
+
+  const firstChar = roomNumber ? roomNumber.trim().charAt(0) : "";
+  if (firstChar === "G" || firstChar === "g" || firstChar === "0") {
+    return "Ground Floor";
+  } else if (!isNaN(parseInt(firstChar, 10))) {
+    const num = parseInt(firstChar, 10);
+    const suffix = num === 1 ? "st" : num === 2 ? "nd" : num === 3 ? "rd" : "th";
+    return `${num}${suffix} Floor`;
+  }
+
+  return "Ground Floor";
+};
+
+/**
+ * Get aggregated rent details (rent, security deposit, expenses, leaves/discounts) by checkInId
+ */
+const getRentDetails = async (checkInId, user, userType) => {
+  // Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Check-in record not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Verify access: owner, manager, admin, or associated tenant
+  let hasAccess = false;
+  if (userType === "owner") {
+    hasAccess = checkIn.pgBuilding.owner.toString() === user._id.toString();
+  } else if (userType === "manager") {
+    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager.toString() === user._id.toString();
+  } else if (userType === "admin") {
+    hasAccess = true;
+  } else if (userType === "tenant" || userType === "Tenant") {
+    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  }
+
+  if (!hasAccess) {
+    const err = new Error("Access Denied. You do not have permission to view these details.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const PgBill = mongoose.model("PgBill");
+  const PgPayment = mongoose.model("PgPayment");
+  const PgExpense = mongoose.model("PgExpense");
+  const PgLeaveRequest = mongoose.model("PgLeaveRequest");
+
+  // 1. Get Rent/Bill details
+  const today = new Date();
+  let bill = await PgBill.findOne({
+    pgCheckIn: checkInId,
+    rentStartDate: { $lte: today },
+    rentEndDate: { $gte: today }
+  });
+
+  if (!bill) {
+    bill = await PgBill.findOne({ pgCheckIn: checkInId }).sort({ rentStartDate: -1 });
+  }
+
+  const rent = bill ? {
+    billId: bill._id,
+    month: bill.month,
+    year: bill.year,
+    rentStartDate: bill.rentStartDate,
+    rentEndDate: bill.rentEndDate,
+    dueDate: bill.dueDate,
+    baseRent: bill.baseRent,
+    foodCharges: bill.foodCharges,
+    electricityCharges: bill.electricityCharges,
+    otherCharges: bill.otherCharges,
+    expenseCharges: bill.expenseCharges,
+    previousBalance: bill.previousBalance,
+    discountAmount: bill.discountAmount,
+    totalPayable: bill.totalPayable,
+    totalPaid: bill.totalPaid,
+    status: bill.status,
+    remainingBalance: Math.max(0, bill.totalPayable - bill.totalPaid)
+  } : null;
+
+  // 2. Get Security Deposit details
+  const sdPayments = await PgPayment.find({
+    pgCheckIn: checkInId,
+    paymentType: "Security Deposit"
+  }).sort({ paymentDate: -1 });
+
+  const sdTotal = checkIn.pgRoom?.securityDepositPerBed || 0;
+  const sdPaid = sdPayments.reduce((sum, p) => sum + p.amount, 0);
+  const sdRemaining = Math.max(0, sdTotal - sdPaid);
+
+  let sdStatus = "Pending";
+  if (sdPaid >= sdTotal) {
+    sdStatus = "Paid";
+  } else if (sdPaid > 0) {
+    sdStatus = "Partially Paid";
+  }
+
+  const securityDeposit = {
+    totalExpected: sdTotal,
+    totalPaid: sdPaid,
+    remainingBalance: sdRemaining,
+    status: sdStatus,
+    payments: sdPayments
+  };
+
+  // 3. Get Expenses list
+  const expenses = await PgExpense.find({ pgCheckIn: checkInId }).sort({ dateLogged: -1 });
+
+  // 4. Get Leave/Discount list
+  const leaves = await PgLeaveRequest.find({ pgCheckIn: checkInId, status: "Approved" }).sort({ startDate: -1 });
+  const discounts = [];
+
+  // Add manual discount from active/latest bill if present
+  if (bill && bill.discountAmount > 0) {
+    discounts.push({
+      type: "Manual",
+      discountAmount: bill.discountAmount,
+      reason: bill.discountRemarks || "Manual discount applied by owner/manager",
+      applied: true
+    });
+  }
+
+  // Add leave discounts
+  leaves.forEach(leave => {
+    discounts.push({
+      type: "Leave",
+      leaveRequestId: leave._id,
+      startDate: leave.startDate,
+      endDate: leave.endDate,
+      reason: leave.reason || "Approved leave discount",
+      discountAmount: leave.leaveDiscountAmount || 0,
+      applied: leave.leaveDiscountApplied || false
+    });
+  });
+
+  const totalPayableWithSecurityDeposit = (rent ? rent.totalPayable : 0) + sdTotal;
+  const totalRemainingWithSecurityDeposit = (rent ? rent.remainingBalance : 0) + sdRemaining;
+
+  return {
+    checkInId: checkIn._id,
+    totalPayableWithSecurityDeposit,
+    totalRemainingWithSecurityDeposit,
+    rent,
+    securityDeposit,
+    expenses,
+    discounts
+  };
+};
+
+/**
+ * Get dashboard details (building, room, bed, check-in conditions) by checkInId
+ */
+const getAssignedDetails = async (checkInId, user, userType) => {
+  // Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Find check-in and populate all related entities
+  const PgCheckIn = mongoose.model("PgCheckIn");
+  const checkIn = await PgCheckIn.findById(checkInId)
+    .populate("tenant", "_id fullName phone email profilePhoto rehotraID")
+    .populate({
+      path: "pgBuilding",
+      populate: { path: "owner manager", select: "_id fullName phone email" }
+    })
+    .populate("pgRoom")
+    .populate("pgBed");
+
+  if (!checkIn) {
+    const err = new Error("Check-in record not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Verify access: owner, manager, admin, or associated tenant
+  let hasAccess = false;
+  if (userType === "owner") {
+    hasAccess = checkIn.pgBuilding.owner._id.toString() === user._id.toString();
+  } else if (userType === "manager") {
+    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager._id.toString() === user._id.toString();
+  } else if (userType === "admin") {
+    hasAccess = true;
+  } else if (userType === "tenant" || userType === "Tenant") {
+    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  }
+
+  if (!hasAccess) {
+    const err = new Error("Access Denied. You do not have permission to view these details.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const building = checkIn.pgBuilding ? {
+    buildingId: checkIn.pgBuilding._id,
+    name: checkIn.pgBuilding.name,
+    description: checkIn.pgBuilding.description,
+    buildingAddress: checkIn.pgBuilding.buildingAddress,
+    buildingCity: checkIn.pgBuilding.buildingCity,
+    buildingState: checkIn.pgBuilding.buildingState,
+    buildingPinCode: checkIn.pgBuilding.buildingPinCode,
+    buildingLocation: checkIn.pgBuilding.buildingLocation,
+    genderType: checkIn.pgBuilding.genderType,
+    foodAllowType: checkIn.pgBuilding.foodAllowType,
+    commonAmenities: checkIn.pgBuilding.commonAmenities || [],
+    rules: checkIn.pgBuilding.rules || [],
+    pgImages: checkIn.pgBuilding.pgImages || [],
+    caretaker: checkIn.pgBuilding.caretaker,
+    mealConfig: checkIn.pgBuilding.mealConfig,
+    cleaningConfig: checkIn.pgBuilding.cleaningConfig,
+    isActive: checkIn.pgBuilding.isActive
+  } : null;
+
+  const room = checkIn.pgRoom ? {
+    roomId: checkIn.pgRoom._id,
+    roomNumber: checkIn.pgRoom.roomNumber,
+    floorNo: checkIn.pgRoom.floorNo,
+    floorLabel: getFloorLabel(checkIn.pgRoom.floorNo, checkIn.pgRoom.roomNumber),
+    roomType: checkIn.pgRoom.roomType,
+    bathroomType: checkIn.pgRoom.bathroomType,
+    sharingCapacity: checkIn.pgRoom.sharingCapacity,
+    baseRentPerBed: checkIn.pgRoom.baseRentPerBed,
+    securityDepositPerBed: checkIn.pgRoom.securityDepositPerBed,
+    roomAmenities: checkIn.pgRoom.roomAmenities || [],
+    roomImages: checkIn.pgRoom.roomImages || [],
+    isOffline: checkIn.pgRoom.isOffline
+  } : null;
+
+  const bed = checkIn.pgBed ? {
+    bedId: checkIn.pgBed._id,
+    bedCode: checkIn.pgBed.bedCode,
+    status: checkIn.pgBed.status,
+    bedAmenities: checkIn.pgBed.bedAmenities || [],
+    isOffline: checkIn.pgBed.isOffline
+  } : null;
+
+  const checkInDetails = {
+    checkInId: checkIn._id,
+    tenant: checkIn.tenant ? {
+      tenantId: checkIn.tenant._id,
+      fullName: checkIn.tenant.fullName,
+      phone: checkIn.tenant.phone,
+      email: checkIn.tenant.email,
+      profilePhoto: checkIn.tenant.profilePhoto,
+      rehotraID: checkIn.tenant.rehotraID
+    } : null,
+    checkInDate: checkIn.checkInDate,
+    expectedCheckOutDate: checkIn.expectedCheckOutDate,
+    rentAmount: checkIn.rentAmount,
+    securityDepositPaid: checkIn.securityDepositPaid,
+    rentDueDay: checkIn.rentDueDay,
+    status: checkIn.status,
+    addOns: checkIn.addOns,
+    pendingUpdates: checkIn.pendingUpdates
+  };
+
+  return {
+    building,
+    room,
+    bed,
+    checkIn: checkInDetails
+  };
+};
+
+/**
+ * Get all active assigned beds list, filtered dynamically by user role scope
+ */
+const getAssignedBedsList = async (user, userType) => {
+  const PgCheckIn = mongoose.model("PgCheckIn");
+  const PgBuilding = mongoose.model("PgBuilding");
+
+  let query = { status: "Active" };
+
+  if (userType === "tenant") {
+    query.tenant = user._id;
+  } else if (userType === "owner") {
+    const buildings = await PgBuilding.find({ owner: user._id }).select("_id");
+    query.pgBuilding = { $in: buildings.map(b => b._id) };
+  } else if (userType === "manager") {
+    const buildings = await PgBuilding.find({ manager: user._id }).select("_id");
+    query.pgBuilding = { $in: buildings.map(b => b._id) };
+  } else if (userType === "admin") {
+    // no building filter
+  } else {
+    const err = new Error("Unauthorized role.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const checkIns = await PgCheckIn.find(query)
+    .populate("tenant", "_id fullName phone email rehotraID")
+    .populate("pgBuilding", "_id name")
+    .populate("pgRoom", "_id roomNumber")
+    .populate("pgBed", "_id bedCode")
+    .sort({ createdAt: -1 });
+
+  return checkIns.map((checkIn) => ({
+    checkInId: checkIn._id,
+    building: checkIn.pgBuilding ? {
+      id: checkIn.pgBuilding._id,
+      name: checkIn.pgBuilding.name
+    } : null,
+    room: checkIn.pgRoom ? {
+      id: checkIn.pgRoom._id,
+      roomNumber: checkIn.pgRoom.roomNumber
+    } : null,
+    bed: checkIn.pgBed ? {
+      id: checkIn.pgBed._id,
+      bedCode: checkIn.pgBed.bedCode
+    } : null,
+    tenant: checkIn.tenant ? {
+      id: checkIn.tenant._id,
+      fullName: checkIn.tenant.fullName,
+      phone: checkIn.tenant.phone,
+      email: checkIn.tenant.email,
+      rehotraID: checkIn.tenant.rehotraID
+    } : null
+  }));
+};
+
 export const pgTenancyService = {
   createBookingProposal,
   confirmCheckIn,
@@ -649,7 +985,10 @@ export const pgTenancyService = {
   directAssignBed,
   updateTenancyConditions,
   getTenancyConditions,
-  getLeaveRequests
+  getLeaveRequests,
+  getRentDetails,
+  getAssignedDetails,
+  getAssignedBedsList
 };
 
 export default pgTenancyService;

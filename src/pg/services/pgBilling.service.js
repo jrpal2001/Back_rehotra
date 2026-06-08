@@ -3,7 +3,9 @@ import { calculateRentPeriod, getDaysCountInclusive } from "../utils/pgHelper.js
 import PgBill from "../model/PgBill.model.js";
 import PgExpense from "../model/PgExpense.model.js";
 import PgLeaveRequest from "../model/PgLeaveRequest.model.js";
+import PgPayment from "../model/PgPayment.model.js";
 import moment from "moment-timezone";
+import mongoose from "mongoose";
 
 /**
  * Automates bill generation for all active check-ins whose billing cycles are starting soon (in 3-5 days)
@@ -253,9 +255,189 @@ const integrateNewExpense = async (expenseId) => {
   return null;
 };
 
+/**
+ * Retrieve security deposit details and payments for a check-in
+ *
+ * @param {string} checkInId
+ * @param {object} user
+ * @param {string} userType
+ * @returns {Promise<object>}
+ */
+const getSecurityDepositDetails = async (checkInId, user, userType) => {
+  // Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Check-in record not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Verify access: owner, manager, admin, or associated tenant
+  let hasAccess = false;
+  if (userType === "owner") {
+    hasAccess = checkIn.pgBuilding.owner.toString() === user._id.toString();
+  } else if (userType === "manager") {
+    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager.toString() === user._id.toString();
+  } else if (userType === "admin") {
+    hasAccess = true;
+  } else if (userType === "tenant" || userType === "Tenant") {
+    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  }
+
+  if (!hasAccess) {
+    const err = new Error("Access Denied. You do not have permission to view these details.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // Get all payments of type "Security Deposit" for this check-in
+  const payments = await PgPayment.find({
+    pgCheckIn: checkInId,
+    paymentType: "Security Deposit"
+  }).sort({ paymentDate: -1 });
+
+  // Calculate deposit details
+  const total = checkIn.pgRoom?.securityDepositPerBed || 0;
+  const paid = payments.reduce((sum, p) => sum + p.amount, 0);
+  const remaining = Math.max(0, total - paid);
+
+  let status = "Pending";
+  if (paid >= total) {
+    status = "Paid";
+  } else if (paid > 0) {
+    status = "Partially Paid";
+  }
+
+  return {
+    total,
+    paid,
+    remaining,
+    status,
+    payments
+  };
+};
+
+/**
+ * Retrieve current rent bill details, approved leave status, and expenses for a check-in
+ *
+ * @param {string} checkInId
+ * @param {object} user
+ * @param {string} userType
+ * @returns {Promise<object>}
+ */
+const getCurrentPgRent = async (checkInId, user, userType) => {
+  // Validate ObjectId
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Check-in record not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Verify access: owner, manager, admin, or associated tenant
+  let hasAccess = false;
+  if (userType === "owner") {
+    hasAccess = checkIn.pgBuilding.owner.toString() === user._id.toString();
+  } else if (userType === "manager") {
+    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager.toString() === user._id.toString();
+  } else if (userType === "admin") {
+    hasAccess = true;
+  } else if (userType === "tenant" || userType === "Tenant") {
+    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  }
+
+  if (!hasAccess) {
+    const err = new Error("Access Denied. You do not have permission to view these details.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const today = new Date();
+
+  // Find the monthly bill covering today's date
+  let bill = await PgBill.findOne({
+    pgCheckIn: checkInId,
+    rentStartDate: { $lte: today },
+    rentEndDate: { $gte: today }
+  });
+
+  // Fallback: If no bill covers today's date, return the latest generated bill
+  if (!bill) {
+    bill = await PgBill.findOne({ pgCheckIn: checkInId })
+      .sort({ rentStartDate: -1 });
+  }
+
+  if (!bill) {
+    const err = new Error("No bills found for this check-in.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Check if leave request is approved for this month's bill period
+  const leave = await PgLeaveRequest.findOne({
+    pgCheckIn: checkInId,
+    status: "Approved",
+    $or: [
+      { startDate: { $gte: bill.rentStartDate, $lte: bill.rentEndDate } },
+      { endDate: { $gte: bill.rentStartDate, $lte: bill.rentEndDate } }
+    ]
+  });
+
+  const isLeaveApproved = !!leave;
+  const leaveStartDate = leave ? leave.startDate : null;
+  const leaveEndDate = leave ? leave.endDate : null;
+
+  // Retrieve expenses list for that month
+  const expenses = await PgExpense.find({ pgBill: bill._id });
+
+  const remainingBalance = Math.max(0, bill.totalPayable - bill.totalPaid);
+
+  return {
+    _id: bill._id,
+    pgCheckIn: bill.pgCheckIn,
+    month: bill.month,
+    year: bill.year,
+    rentStartDate: bill.rentStartDate,
+    rentEndDate: bill.rentEndDate,
+    dueDate: bill.dueDate,
+    baseRent: bill.baseRent,
+    foodCharges: bill.foodCharges,
+    electricityCharges: bill.electricityCharges,
+    otherCharges: bill.otherCharges,
+    expenseCharges: bill.expenseCharges,
+    previousBalance: bill.previousBalance,
+    discountAmount: bill.discountAmount,
+    totalPayable: bill.totalPayable,
+    totalPaid: bill.totalPaid,
+    status: bill.status,
+    createdAt: bill.createdAt,
+    updatedAt: bill.updatedAt,
+    __v: bill.__v,
+    remainingBalance,
+    isLeaveApproved,
+    leaveStartDate,
+    leaveEndDate,
+    expenses
+  };
+};
+
 export const pgBillingService = {
   generateCycleBills,
-  integrateNewExpense
+  integrateNewExpense,
+  getSecurityDepositDetails,
+  getCurrentPgRent
 };
 
 export default pgBillingService;

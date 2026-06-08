@@ -513,6 +513,30 @@ const getRoomsDetailsByBuilding = async (buildingId, user, userType, filters = {
     throw err;
   }
 
+  // Self-healing check: Fix any rooms missing floorNo in database by deriving it from roomNumber
+  const PgRoom = mongoose.model("PgRoom");
+  const unconfiguredRooms = await PgRoom.find({
+    pgBuilding: buildingId,
+    $or: [
+      { floorNo: { $exists: false } },
+      { floorNo: null }
+    ]
+  });
+
+  if (unconfiguredRooms.length > 0) {
+    for (const room of unconfiguredRooms) {
+      const firstChar = room.roomNumber ? room.roomNumber.trim().charAt(0) : "";
+      let derivedFloor = 0;
+      if (firstChar === "G" || firstChar === "g" || firstChar === "0") {
+        derivedFloor = 0;
+      } else if (!isNaN(parseInt(firstChar, 10))) {
+        derivedFloor = parseInt(firstChar, 10);
+      }
+      room.floorNo = derivedFloor;
+      await room.save();
+    }
+  }
+
   // 3️⃣ Verify Owner or Manager authorization
   const isOwnerOfBuilding = userType === "owner" && building.owner.toString() === user._id.toString();
   const isManagerOfBuilding = userType === "manager" && building.manager && building.manager.toString() === user._id.toString();
@@ -946,6 +970,136 @@ const getBuildingDetails = async (buildingId, user, userType) => {
   return building;
 };
 
+/**
+ * Assign a PG Building to a Manager
+ *
+ * @param {string} buildingId
+ * @param {string} managerId
+ * @param {string} ownerId
+ * @returns {Promise<object>}
+ */
+const assignPgBuildingToManager = async (buildingId, managerId, ownerId) => {
+  const PgBuilding = mongoose.model("PgBuilding");
+  const Manager = mongoose.model("Manager");
+
+  // 1️⃣ Fetch PG Building and verify ownership
+  const building = await PgBuilding.findById(buildingId);
+  if (!building) {
+    const err = new Error("PG Building not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+  if (building.owner.toString() !== ownerId.toString()) {
+    const err = new Error("Access Denied. You do not own this PG building.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // 2️⃣ Fetch Manager and verify relationship
+  const manager = await Manager.findOne({ _id: managerId, owner: ownerId });
+  if (!manager) {
+    const err = new Error("Manager not found or not authorized.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // 3️⃣ Verify if building is already assigned to another manager
+  if (building.manager && building.manager.toString() !== managerId.toString()) {
+    const err = new Error("This building is already assigned to another manager. Please unassign first.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // 4️⃣ Assign building to manager
+  building.manager = managerId;
+  await building.save();
+
+  // 5️⃣ Update manager's managedBuildings list
+  if (!manager.managedBuildings.includes(buildingId)) {
+    manager.managedBuildings.push(buildingId);
+    await manager.save();
+  }
+
+  return {
+    buildingId,
+    managerId,
+    message: "Manager assigned successfully to PG building"
+  };
+};
+
+/**
+ * Unassign a Manager from a PG Building
+ *
+ * @param {string} buildingId
+ * @param {string} ownerId
+ * @returns {Promise<object>}
+ */
+const unassignPgBuildingManager = async (buildingId, ownerId) => {
+  const PgBuilding = mongoose.model("PgBuilding");
+  const Manager = mongoose.model("Manager");
+
+  // 1️⃣ Fetch PG Building and verify ownership
+  const building = await PgBuilding.findById(buildingId);
+  if (!building) {
+    const err = new Error("PG Building not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+  if (building.owner.toString() !== ownerId.toString()) {
+    const err = new Error("Access Denied. You do not own this PG building.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const managerId = building.manager;
+
+  // 2️⃣ Unassign manager from building
+  building.manager = null;
+  await building.save();
+
+  // 3️⃣ Remove building from manager's managedBuildings list
+  if (managerId) {
+    const manager = await Manager.findById(managerId);
+    if (manager) {
+      manager.managedBuildings = manager.managedBuildings.filter(
+        (b) => b.toString() !== buildingId.toString()
+      );
+      await manager.save();
+    }
+  }
+
+  return {
+    buildingId,
+    message: "Manager unassigned successfully from PG building"
+  };
+};
+
+/**
+ * Get all PG Buildings with their assigned Managers
+ *
+ * @param {string} ownerId
+ * @returns {Promise<array>}
+ */
+const getPgBuildingsWithManagers = async (ownerId) => {
+  const PgBuilding = mongoose.model("PgBuilding");
+
+  const buildings = await PgBuilding.find({ owner: ownerId })
+    .select("_id name manager")
+    .populate("manager", "_id fullName phone profilePhoto")
+    .lean();
+
+  return buildings.map((building) => ({
+    buildingId: building._id,
+    buildingName: building.name,
+    manager: building.manager ? {
+      managerId: building.manager._id,
+      managerName: building.manager.fullName,
+      phone: building.manager.phone,
+      profilePhoto: building.manager.profilePhoto
+    } : null
+  }));
+};
+
 export const pgSetupService = {
   onboardBuilding,
   onboardRoom,
@@ -958,7 +1112,10 @@ export const pgSetupService = {
   getBuildingFloors,
   getRoomDetails,
   getBedDetails,
-  getBuildingDetails
+  getBuildingDetails,
+  assignPgBuildingToManager,
+  unassignPgBuildingManager,
+  getPgBuildingsWithManagers
 };
 
 export default pgSetupService;

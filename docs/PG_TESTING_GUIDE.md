@@ -539,12 +539,12 @@ graph TD
 *   **Body (JSON)**:
     ```json
     {
-      "pgCheckIn": "{{checkInId}}",
-      "pgBill": "{{billId}}",
+      "pgBill": "{{billId}}", // Resolves pgCheckIn automatically from the bill. Alternatively, pass pgCheckIn and set pgBill to null for deposits.
       "paymentType": "Rent",
       "amount": 8950, // baseRent (8500) + damageExpense (450)
       "paymentMode": "UPI",
-      "transactionId": "TXN987654321"
+      "paymentDate": "2026-06-08T00:00:00.000Z", // Optional. Defaults to current system date.
+      "transactionId": "TXN987654321" // Optional.
     }
     ```
 *   **Expected Response**: `201 Created` returning the saved `PgPayment` containing a unique generated receipt code (e.g. `RNT-XXXXXXXX`). The bill status changes to `Paid`, and any expenses linked to this bill (`pgBill`) automatically have their status updated to `"Paid"`.
@@ -562,6 +562,90 @@ graph TD
     ```
 *   **Description**: Applies a discount amount and remarks directly to a bill. Recalculates the bill's `totalPayable` and status. If the discount exceeds the total charges, the remainder carries forward to the next month's bill as a credit.
 *   **Expected Response**: `200 OK` returning the updated bill details.
+
+### 11c. Get Security Deposit Details
+*   **Role**: Owner / Manager / Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/security-deposit`
+*   **Description**: Retrieves the security deposit breakdown (expected total, paid payments sum, remaining balance, and status) along with all logged payment receipts of type `"Security Deposit"`. Enforces permissions to ensure only authorized Owner, Manager, Admin, or the Tenant themselves can view this data.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Security deposit details retrieved successfully.",
+      "data": {
+        "total": 10000,
+        "paid": 5000,
+        "remaining": 5000,
+        "status": "Partially Paid",
+        "payments": [
+          {
+            "_id": "6a21bbae1a5f6e4b7b1192fa",
+            "pgCheckIn": "{{checkInId}}",
+            "tenant": "{{tenantId}}",
+            "pgBill": null,
+            "paymentType": "Security Deposit",
+            "amount": 5000,
+            "paymentDate": "2026-06-06T08:35:59.000Z",
+            "paymentMode": "UPI",
+            "transactionId": "TXN_ABC123XYZ",
+            "receiptNumber": "SDP-XXXXXX"
+          }
+        ]
+      }
+    }
+    ```
+
+### 11d. Get Current PG Rent/Bill Details
+*   **Role**: Owner / Manager / Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/current-rent`
+*   **Description**: Retrieves the monthly PG bill covering the current system date. If no bill covers today's date, it falls back to returning the latest generated bill. Enforces permissions to ensure only authorized Owner, Manager, Admin, or the Tenant themselves can view this data.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Current PG rent details retrieved successfully.",
+      "data": {
+        "_id": "6a21bbae1a5f6e4b7b1192fb",
+        "pgCheckIn": "{{checkInId}}",
+        "tenant": {
+          "_id": "{{tenantId}}",
+          "fullName": "Amit Sharma",
+          "phone": "9876543210",
+          "email": "amit@gmail.com"
+        },
+        "pgBuilding": {
+          "_id": "{{buildingId}}",
+          "name": "Greenwood Boys PG"
+        },
+        "pgRoom": {
+          "_id": "{{roomId}}",
+          "roomNumber": "101"
+        },
+        "pgBed": {
+          "_id": "{{bedId}}",
+          "bedCode": "101-A"
+        },
+        "month": "June",
+        "year": 2026,
+        "rentStartDate": "2026-06-01T00:00:00.000Z",
+        "rentEndDate": "2026-06-30T23:59:59.000Z",
+        "dueDate": "2026-06-05T00:00:00.000Z",
+        "baseRent": 8500,
+        "foodCharges": 0,
+        "electricityCharges": 0,
+        "otherCharges": 0,
+        "expenseCharges": 0,
+        "previousBalance": 0,
+        "discountAmount": 0,
+        "totalPayable": 8500,
+        "totalPaid": 0,
+        "status": "Pending",
+        "remainingBalance": 8500
+      }
+    }
+    ```
 
 ---
 
@@ -1336,6 +1420,199 @@ graph TD
               "isOffline": false
             }
           ]
+        }
+      ]
+    }
+    ```
+
+---
+
+## Phase 8: PG Building Manager Assignment
+
+### 37. Assign PG Building to Manager
+*   **Role**: Owner
+*   **Method**: `POST`
+*   **URL**: `{{baseUrl}}/pg/building/assign-manager`
+*   **Body (JSON)**:
+    ```json
+    {
+      "buildingId": "{{buildingId}}",
+      "managerId": "{{managerId}}"
+    }
+    ```
+*   **Description**: Assigns a manager to a specific PG building. Adds the building ID to the manager's `managedBuildings` list and sets `manager` on the `PgBuilding` model.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Manager assigned successfully to PG building.",
+      "data": {
+        "buildingId": "6a21bbae1a5f6e4b7b1192fa",
+        "managerId": "6a21bbae1a5f6e4b7b1192fb",
+        "message": "Manager assigned successfully to PG building"
+      }
+    }
+    ```
+
+### 38. Unassign Manager from PG Building
+*   **Role**: Owner
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/building/unassign-manager`
+*   **Body (JSON)**:
+    ```json
+    {
+      "buildingId": "{{buildingId}}"
+    }
+    ```
+*   **Description**: Removes the assigned manager from a PG building, setting `manager` on the `PgBuilding` to `null` and removing the building ID from the manager's `managedBuildings` list.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Manager unassigned successfully from PG building.",
+      "data": {
+        "buildingId": "6a21bbae1a5f6e4b7b1192fa",
+        "message": "Manager unassigned successfully from PG building"
+      }
+    }
+    ```
+
+### 39. Get PG Buildings with Managers
+*   **Role**: Owner
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/owner/pg-buildings-with-managers`
+*   **Description**: Retrieves a list of all PG buildings owned by the logged-in owner, showing their name and populated manager details (or `null` if not assigned).
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "PG buildings with managers retrieved successfully.",
+      "data": [
+        {
+          "buildingId": "6a21bbae1a5f6e4b7b1192fa",
+          "buildingName": "Greenwood Boys PG",
+          "manager": {
+            "managerId": "6a21bbae1a5f6e4b7b1192fb",
+            "managerName": "Rohan Manager",
+            "phone": "9876543211",
+            "profilePhoto": "https://rehotra-bucket.s3.amazonaws.com/profile-photos/rohan.jpg"
+          }
+        }
+      ]
+    }
+    ```
+
+---
+
+## Phase 9: Tenant Dashboards & Assigned Beds
+
+### 40. Get Tenant Rent Details
+*   **Role**: Tenant / Owner / Manager / Admin
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/rent-details`
+*   **Description**: Returns aggregated rent bill metrics, security deposit breakdown (expected total, paid payments sum, remaining balance, and status), all logged expenses, and leave discounts by check-in ID.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Rent details retrieved successfully.",
+      "data": {
+        "checkInId": "6a21bbae1a5f6e4b7b1192fa",
+        "totalPayableWithSecurityDeposit": 18500,
+        "totalRemainingWithSecurityDeposit": 13500,
+        "rent": {
+          "billId": "6a21bbae1a5f6e4b7b1192fb",
+          "month": "June",
+          "year": 2026,
+          "baseRent": 8500,
+          "totalPayable": 8500,
+          "totalPaid": 0,
+          "status": "Pending",
+          "remainingBalance": 8500
+        },
+        "securityDeposit": {
+          "totalExpected": 10000,
+          "totalPaid": 5000,
+          "remainingBalance": 5000,
+          "status": "Partially Paid",
+          "payments": [...]
+        },
+        "expenses": [...],
+        "discounts": [
+          {
+            "type": "Manual",
+            "discountAmount": 190,
+            "reason": "Special promotional discount",
+            "applied": true
+          },
+          {
+            "type": "Leave",
+            "leaveRequestId": "6a21bbae1a5f6e4b7b1192ff",
+            "startDate": "2026-06-20T00:00:00.000Z",
+            "endDate": "2026-06-25T00:00:00.000Z",
+            "reason": "Traveling home for holidays",
+            "discountAmount": 1000,
+            "applied": false
+          }
+        ]
+      }
+    }
+    ```
+
+### 41. Get Tenant Assigned Details (Dashboard)
+*   **Role**: Tenant / Owner / Manager / Admin
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/{{checkInId}}/assigned-details`
+*   **Description**: Retrieves building specifications, room details (including floor labels), bed details, and tenancy check-in conditions for a check-in ID.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Assigned details retrieved successfully.",
+      "data": {
+        "building": {
+          "buildingId": "6a21bbae1a5f6e4b7b1192fa",
+          "name": "Greenwood Boys PG",
+          "buildingAddress": "123 Tech Park Road"
+        },
+        "room": {
+          "roomId": "6a21bbae1a5f6e4b7b1192fb",
+          "roomNumber": "101",
+          "floorNo": 1,
+          "floorLabel": "1st Floor"
+        },
+        "bed": {
+          "bedId": "6a21bbae1a5f6e4b7b1192fc",
+          "bedCode": "101-A",
+          "status": "Occupied"
+        },
+        "checkIn": {
+          "checkInId": "6a21bbae1a5f6e4b7b1192fd",
+          "rentAmount": 8500,
+          "securityDepositPaid": 10000,
+          "status": "Active"
+        }
+      }
+    }
+    ```
+
+### 42. Get All Assigned Beds List
+*   **Role**: Tenant / Owner / Manager / Admin
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/booking/assigned-beds`
+*   **Description**: Lists active assigned beds scoped dynamically to the caller's role (Tenants see their own, Owners/Managers see theirs, Admins see all). Includes building name/id, room number/id, bed code/id, check-in ID, and tenant details.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Assigned beds list retrieved successfully.",
+      "data": [
+        {
+          "checkInId": "6a21bbae1a5f6e4b7b1192fd",
+          "building": { "id": "6a21bbae1a5f6e4b7b1192fa", "name": "Greenwood Boys PG" },
+          "room": { "id": "6a21bbae1a5f6e4b7b1192fb", "roomNumber": "101" },
+          "bed": { "id": "6a21bbae1a5f6e4b7b1192fc", "bedCode": "101-A" },
+          "tenant": { "id": "6a21bbae1a5f6e4b7b1192fe", "fullName": "Amit Kumar" }
         }
       ]
     }

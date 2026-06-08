@@ -46,6 +46,8 @@ import {
   logPayment,
   getMyBills,
   getMyPayments,
+  getSecurityDepositDetails,
+  getCurrentPgRent,
   applyBillDiscount,
   createLeaveRequest,
   approveLeaveRequest,
@@ -83,7 +85,13 @@ import {
   getTenantOnlineBuildings,
   getTenantOnlineRooms,
   getTenantOnlineBeds,
-  getOwnerOnlineBuildings
+  getOwnerOnlineBuildings,
+  assignPgBuildingToManager,
+  unassignPgBuildingManager,
+  getPgBuildingsWithManagers,
+  getRentDetails,
+  getAssignedDetails,
+  getAssignedBedsList
 } from "../controllers/pg.controllers.js";
 import {
   onboardBuildingSchema,
@@ -106,7 +114,9 @@ import {
   logVisitorSchema,
   toggleToletStatusSchema,
   applyDiscountSchema,
-  updateExpenseSchema
+  updateExpenseSchema,
+  assignPgBuildingManagerSchema,
+  unassignPgBuildingManagerSchema
 } from "../validation/pg.validation.js";
 
 const router = express.Router();
@@ -118,6 +128,9 @@ router.use(verifyJWT);
 // 🏢 PG Building & Room Routes
 // ==========================================
 router.post("/building/onboard", isOwner, upload.any(), uploadManagerDocsToS3, processPgBuildingUploads, validate(onboardBuildingSchema), onboardBuilding);
+router.post("/building/assign-manager", isOwner, validate(assignPgBuildingManagerSchema), assignPgBuildingToManager);
+router.patch("/building/unassign-manager", isOwner, validate(unassignPgBuildingManagerSchema), unassignPgBuildingManager);
+router.get("/owner/pg-buildings-with-managers", isOwner, getPgBuildingsWithManagers);
 router.patch("/building/:buildingId", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgBuildingUploads, validate(updatePgBuildingSchema), updatePgBuilding);
 router.get("/building/:buildingId", isOwnerOrManager, getBuildingDetails);
 router.post("/room/onboard", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgRoomUploads, validate(onboardRoomSchema), onboardRoom);
@@ -169,7 +182,10 @@ router.post("/booking/direct-assign", isOwnerOrManager, validate(directAssignBed
 router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), changeRoom);
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
 router.patch("/booking/:checkInId/conditions", isOwnerOrManager, validate(updateTenancyConditionsSchema), updateTenancyConditions);
+router.get("/booking/assigned-beds", getAssignedBedsList);
 router.get("/booking/:checkInId/conditions", isOwnerOrManager, getTenancyConditions);
+router.get("/booking/:checkInId/rent-details", getRentDetails);
+router.get("/booking/:checkInId/assigned-details", getAssignedDetails);
 
 // router.get("/building/:buildingId/bookings", isOwnerOrManager, getBookingsByBuilding);
 router.get("/building/:buildingId/active-tenants", isOwnerOrManager, getActiveCheckInsByBuilding);
@@ -195,6 +211,8 @@ router.post("/payment/log", isOwnerOrManager, validate(logPaymentSchema), logPay
 router.get("/my/bills", isTenant, getMyBills);
 router.get("/my/payments", isTenant, getMyPayments);
 router.patch("/bill/:billId/discount", isOwnerOrManager, validate(applyDiscountSchema), applyBillDiscount);
+router.get("/booking/:checkInId/security-deposit", getSecurityDepositDetails);
+router.get("/booking/:checkInId/current-rent", getCurrentPgRent);
 
 // ==========================================
 // 🌴 Leave Requests Routes

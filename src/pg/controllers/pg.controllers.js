@@ -12,6 +12,7 @@ import { asyncHandler } from "../../utils/asyncHandler.js";
 import moment from "moment-timezone";
 import mongoose from "mongoose";
 import PgExpense from "../model/PgExpense.model.js";
+import PgPayment from "../model/PgPayment.model.js";
 
 // ==========================================
 // 🏢 PG Building & Room Controllers
@@ -355,7 +356,20 @@ export const generateUpcomingCycleBills = asyncHandler(async (req, res) => {
 export const logPayment = asyncHandler(async (req, res) => {
   const { pgCheckIn, pgBill, paymentType, amount, paymentDate, paymentMode, transactionId } = req.body;
 
-  const checkIn = await pgRepository.findCheckInById(pgCheckIn);
+  let resolvedCheckInId = pgCheckIn;
+  let bill = null;
+
+  if (pgBill) {
+    bill = await pgRepository.findBillById(pgBill);
+    if (!bill) throw new Error("Bill not found");
+    resolvedCheckInId = bill.pgCheckIn;
+  }
+
+  if (!resolvedCheckInId) {
+    throw new Error("pgCheckIn ID is required when pgBill is not provided.");
+  }
+
+  const checkIn = await pgRepository.findCheckInById(resolvedCheckInId);
   if (!checkIn) throw new Error("Check-in record not found");
 
   const building = await pgRepository.findBuildingById(checkIn.pgBuilding._id);
@@ -367,10 +381,7 @@ export const logPayment = asyncHandler(async (req, res) => {
 
   const receiptNumber = await generateReceiptNumber(ownerId, prefix, new Date());
 
-  let bill = null;
-  if (pgBill) {
-    bill = await pgRepository.findBillById(pgBill);
-    if (!bill) throw new Error("Bill not found");
+  if (bill) {
     bill.totalPaid += amount;
     if (bill.totalPaid >= bill.totalPayable) {
       bill.status = "Paid";
@@ -386,7 +397,7 @@ export const logPayment = asyncHandler(async (req, res) => {
   }
 
   const payment = await pgRepository.createPayment({
-    pgCheckIn,
+    pgCheckIn: resolvedCheckInId,
     tenant: checkIn.tenant._id,
     pgBill: pgBill || null,
     paymentType,
@@ -416,6 +427,36 @@ export const getMyPayments = asyncHandler(async (req, res) => {
   }
   const payments = await pgRepository.findPaymentsByCheckIn(checkIn._id);
   return res.status(200).json(ApiResponse.success(payments, "Payments retrieved successfully."));
+});
+
+export const getSecurityDepositDetails = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const details = await pgBillingService.getSecurityDepositDetails(
+      checkInId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(details, "Security deposit details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getCurrentPgRent = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const rentDetails = await pgBillingService.getCurrentPgRent(
+      checkInId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(rentDetails, "Current PG rent details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
 });
 
 export const applyBillDiscount = asyncHandler(async (req, res) => {
@@ -1294,5 +1335,87 @@ export const directAssignBed = asyncHandler(async (req, res) => {
   }
 
   return res.status(200).json(ApiResponse.success(result, "Bed directly assigned to tenant and initial bill generated successfully."));
+});
+
+export const assignPgBuildingToManager = asyncHandler(async (req, res) => {
+  const { buildingId, managerId } = req.body;
+  try {
+    const result = await pgSetupService.assignPgBuildingToManager(
+      buildingId,
+      managerId,
+      req.user._id
+    );
+    return res.status(200).json(ApiResponse.success(result, "Manager assigned successfully to PG building."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const unassignPgBuildingManager = asyncHandler(async (req, res) => {
+  const { buildingId } = req.body;
+  try {
+    const result = await pgSetupService.unassignPgBuildingManager(
+      buildingId,
+      req.user._id
+    );
+    return res.status(200).json(ApiResponse.success(result, "Manager unassigned successfully from PG building."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getPgBuildingsWithManagers = asyncHandler(async (req, res) => {
+  try {
+    const result = await pgSetupService.getPgBuildingsWithManagers(req.user._id);
+    return res.status(200).json(ApiResponse.success(result, "PG buildings with managers retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getRentDetails = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const result = await pgTenancyService.getRentDetails(
+      checkInId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(result, "Rent details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getAssignedDetails = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const result = await pgTenancyService.getAssignedDetails(
+      checkInId,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(result, "Assigned details retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
+export const getAssignedBedsList = asyncHandler(async (req, res) => {
+  try {
+    const result = await pgTenancyService.getAssignedBedsList(
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(ApiResponse.success(result, "Assigned beds list retrieved successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
 });
 
