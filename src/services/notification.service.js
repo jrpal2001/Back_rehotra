@@ -593,9 +593,9 @@ export async function notifyAssignmentRejected(ownerId, managerId, details) {
  */
 export async function notifyReassignmentProposed(tenantId, details) {
     const { flatNumber, buildingName, newLeaseEnd } = details;
-    const title = `🔄 Lease Renewal Proposal`;
-    const body = `Your lease for Flat ${flatNumber} in ${buildingName || "building"} is being renewed until ${newLeaseEnd || "new date"}. Please accept or reject.`;
-    const data = { type: "REASSIGNMENT_PROPOSED", flatNumber: flatNumber || "", buildingName: buildingName || "" };
+    const title = `🔄 Lease Renewed`;
+    const body = `Your lease for Flat ${flatNumber} in ${buildingName || "building"} has been renewed until ${newLeaseEnd || "new date"}. New conditions (if any) will apply automatically.`;
+    const data = { type: "REASSIGNMENT_APPLIED", flatNumber: flatNumber || "", buildingName: buildingName || "" };
     return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
 }
 

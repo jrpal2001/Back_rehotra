@@ -570,9 +570,9 @@ const proposeReassignment = asyncHandler(async (req, res) => {
       }
     }
 
-    // Check no pending update already exists
-    if (assignment.pendingUpdates?.status === "Pending") {
-      return res.status(400).json(ApiResponse.error("There is already a pending update for this assignment. Wait for tenant response."));
+    // Check no pending or approved (not yet applied) update already exists
+    if (assignment.pendingUpdates?.status === "Pending" || assignment.pendingUpdates?.status === "Approved") {
+      return res.status(400).json(ApiResponse.error("There is already a pending/approved update for this assignment."));
     }
 
     // ==============================
@@ -626,21 +626,31 @@ const proposeReassignment = asyncHandler(async (req, res) => {
       parsedConditions.agreement = null;
     }
 
-    // Store proposal
+    // Directly approve — no tenant approval needed
+    const oldLeaseEnd = assignment.leaseEnd;
+
+    // 1. Extend the leaseEnd instantly so the system knows tenant is staying
+    assignment.leaseEnd = new Date(trimStr(proposedLeaseEnd));
+
+    // 2. Store the approved update with effective date = old lease end
     assignment.pendingUpdates = {
       type: "Reassignment",
-      status: "Pending",
+      status: "Approved",
       proposedLeaseEnd: new Date(trimStr(proposedLeaseEnd)),
       proposedRentAmount: proposedRentAmount !== undefined ? Number(proposedRentAmount) : assignment.rentAmount,
       proposedConditions: parsedConditions,
       proposedBy: user._id,
       proposedByRole: user.role,
       proposedAt: new Date(),
+      effectiveDate: oldLeaseEnd || new Date(), // Rent/condition changes apply at old lease end
+      respondedAt: new Date(),
     };
 
     await assignment.save();
 
-    // Notify tenant
+    console.log(`✅ Reassignment directly approved for assignment ${assignmentId}. Lease extended to ${assignment.leaseEnd}. Rent/Conditions scheduled for ${assignment.pendingUpdates.effectiveDate}`);
+
+    // Notify tenant about the reassignment
     try {
       const building = await BuildingModel.findById(assignment.building).select("buildingName").lean();
       await notifyReassignmentProposed(assignment.tenant, {
@@ -656,9 +666,10 @@ const proposeReassignment = asyncHandler(async (req, res) => {
       ApiResponse.success(
         {
           assignmentId: assignment._id,
+          leaseEnd: assignment.leaseEnd,
           pendingUpdates: assignment.pendingUpdates,
         },
-        "Reassignment proposal sent to tenant for approval."
+        "Reassignment approved directly. Lease extended and conditions scheduled."
       )
     );
   } catch (error) {
