@@ -2193,25 +2193,26 @@ const addFlatExpense = asyncHandler(async (req, res) => {
         const subsequentRents = await Rent.find(subsequentRentQuery)
           .sort({ rentStartDate: 1 }); // ASC: oldest first
 
-        let prevRemaining = rentToUpdate.remainingBalance || 0;
+        let prevRemaining;
+        if (rentToUpdate.carryForwardBalance > 0) {
+          prevRemaining = -(rentToUpdate.carryForwardBalance);
+        } else {
+          prevRemaining = (rentToUpdate.totalPayable || 0) - (rentToUpdate.totalPaid || 0);
+        }
 
         for (const futureRent of subsequentRents) {
           const oldPreviousBalance = futureRent.previousBalance || 0;
           if (Math.abs(oldPreviousBalance - prevRemaining) > 0.01) {
             futureRent.previousBalance = prevRemaining;
-            futureRent.totalPayable = Math.max(0,
-              (futureRent.baseRent || 0) +
-              prevRemaining +
-              (futureRent.maintenanceCharges || 0) +
-              (futureRent.expenses || 0) +
-              (futureRent.lateFeeAmount || 0) -
-              (futureRent.discountAmount || 0)
-            );
-            futureRent.remainingBalance = Math.max(0, futureRent.totalPayable - (futureRent.totalPaid || 0));
             await futureRent.save();
             console.log(`🔄 Cascaded rent ${futureRent._id} (${futureRent.month} ${futureRent.year}): previousBalance ${oldPreviousBalance} → ${prevRemaining}`);
           }
-          prevRemaining = futureRent.remainingBalance;
+
+          if (futureRent.carryForwardBalance > 0) {
+            prevRemaining = -(futureRent.carryForwardBalance);
+          } else {
+            prevRemaining = (futureRent.totalPayable || 0) - (futureRent.totalPaid || 0);
+          }
         }
       }
     }

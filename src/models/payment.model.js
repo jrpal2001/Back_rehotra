@@ -92,7 +92,7 @@ paymentSchema.pre("save", async function (next) {
     if (rent.carryForwardBalance > 0) {
       prevBalance = -(rent.carryForwardBalance); // 💸 Pass credit as negative balance
     } else {
-      prevBalance = rent.remainingBalance || 0; // 📈 Pass debt as positive balance
+      prevBalance = (rent.totalPayable || 0) - (rent.totalPaid || 0); // 📈 Pass debt as positive balance (handles overpayments too)
     }
 
     for (const futureRent of subsequentRents) {
@@ -108,7 +108,7 @@ paymentSchema.pre("save", async function (next) {
       if (futureRent.carryForwardBalance > 0) {
         prevBalance = -(futureRent.carryForwardBalance);
       } else {
-        prevBalance = futureRent.remainingBalance || 0;
+        prevBalance = (futureRent.totalPayable || 0) - (futureRent.totalPaid || 0);
       }
     }
 

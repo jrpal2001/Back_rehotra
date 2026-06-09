@@ -128,25 +128,14 @@ export async function cascadeRentBalances(tenantId, flatId) {
       const oldPreviousBalance = rent.previousBalance || 0;
       if (Math.abs(oldPreviousBalance - cumulativeBalance) > 0.01) {
         rent.previousBalance = cumulativeBalance;
-        const newTotalPayable = (rent.baseRent || 0) + cumulativeBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0) - (rent.discountAmount || 0);
-        rent.totalPayable = newTotalPayable;
-        rent.remainingBalance = Math.max(0, newTotalPayable - (rent.totalPaid || 0));
-        
-        // Update paymentStatus
-        if (rent.remainingBalance <= 0 && newTotalPayable > 0) {
-          rent.paymentStatus = "Paid";
-        } else if (rent.totalPaid > 0 && rent.remainingBalance > 0) {
-          rent.paymentStatus = "Partially Paid";
-        } else if (rent.totalPaid === 0 && rent.remainingBalance > 0) {
-          const now = new Date();
-          rent.paymentStatus = (rent.rentDueDate && now > rent.rentDueDate) ? "Overdue" : "Pending";
-        }
-        
-        rent.carryForwardBalance = cumulativeBalance < 0 ? Math.abs(cumulativeBalance) : 0;
         await rent.save();
       }
     }
-    cumulativeBalance += (rent.totalPayable || 0) - (rent.totalPaid || 0);
+    if (rent.carryForwardBalance > 0) {
+      cumulativeBalance = -(rent.carryForwardBalance);
+    } else {
+      cumulativeBalance = (rent.totalPayable || 0) - (rent.totalPaid || 0);
+    }
   }
 }
 
@@ -669,8 +658,11 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
 
     let previousBalance = 0;
     if (lastRent) {
-      const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
-      if (lastRemaining > 0) previousBalance = lastRemaining;
+      if (lastRent.carryForwardBalance > 0) {
+        previousBalance = -(lastRent.carryForwardBalance);
+      } else {
+        previousBalance = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+      }
     }
     console.log(`📝 Previous balance from last rent: ₹${previousBalance}`);
 
@@ -839,8 +831,11 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
 
     let expectedPreviousBalance = 0;
     if (actualLastRent) {
-      const lastRemaining = (actualLastRent.totalPayable || 0) - (actualLastRent.totalPaid || 0);
-      if (lastRemaining > 0) expectedPreviousBalance = lastRemaining;
+      if (actualLastRent.carryForwardBalance > 0) {
+        expectedPreviousBalance = -(actualLastRent.carryForwardBalance);
+      } else {
+        expectedPreviousBalance = (actualLastRent.totalPayable || 0) - (actualLastRent.totalPaid || 0);
+      }
     }
 
     const currentTotalPayable = calculateTotalPayable({
@@ -974,8 +969,11 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     //the end of the late fee weekly eage case
 
 
-    const lastRemaining = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
-    if (lastRemaining > 0) previousBalance = lastRemaining;
+    if (lastRent.carryForwardBalance > 0) {
+      previousBalance = -(lastRent.carryForwardBalance);
+    } else {
+      previousBalance = (lastRent.totalPayable || 0) - (lastRent.totalPaid || 0);
+    }
   }
   console.log(`📝 Previous balance from last rent: ₹${previousBalance}`);
 
@@ -1091,17 +1089,20 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     console.log(`⚠️ Rent already exists for this period: ${existingRentCheck._id}`);
 
     // 🛠️ SELF-HEALING: Check if previousBalance is consistent
-    // Calculate Arrears (Sum of remainingBalance of ALL prior active rents for this tenant/flat)
-    const previousRents = await Rent.find({
+    const lastRentBeforeCheck = await Rent.findOne({
       tenant: tenant._id,
       flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
       status: "Active",
       rentStartDate: { $lt: existingRentCheck.rentStartDate },
-    });
+    }).sort({ rentStartDate: -1 });
 
     let expectedPreviousBalance = 0;
-    if (previousRents.length > 0) {
-      expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
+    if (lastRentBeforeCheck) {
+      if (lastRentBeforeCheck.carryForwardBalance > 0) {
+        expectedPreviousBalance = -(lastRentBeforeCheck.carryForwardBalance);
+      } else {
+        expectedPreviousBalance = (lastRentBeforeCheck.totalPayable || 0) - (lastRentBeforeCheck.totalPaid || 0);
+      }
     }
 
     // If there is a mismatch (allowing small floating point diffs), update it
@@ -1931,21 +1932,26 @@ const applyDiscount = async (req, res) => {
       ...(rent.assignment ? { assignment: rent.assignment } : { flat: rent.flat, tenant: rent.tenant }),
     }).sort({ rentStartDate: 1 });
 
-    let prevRemaining = rent.remainingBalance || 0;
+    let prevRemaining;
+    if (rent.carryForwardBalance > 0) {
+      prevRemaining = -(rent.carryForwardBalance);
+    } else {
+      prevRemaining = (rent.totalPayable || 0) - (rent.totalPaid || 0);
+    }
+
     for (const futureRent of subsequentRents) {
       const oldPrev = futureRent.previousBalance || 0;
       if (Math.abs(oldPrev - prevRemaining) > 0.01) {
         futureRent.previousBalance = prevRemaining;
-        futureRent.totalPayable = Math.max(0,
-          (futureRent.baseRent || 0) + prevRemaining +
-          (futureRent.maintenanceCharges || 0) + (futureRent.expenses || 0) +
-          (futureRent.lateFeeAmount || 0) - (futureRent.discountAmount || 0)
-        );
-        futureRent.remainingBalance = Math.max(0, futureRent.totalPayable - (futureRent.totalPaid || 0));
         await futureRent.save();
         console.log(`🔄 [Discount Cascade] ${futureRent.month} ${futureRent.year}: previousBalance ${oldPrev} → ${prevRemaining}`);
       }
-      prevRemaining = futureRent.remainingBalance;
+
+      if (futureRent.carryForwardBalance > 0) {
+        prevRemaining = -(futureRent.carryForwardBalance);
+      } else {
+        prevRemaining = (futureRent.totalPayable || 0) - (futureRent.totalPaid || 0);
+      }
     }
 
     if (rent.assignment) {
@@ -2477,7 +2483,7 @@ const getCurrentRent = async (req, res) => {
       if (lastPastRent.carryForwardBalance > 0) {
         previousBalance = -(lastPastRent.carryForwardBalance);
       } else {
-        previousBalance = lastPastRent.remainingBalance || 0;
+        previousBalance = (lastPastRent.totalPayable || 0) - (lastPastRent.totalPaid || 0);
       }
     }
 
@@ -3177,6 +3183,9 @@ export const showRentByMonth = async (req, res) => {
       if (!assignment) {
         return res.status(404).json(ApiResponse.error("Assignment not found."));
       }
+
+      // ✅ Self-heal/Cascade to fix any corrupted database records
+      await cascadeRentBalances(assignment.tenant, assignment.flat);
 
       const FULL_MONTHS = [
         "January", "February", "March", "April", "May", "June",
