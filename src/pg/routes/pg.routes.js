@@ -118,6 +118,14 @@ import {
   assignPgBuildingManagerSchema,
   unassignPgBuildingManagerSchema
 } from "../validation/pg.validation.js";
+import {
+  getBuildingReport,
+  getRoomReport,
+  getBuildingTenantsReport,
+  getSettlementReport,
+  getTenantSelfReport,
+  getTenantSelfSettlementReport
+} from "../controllers/pgReport.controller.js";
 
 const router = express.Router();
 
@@ -236,5 +244,15 @@ router.get("/building/:buildingId/complaints", isOwnerOrManager, getComplaintsBy
 // ==========================================
 router.post("/visitor/check-in", isTenant, validate(logVisitorSchema), logVisitorCheckIn);
 router.post("/visitor/:visitorId/check-out", isTenant, logVisitorCheckOut);
+
+// ==========================================
+// 📊 PG Financial & Occupancy Report Routes
+// ==========================================
+router.get("/report/building/:buildingId", isOwnerOrManagerOrAdmin, getBuildingReport);
+router.get("/report/room/:roomId", isOwnerOrManager, getRoomReport);
+router.get("/report/building/:buildingId/tenants", isOwnerOrManager, getBuildingTenantsReport);
+router.get("/report/settlements", isOwnerOrManager, getSettlementReport);
+router.get("/report/tenant/me", isTenant, getTenantSelfReport);
+router.get("/report/tenant/me/settlements", isTenant, getTenantSelfSettlementReport);
 
 export default router;

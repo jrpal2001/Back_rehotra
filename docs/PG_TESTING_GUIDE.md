@@ -1662,15 +1662,330 @@ graph TD
       "success": true,
       "message": "Assigned beds list retrieved successfully.",
       "data": [
-        {
-          "checkInId": "6a21bbae1a5f6e4b7b1192fd",
-          "building": { "id": "6a21bbae1a5f6e4b7b1192fa", "name": "Greenwood Boys PG" },
-          "room": { "id": "6a21bbae1a5f6e4b7b1192fb", "roomNumber": "101" },
-          "bed": { "id": "6a21bbae1a5f6e4b7b1192fc", "bedCode": "101-A" },
-          "tenant": { "id": "6a21bbae1a5f6e4b7b1192fe", "fullName": "Amit Kumar" }
         }
       ]
     }
     ```
+
+---
+
+## Phase 10: PG Financial & Occupancy Reports
+
+These endpoints provide compiled financial summaries, occupancy metrics, and complete payment breakdown details for reporting purposes (including support for multi-payment deposits or installment rent transactions).
+
+### 43. Get PG Building Report
+*   **Role**: Owner / Manager / Admin
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/report/building/{{buildingId}}` (Use `all` in place of `buildingId` to retrieve aggregated reports for all owned/managed PG buildings)
+*   **Query Parameters**:
+    *   `month` (Optional, string or number): E.g., `June` or `6`.
+    *   `year` (Optional, number): E.g., `2026`.
+*   **Description**: Retrieves financial summary (expected base rent, food, electric, other charges, total payable, paid, pending, security deposits received, checkout refunds, paid/unpaid expenses, net cash flow) and occupancy statistics (total rooms, total beds, occupied beds, empty beds, occupancy percentage) along with all transaction payment logs for the specified PG building or all buildings.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Building report retrieved successfully.",
+      "data": {
+        "period": {
+          "month": "June",
+          "year": 2026
+        },
+        "summary": {
+          "totalBuildings": 1,
+          "financials": {
+            "expectedRent": 8500,
+            "expectedFood": 3000,
+            "expectedElectricity": 0,
+            "expectedOther": 500,
+            "expectedExpenseCharges": 450,
+            "totalDiscounts": 1000,
+            "totalPayable": 11450,
+            "totalPaid": 11450,
+            "totalPending": 0,
+            "securityDepositReceived": 10000,
+            "securityDepositRefunded": 0,
+            "expensesPaid": 450,
+            "expensesUnpaid": 0,
+            "totalExpenses": 450,
+            "netIncome": 21000
+          },
+          "occupancy": {
+            "totalRooms": 1,
+            "totalBeds": 3,
+            "occupiedBeds": 1,
+            "emptyBeds": 2,
+            "occupancyPercent": 33
+          },
+          "payments": [
+            {
+              "_id": "6a21bbae1a5f6e4b7b1192ff",
+              "pgCheckIn": "6a21bbae1a5f6e4b7b1192fd",
+              "tenant": {
+                "_id": "6a21bbae1a5f6e4b7b1192fe",
+                "fullName": "Amit Kumar"
+              },
+              "paymentType": "Rent",
+              "amount": 8950,
+              "paymentDate": "2026-06-08T00:00:00.000Z",
+              "paymentMode": "UPI",
+              "transactionId": "TXN987654321",
+              "receiptNumber": "RNT-ABC123XYZ"
+            },
+            {
+              "_id": "6a21bbae1a5f6e4b7b1192fa",
+              "pgCheckIn": "6a21bbae1a5f6e4b7b1192fd",
+              "tenant": {
+                "_id": "6a21bbae1a5f6e4b7b1192fe",
+                "fullName": "Amit Kumar"
+              },
+              "paymentType": "Security Deposit",
+              "amount": 10000,
+              "paymentDate": "2026-06-06T08:35:59.000Z",
+              "paymentMode": "UPI",
+              "transactionId": "TXN_ABC123XYZ",
+              "receiptNumber": "SDP-XXXXXX"
+            }
+          ]
+        },
+        "details": [
+          {
+            "buildingId": "6a21bbae1a5f6e4b7b1192fa",
+            "buildingName": "Greenwood Boys PG",
+            "buildingAddress": "123 Tech Park Road",
+            "buildingCity": "Bengaluru",
+            "financials": { ... },
+            "occupancy": { ... },
+            "payments": [ ... ]
+          }
+        ]
+      }
+    }
+    ```
+
+### 44. Get PG Room Report
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/report/room/{{roomId}}`
+*   **Query Parameters**:
+    *   `month` (Optional, string or number)
+    *   `year` (Optional, number)
+*   **Description**: Returns financial, occupancy, and transaction payments history breakdown for a specific room.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Room report retrieved successfully.",
+      "data": {
+        "roomId": "6a21bbae1a5f6e4b7b1192fb",
+        "roomNumber": "101",
+        "floorNo": 1,
+        "roomType": "AC",
+        "sharingCapacity": 3,
+        "baseRentPerBed": 8500,
+        "securityDepositPerBed": 10000,
+        "period": {
+          "month": "June",
+          "year": 2026
+        },
+        "financials": {
+          "expectedRent": 8500,
+          "expectedFood": 0,
+          "expectedElectricity": 0,
+          "expectedOther": 0,
+          "expectedExpenseCharges": 0,
+          "totalDiscounts": 0,
+          "totalPayable": 8500,
+          "totalPaid": 8500,
+          "totalPending": 0,
+          "securityDepositReceived": 10000,
+          "expensesPaid": 0,
+          "expensesUnpaid": 0,
+          "totalExpenses": 0,
+          "netIncome": 18500
+        },
+        "occupancy": {
+          "totalBeds": 3,
+          "occupiedBeds": 1,
+          "emptyBeds": 2,
+          "occupancyPercent": 33,
+          "beds": [
+            {
+              "bedId": "6a21bbae1a5f6e4b7b1192fc",
+              "bedCode": "101-A",
+              "status": "Occupied",
+              "tenant": {
+                "tenantId": "6a21bbae1a5f6e4b7b1192fe",
+                "fullName": "Amit Kumar",
+                "phone": "9876543210"
+              }
+            }
+          ]
+        },
+        "payments": [
+          {
+            "_id": "6a21bbae1a5f6e4b7b1192ff",
+            "paymentType": "Rent",
+            "amount": 8950,
+            "paymentDate": "2026-06-08T00:00:00.000Z",
+            "paymentMode": "UPI",
+            "receiptNumber": "RNT-ABC123XYZ",
+            "tenant": {
+              "_id": "6a21bbae1a5f6e4b7b1192fe",
+              "fullName": "Amit Kumar"
+            }
+          }
+        ]
+      }
+    }
+    ```
+
+### 45. Get PG Building Tenants List Report
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/report/building/{{buildingId}}/tenants`
+*   **Query Parameters**:
+    *   `filter` (Optional, string): E.g., `assigned` (active check-ins), `unassigned` (completed check-ins), or `all` (returns both). Defaults to `all`.
+    *   `search` (Optional, string): Search matching tenant name, phone, or email.
+*   **Description**: Retrieves assigned active tenants and/or unassigned checked-out tenants for the building, including their detailed individual payment history.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Tenants list retrieved successfully.",
+      "data": {
+        "assigned": [
+          {
+            "checkInId": "6a21bbae1a5f6e4b7b1192fd",
+            "checkInDate": "2026-06-04T00:00:00.000Z",
+            "rentAmount": 8500,
+            "securityDepositPaid": 10000,
+            "tenant": {
+              "_id": "6a21bbae1a5f6e4b7b1192fe",
+              "fullName": "Amit Kumar",
+              "phone": "9876543210",
+              "email": "amit@gmail.com"
+            },
+            "room": {
+              "roomId": "6a21bbae1a5f6e4b7b1192fb",
+              "roomNumber": "101",
+              "floorNo": 1,
+              "roomType": "AC"
+            },
+            "bed": {
+              "bedId": "6a21bbae1a5f6e4b7b1192fc",
+              "bedCode": "101-A"
+            },
+            "payments": [
+              {
+                "_id": "6a21bbae1a5f6e4b7b1192ff",
+                "paymentType": "Rent",
+                "amount": 8950,
+                "paymentDate": "2026-06-08T00:00:00.000Z",
+                "paymentMode": "UPI",
+                "receiptNumber": "RNT-ABC123XYZ"
+              }
+            ]
+          }
+        ],
+        "unassigned": []
+      }
+    }
+    ```
+
+### 46. Get PG Checkout Settlements Report
+*   **Role**: Owner / Manager
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/report/settlements`
+*   **Query Parameters**:
+    *   `buildingId` (Optional, string): Filter by building.
+    *   `roomId` (Optional, string): Filter by room.
+    *   `month` (Optional, string or number): Filter by check-out month.
+    *   `year` (Optional, number): Filter by check-out year.
+*   **Description**: Retrieves a list of checkout settlement records (`PgCheckOut`) populated with tenant, room, and building details.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Settlements report retrieved successfully.",
+      "data": [
+        {
+          "checkoutId": "6a21bbae1a5f6e4b7b1193ff",
+          "checkOutDate": "2026-06-30T00:00:00.000Z",
+          "totalDeductions": 1000,
+          "deductionBreakdown": [
+            { "reason": "Wall paint damage", "amount": 1000 }
+          ],
+          "refundAmount": 9000,
+          "remarks": "Room keys returned",
+          "status": "Completed",
+          "tenant": {
+            "_id": "6a21bbae1a5f6e4b7b1192fe",
+            "fullName": "Amit Kumar",
+            "phone": "9876543210"
+          },
+          "checkIn": {
+            "checkInId": "6a21bbae1a5f6e4b7b1192fd",
+            "checkInDate": "2026-06-04T00:00:00.000Z",
+            "rentAmount": 8500,
+            "securityDepositPaid": 10000,
+            "building": { "name": "Greenwood Boys PG" },
+            "room": { "roomNumber": "101" },
+            "bed": { "bedCode": "101-A" }
+          }
+        }
+      ]
+    }
+    ```
+
+### 47. Get Tenant Self Financial Summary
+*   **Role**: Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/report/tenant/me`
+*   **Description**: Retrieves stay info, active stay financial summary (rent expected vs paid vs pending, security deposits paid, and leave discounts), entire billing history, and a detailed list of all personal transaction payments based on their token.
+*   **Expected Response**: `200 OK`
+    ```json
+    {
+      "success": true,
+      "message": "Personal stay and financial report retrieved successfully.",
+      "data": {
+        "hasActiveStay": true,
+        "stayDetails": {
+          "checkInId": "6a21bbae1a5f6e4b7b1192fd",
+          "checkInDate": "2026-06-04T00:00:00.000Z",
+          "rentAmount": 8500,
+          "building": { "name": "Greenwood Boys PG" },
+          "room": { "roomNumber": "101" },
+          "bed": { "bedCode": "101-A" }
+        },
+        "summary": {
+          "totalPayable": 8500,
+          "totalPaid": 8500,
+          "totalPending": 0,
+          "totalDiscountReceived": 0,
+          "securityDepositPaid": 10000
+        },
+        "billingHistory": [ ... ],
+        "payments": [
+          {
+            "_id": "6a21bbae1a5f6e4b7b1192ff",
+            "paymentType": "Rent",
+            "amount": 8950,
+            "paymentDate": "2026-06-08T00:00:00.000Z",
+            "paymentMode": "UPI",
+            "receiptNumber": "RNT-ABC123XYZ"
+          }
+        ]
+      }
+    }
+    ```
+
+### 48. Get Tenant Self Settlements Report
+*   **Role**: Tenant
+*   **Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/report/tenant/me/settlements`
+*   **Description**: Retrieves personal checkout/settlement records for the authenticated tenant based on their token.
+*   **Expected Response**: `200 OK`
+
 
 

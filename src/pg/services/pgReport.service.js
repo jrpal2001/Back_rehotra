@@ -1,0 +1,895 @@
+import mongoose from "mongoose";
+import moment from "moment-timezone";
+import PgBuilding from "../model/PgBuilding.model.js";
+import PgRoom from "../model/PgRoom.model.js";
+import PgBed from "../model/PgBed.model.js";
+import PgCheckIn from "../model/PgCheckIn.model.js";
+import PgCheckOut from "../model/PgCheckOut.model.js";
+import PgBill from "../model/PgBill.model.js";
+import PgPayment from "../model/PgPayment.model.js";
+import PgExpense from "../model/PgExpense.model.js";
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+
+// Helper to calculate date range based on optional month and year
+const getMonthAndYearRange = (month, year) => {
+  const tz = "Asia/Kolkata";
+  let startDate = null;
+  let endDate = null;
+  let queryYear = year ? parseInt(year, 10) : (month ? moment().tz(tz).year() : null);
+  let queryMonthName = null;
+
+  if (queryYear) {
+    if (month) {
+      let monthIndex = -1;
+      const monthNum = parseInt(month, 10);
+      if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        monthIndex = monthNum - 1;
+      } else {
+        const m = month.toString().trim().toLowerCase();
+        monthIndex = MONTH_NAMES.findIndex(n => n.toLowerCase() === m);
+      }
+
+      if (monthIndex !== -1) {
+        queryMonthName = MONTH_NAMES[monthIndex];
+        startDate = moment().tz(tz).year(queryYear).month(monthIndex).startOf("month").toDate();
+        endDate = moment().tz(tz).year(queryYear).month(monthIndex).endOf("month").toDate();
+      }
+    }
+
+    if (!startDate) {
+      // Filter for the entire year
+      startDate = moment().tz(tz).year(queryYear).startOf("year").toDate();
+      endDate = moment().tz(tz).year(queryYear).endOf("year").toDate();
+    }
+  }
+
+  return { startDate, endDate, queryYear, queryMonthName };
+};
+
+/**
+ * Get financial and occupancy reports for a building or all buildings.
+ */
+const getBuildingReport = async (buildingId, user, userType, query) => {
+  const { month, year } = query;
+  const { startDate, endDate, queryYear, queryMonthName } = getMonthAndYearRange(month, year);
+
+  // 1️⃣ Resolve buildings to fetch
+  let buildings = [];
+  if (buildingId === "all") {
+    if (userType === "owner") {
+      buildings = await PgBuilding.find({ owner: user._id });
+    } else if (userType === "manager") {
+      buildings = await PgBuilding.find({ manager: user._id });
+    } else {
+      // Admin
+      buildings = await PgBuilding.find({});
+    }
+  } else {
+    // Specific building
+    if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+      const error = new Error("Invalid building ID format.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const building = await PgBuilding.findById(buildingId);
+    if (!building) {
+      const error = new Error("Building not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    // Access check
+    if (userType === "owner" && building.owner.toString() !== user._id.toString()) {
+      const error = new Error("Access Denied: You do not own this building.");
+      error.statusCode = 403;
+      throw error;
+    }
+    if (userType === "manager" && (!building.manager || building.manager.toString() !== user._id.toString())) {
+      const error = new Error("Access Denied: You do not manage this building.");
+      error.statusCode = 403;
+      throw error;
+    }
+
+    buildings = [building];
+  }
+
+  const buildingIds = buildings.map(b => b._id);
+  if (buildingIds.length === 0) {
+    return {
+      summary: {
+        totalBuildings: 0,
+        financials: {
+          expectedRent: 0,
+          expectedFood: 0,
+          expectedElectricity: 0,
+          expectedOther: 0,
+          expectedExpenseCharges: 0,
+          totalDiscounts: 0,
+          totalPayable: 0,
+          totalPaid: 0,
+          totalPending: 0,
+          securityDepositReceived: 0,
+          securityDepositRefunded: 0,
+          expensesPaid: 0,
+          expensesUnpaid: 0,
+          totalExpenses: 0,
+          netIncome: 0
+        },
+        occupancy: {
+          totalRooms: 0,
+          totalBeds: 0,
+          occupiedBeds: 0,
+          emptyBeds: 0,
+          occupancyPercent: 0
+        }
+      },
+      details: []
+    };
+  }
+
+  // Get all check-ins for the buildings to resolve payments/settlements
+  const allCheckIns = await PgCheckIn.find({ pgBuilding: { $in: buildingIds } }).select("_id tenant status");
+  const checkInIds = allCheckIns.map(c => c._id);
+
+  // 2️⃣ Query Bills
+  const billQuery = { pgBuilding: { $in: buildingIds } };
+  if (queryYear) {
+    billQuery.year = queryYear;
+    if (queryMonthName) {
+      billQuery.month = queryMonthName;
+    }
+  }
+
+  const bills = await PgBill.find(billQuery).lean();
+
+  let expectedRent = 0;
+  let expectedFood = 0;
+  let expectedElectricity = 0;
+  let expectedOther = 0;
+  let expectedExpenseCharges = 0;
+  let totalDiscounts = 0;
+  let totalPayable = 0;
+  let totalPaid = 0;
+
+  bills.forEach(b => {
+    expectedRent += b.baseRent || 0;
+    expectedFood += b.foodCharges || 0;
+    expectedElectricity += b.electricityCharges || 0;
+    expectedOther += b.otherCharges || 0;
+    expectedExpenseCharges += b.expenseCharges || 0;
+    totalDiscounts += b.discountAmount || 0;
+    totalPayable += b.totalPayable || 0;
+    totalPaid += b.totalPaid || 0;
+  });
+
+  const totalPending = Math.max(0, totalPayable - totalPaid);
+
+  // 3️⃣ Query All Payments (Rent, Security Deposit, Expense)
+  const paymentQuery = { pgCheckIn: { $in: checkInIds } };
+  if (startDate && endDate) {
+    paymentQuery.paymentDate = { $gte: startDate, $lte: endDate };
+  }
+  const allPayments = await PgPayment.find(paymentQuery)
+    .populate("tenant", "_id fullName phone email")
+    .sort({ paymentDate: -1 })
+    .lean();
+
+  const depositPayments = allPayments.filter(p => p.paymentType === "Security Deposit");
+  const securityDepositReceived = depositPayments.reduce((sum, p) => sum + p.amount, 0);
+
+  // 4️⃣ Query Security Deposits Refunded via checkouts
+  const checkoutQuery = { pgCheckIn: { $in: checkInIds } };
+  if (startDate && endDate) {
+    checkoutQuery.checkOutDate = { $gte: startDate, $lte: endDate };
+  }
+  const checkouts = await PgCheckOut.find(checkoutQuery).lean();
+  const securityDepositRefunded = checkouts.reduce((sum, c) => sum + (c.refundAmount || 0), 0);
+
+  // 5️⃣ Query Expenses
+  const expenseQuery = { pgBuilding: { $in: buildingIds } };
+  if (startDate && endDate) {
+    expenseQuery.dateLogged = { $gte: startDate, $lte: endDate };
+  }
+  const expensesList = await PgExpense.find(expenseQuery).lean();
+  let expensesPaid = 0;
+  let expensesUnpaid = 0;
+  expensesList.forEach(e => {
+    if (e.status === "Paid") {
+      expensesPaid += e.amount || 0;
+    } else {
+      expensesUnpaid += e.amount || 0;
+    }
+  });
+
+  // 6️⃣ Net Cash Income calculation
+  const netIncome = totalPaid + securityDepositReceived - securityDepositRefunded - expensesPaid;
+
+  // 7️⃣ Occupancy details
+  const roomsCount = await PgRoom.countDocuments({ pgBuilding: { $in: buildingIds } });
+  const beds = await PgBed.find({ pgBuilding: { $in: buildingIds } }).lean();
+  const totalBeds = beds.length;
+  const occupiedBeds = beds.filter(b => b.status === "Occupied").length;
+  const emptyBeds = totalBeds - occupiedBeds;
+  const occupancyPercent = totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0;
+
+  // 8️⃣ Prepare building-wise breakdown
+  const details = [];
+  for (const building of buildings) {
+    const bIdStr = building._id.toString();
+    const bBills = bills.filter(b => b.pgBuilding.toString() === bIdStr);
+    const bCheckIns = allCheckIns.filter(c => c.pgBuilding?.toString() === bIdStr);
+    const bCheckInIds = bCheckIns.map(c => c._id.toString());
+
+    let bExpRent = 0;
+    let bExpFood = 0;
+    let bExpElec = 0;
+    let bExpOther = 0;
+    let bExpExpenseCharges = 0;
+    let bDiscounts = 0;
+    let bPayable = 0;
+    let bPaid = 0;
+
+    bBills.forEach(b => {
+      bExpRent += b.baseRent || 0;
+      bExpFood += b.foodCharges || 0;
+      bExpElec += b.electricityCharges || 0;
+      bExpOther += b.otherCharges || 0;
+      bExpExpenseCharges += b.expenseCharges || 0;
+      bDiscounts += b.discountAmount || 0;
+      bPayable += b.totalPayable || 0;
+      bPaid += b.totalPaid || 0;
+    });
+
+    const bPending = Math.max(0, bPayable - bPaid);
+
+    // Security deposit for this building
+    const bSDReceived = depositPayments
+      .filter(p => bCheckInIds.includes(p.pgCheckIn.toString()))
+      .reduce((sum, p) => sum + p.amount, 0);
+
+    const bSDRefunded = checkouts
+      .filter(c => bCheckInIds.includes(c.pgCheckIn.toString()))
+      .reduce((sum, c) => sum + (c.refundAmount || 0), 0);
+
+    // Expenses for this building
+    const bExpenses = expensesList.filter(e => e.pgBuilding && e.pgBuilding.toString() === bIdStr);
+    let bExpPaid = 0;
+    let bExpUnpaid = 0;
+    bExpenses.forEach(e => {
+      if (e.status === "Paid") {
+        bExpPaid += e.amount || 0;
+      } else {
+        bExpUnpaid += e.amount || 0;
+      }
+    });
+
+    // Occupancy for this building
+    const bBeds = beds.filter(b => b.pgBuilding.toString() === bIdStr);
+    const bTotalBeds = bBeds.length;
+    const bOccupiedBeds = bBeds.filter(b => b.status === "Occupied").length;
+    const bEmptyBeds = bTotalBeds - bOccupiedBeds;
+    const bOccupancyPercent = bTotalBeds > 0 ? Math.round((bOccupiedBeds / bTotalBeds) * 100) : 0;
+
+    const bPayments = allPayments.filter(p => bCheckInIds.includes(p.pgCheckIn.toString()));
+
+    details.push({
+      buildingId: building._id,
+      buildingName: building.name,
+      buildingAddress: building.buildingAddress,
+      buildingCity: building.buildingCity,
+      financials: {
+        expectedRent: bExpRent,
+        expectedFood: bExpFood,
+        expectedElectricity: bExpElec,
+        expectedOther: bExpOther,
+        expectedExpenseCharges: bExpExpenseCharges,
+        totalDiscounts: bDiscounts,
+        totalPayable: bPayable,
+        totalPaid: bPaid,
+        totalPending: bPending,
+        securityDepositReceived: bSDReceived,
+        securityDepositRefunded: bSDRefunded,
+        expensesPaid: bExpPaid,
+        expensesUnpaid: bExpUnpaid,
+        totalExpenses: bExpPaid + bExpUnpaid,
+        netIncome: bPaid + bSDReceived - bSDRefunded - bExpPaid
+      },
+      occupancy: {
+        totalRooms: await PgRoom.countDocuments({ pgBuilding: building._id }),
+        totalBeds: bTotalBeds,
+        occupiedBeds: bOccupiedBeds,
+        emptyBeds: bEmptyBeds,
+        occupancyPercent: bOccupancyPercent
+      },
+      payments: bPayments
+    });
+  }
+
+  return {
+    period: {
+      month: queryMonthName || "All Time",
+      year: queryYear || "All Time"
+    },
+    summary: {
+      totalBuildings: buildings.length,
+      financials: {
+        expectedRent,
+        expectedFood,
+        expectedElectricity,
+        expectedOther,
+        expectedExpenseCharges,
+        totalDiscounts,
+        totalPayable,
+        totalPaid,
+        totalPending,
+        securityDepositReceived,
+        securityDepositRefunded,
+        expensesPaid,
+        expensesUnpaid,
+        totalExpenses: expensesPaid + expensesUnpaid,
+        netIncome
+      },
+      occupancy: {
+        totalRooms: roomsCount,
+        totalBeds,
+        occupiedBeds,
+        emptyBeds,
+        occupancyPercent
+      },
+      payments: allPayments
+    },
+    details
+  };
+};
+
+/**
+ * Get financial and occupancy details for a specific room.
+ */
+const getRoomReport = async (roomId, user, userType, query) => {
+  const { month, year } = query;
+  const { startDate, endDate, queryYear, queryMonthName } = getMonthAndYearRange(month, year);
+
+  if (!mongoose.Types.ObjectId.isValid(roomId)) {
+    const error = new Error("Invalid room ID format.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const room = await PgRoom.findById(roomId).populate("pgBuilding");
+  if (!room) {
+    const error = new Error("Room not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  // Access check on room's building
+  const building = room.pgBuilding;
+  if (userType === "owner" && building.owner.toString() !== user._id.toString()) {
+    const error = new Error("Access Denied: You do not own the building this room belongs to.");
+    error.statusCode = 403;
+    throw error;
+  }
+  if (userType === "manager" && (!building.manager || building.manager.toString() !== user._id.toString())) {
+    const error = new Error("Access Denied: You do not manage the building this room belongs to.");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  // 1️⃣ Find check-ins associated with this room
+  const checkIns = await PgCheckIn.find({ pgRoom: roomId }).select("_id tenant status pgBed");
+  const checkInIds = checkIns.map(c => c._id);
+
+  // 2️⃣ Query Room Bills
+  const billQuery = { pgRoom: roomId };
+  if (queryYear) {
+    billQuery.year = queryYear;
+    if (queryMonthName) {
+      billQuery.month = queryMonthName;
+    }
+  }
+  const bills = await PgBill.find(billQuery).lean();
+
+  let expectedRent = 0;
+  let expectedFood = 0;
+  let expectedElectricity = 0;
+  let expectedOther = 0;
+  let expectedExpenseCharges = 0;
+  let totalDiscounts = 0;
+  let totalPayable = 0;
+  let totalPaid = 0;
+
+  bills.forEach(b => {
+    expectedRent += b.baseRent || 0;
+    expectedFood += b.foodCharges || 0;
+    expectedElectricity += b.electricityCharges || 0;
+    expectedOther += b.otherCharges || 0;
+    expectedExpenseCharges += b.expenseCharges || 0;
+    totalDiscounts += b.discountAmount || 0;
+    totalPayable += b.totalPayable || 0;
+    totalPaid += b.totalPaid || 0;
+  });
+
+  const totalPending = Math.max(0, totalPayable - totalPaid);
+
+  // 3️⃣ Query All Payments (Rent, Security Deposit, Expense)
+  const paymentQuery = { pgCheckIn: { $in: checkInIds } };
+  if (startDate && endDate) {
+    paymentQuery.paymentDate = { $gte: startDate, $lte: endDate };
+  }
+  const allPayments = await PgPayment.find(paymentQuery)
+    .populate("tenant", "_id fullName phone")
+    .sort({ paymentDate: -1 })
+    .lean();
+
+  const securityDepositReceived = allPayments
+    .filter(p => p.paymentType === "Security Deposit")
+    .reduce((sum, p) => sum + p.amount, 0);
+
+  // 4️⃣ Room-level expenses
+  const expenseQuery = { pgRoom: roomId };
+  if (startDate && endDate) {
+    expenseQuery.dateLogged = { $gte: startDate, $lte: endDate };
+  }
+  const expensesList = await PgExpense.find(expenseQuery).lean();
+  let expensesPaid = 0;
+  let expensesUnpaid = 0;
+  expensesList.forEach(e => {
+    if (e.status === "Paid") {
+      expensesPaid += e.amount || 0;
+    } else {
+      expensesUnpaid += e.amount || 0;
+    }
+  });
+
+  // 5️⃣ Occupied beds in this room
+  const beds = await PgBed.find({ pgRoom: roomId }).populate("currentTenant", "_id fullName phone").lean();
+  const totalBeds = beds.length;
+  const occupiedBeds = beds.filter(b => b.status === "Occupied").length;
+  const emptyBeds = totalBeds - occupiedBeds;
+
+  const occupancyDetails = beds.map(b => ({
+    bedId: b._id,
+    bedCode: b.bedCode,
+    status: b.status,
+    tenant: b.currentTenant ? {
+      tenantId: b.currentTenant._id,
+      fullName: b.currentTenant.fullName,
+      phone: b.currentTenant.phone
+    } : null
+  }));
+
+  return {
+    roomId: room._id,
+    roomNumber: room.roomNumber,
+    floorNo: room.floorNo,
+    roomType: room.roomType,
+    sharingCapacity: room.sharingCapacity,
+    baseRentPerBed: room.baseRentPerBed,
+    securityDepositPerBed: room.securityDepositPerBed,
+    period: {
+      month: queryMonthName || "All Time",
+      year: queryYear || "All Time"
+    },
+    financials: {
+      expectedRent,
+      expectedFood,
+      expectedElectricity,
+      expectedOther,
+      expectedExpenseCharges,
+      totalDiscounts,
+      totalPayable,
+      totalPaid,
+      totalPending,
+      securityDepositReceived,
+      expensesPaid,
+      expensesUnpaid,
+      totalExpenses: expensesPaid + expensesUnpaid,
+      netIncome: totalPaid + securityDepositReceived - expensesPaid
+    },
+    occupancy: {
+      totalBeds,
+      occupiedBeds,
+      emptyBeds,
+      occupancyPercent: totalBeds > 0 ? Math.round((occupiedBeds / totalBeds) * 100) : 0,
+      beds: occupancyDetails
+    },
+    payments: allPayments
+  };
+};
+
+/**
+ * Get assigned and unassigned tenants of a building.
+ */
+const getBuildingTenants = async (buildingId, user, userType, query) => {
+  const { filter = "all", search } = query;
+
+  if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+    const error = new Error("Invalid building ID format.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const building = await PgBuilding.findById(buildingId);
+  if (!building) {
+    const error = new Error("Building not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  // Access check
+  if (userType === "owner" && building.owner.toString() !== user._id.toString()) {
+    const error = new Error("Access Denied: You do not own this building.");
+    error.statusCode = 403;
+    throw error;
+  }
+  if (userType === "manager" && (!building.manager || building.manager.toString() !== user._id.toString())) {
+    const error = new Error("Access Denied: You do not manage this building.");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const searchMatch = {};
+  if (search) {
+    searchMatch.$or = [
+      { fullName: { $regex: search, $options: "i" } },
+      { phone: { $regex: search, $options: "i" } },
+      { email: { $regex: search, $options: "i" } }
+    ];
+  }
+
+  const result = {};
+
+  // 1️⃣ Fetch Assigned (Active) Tenants
+  if (filter === "assigned" || filter === "all") {
+    const activeCheckIns = await PgCheckIn.find({ pgBuilding: buildingId, status: "Active" })
+      .populate({
+        path: "tenant",
+        select: "_id fullName phone email profilePhoto",
+        match: searchMatch
+      })
+      .populate("pgRoom", "roomNumber floorNo roomType sharingCapacity")
+      .populate("pgBed", "bedCode")
+      .lean();
+
+    const activeCheckInIds = activeCheckIns.map(c => c._id);
+    const activePayments = await PgPayment.find({ pgCheckIn: { $in: activeCheckInIds } })
+      .sort({ paymentDate: -1 })
+      .lean();
+
+    const assignedList = activeCheckIns
+      .filter(c => c.tenant) // Remove if match filter eliminated the tenant
+      .map(c => {
+        const cPayments = activePayments.filter(p => p.pgCheckIn.toString() === c._id.toString());
+        return {
+          checkInId: c._id,
+          checkInDate: c.checkInDate,
+          rentAmount: c.rentAmount,
+          securityDepositPaid: c.securityDepositPaid,
+          rentDueDay: c.rentDueDay,
+          tenant: c.tenant,
+          room: c.pgRoom ? {
+            roomId: c.pgRoom._id,
+            roomNumber: c.pgRoom.roomNumber,
+            floorNo: c.pgRoom.floorNo,
+            roomType: c.pgRoom.roomType,
+            sharingCapacity: c.pgRoom.sharingCapacity
+          } : null,
+          bed: c.pgBed ? {
+            bedId: c.pgBed._id,
+            bedCode: c.pgBed.bedCode
+          } : null,
+          payments: cPayments
+        };
+      });
+
+    result.assigned = assignedList;
+  }
+
+  // 2️⃣ Fetch Unassigned (Completed/Checked out) Tenants
+  if (filter === "unassigned" || filter === "all") {
+    const completedCheckIns = await PgCheckIn.find({ pgBuilding: buildingId, status: "Completed" })
+      .populate({
+        path: "tenant",
+        select: "_id fullName phone email profilePhoto",
+        match: searchMatch
+      })
+      .populate("pgRoom", "roomNumber floorNo roomType sharingCapacity")
+      .populate("pgBed", "bedCode")
+      .lean();
+
+    const checkInIds = completedCheckIns.map(c => c._id);
+    const checkouts = await PgCheckOut.find({ pgCheckIn: { $in: checkInIds } }).lean();
+    const checkoutMap = new Map();
+    checkouts.forEach(c => {
+      checkoutMap.set(c.pgCheckIn.toString(), c);
+    });
+
+    const completedPayments = await PgPayment.find({ pgCheckIn: { $in: checkInIds } })
+      .sort({ paymentDate: -1 })
+      .lean();
+
+    const unassignedList = completedCheckIns
+      .filter(c => c.tenant)
+      .map(c => {
+        const checkoutInfo = checkoutMap.get(c._id.toString());
+        const cPayments = completedPayments.filter(p => p.pgCheckIn.toString() === c._id.toString());
+        return {
+          checkInId: c._id,
+          checkInDate: c.checkInDate,
+          rentAmount: c.rentAmount,
+          securityDepositPaid: c.securityDepositPaid,
+          tenant: c.tenant,
+          room: c.pgRoom ? {
+            roomId: c.pgRoom._id,
+            roomNumber: c.pgRoom.roomNumber,
+            floorNo: c.pgRoom.floorNo,
+            roomType: c.pgRoom.roomType,
+            sharingCapacity: c.pgRoom.sharingCapacity
+          } : null,
+          bed: c.pgBed ? {
+            bedId: c.pgBed._id,
+            bedCode: c.pgBed.bedCode
+          } : null,
+          payments: cPayments,
+          settlement: checkoutInfo ? {
+            checkoutId: checkoutInfo._id,
+            checkOutDate: checkoutInfo.checkOutDate,
+            totalDeductions: checkoutInfo.totalDeductions,
+            deductionBreakdown: checkoutInfo.deductionBreakdown,
+            refundAmount: checkoutInfo.refundAmount,
+            remarks: checkoutInfo.remarks,
+            status: checkoutInfo.status
+          } : null
+        };
+      });
+
+    result.unassigned = unassignedList;
+  }
+
+  return result;
+};
+
+/**
+ * Get settlement report by room, building, or overall managed properties.
+ */
+const getSettlementReport = async (user, userType, query) => {
+  const { buildingId, roomId, month, year } = query;
+  const { startDate, endDate } = getMonthAndYearRange(month, year);
+
+  let checkInQuery = {};
+
+  if (roomId) {
+    if (!mongoose.Types.ObjectId.isValid(roomId)) {
+      const error = new Error("Invalid room ID format.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const room = await PgRoom.findById(roomId).populate("pgBuilding");
+    if (!room) {
+      const error = new Error("Room not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+    // Access check
+    const b = room.pgBuilding;
+    if (userType === "owner" && b.owner.toString() !== user._id.toString()) {
+      const error = new Error("Access Denied: You do not own the building this room belongs to.");
+      error.statusCode = 403;
+      throw error;
+    }
+    if (userType === "manager" && (!b.manager || b.manager.toString() !== user._id.toString())) {
+      const error = new Error("Access Denied: You do not manage the building this room belongs to.");
+      error.statusCode = 403;
+      throw error;
+    }
+
+    checkInQuery = { pgRoom: roomId };
+  } else if (buildingId) {
+    if (!mongoose.Types.ObjectId.isValid(buildingId)) {
+      const error = new Error("Invalid building ID format.");
+      error.statusCode = 400;
+      throw error;
+    }
+    const building = await PgBuilding.findById(buildingId);
+    if (!building) {
+      const error = new Error("Building not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+    // Access check
+    if (userType === "owner" && building.owner.toString() !== user._id.toString()) {
+      const error = new Error("Access Denied: You do not own this building.");
+      error.statusCode = 403;
+      throw error;
+    }
+    if (userType === "manager" && (!building.manager || building.manager.toString() !== user._id.toString())) {
+      const error = new Error("Access Denied: You do not manage this building.");
+      error.statusCode = 403;
+      throw error;
+    }
+
+    checkInQuery = { pgBuilding: buildingId };
+  } else {
+    // Neither: fetch for all owned or managed buildings
+    let buildings = [];
+    if (userType === "owner") {
+      buildings = await PgBuilding.find({ owner: user._id });
+    } else if (userType === "manager") {
+      buildings = await PgBuilding.find({ manager: user._id });
+    } else {
+      buildings = await PgBuilding.find({});
+    }
+    const buildingIds = buildings.map(b => b._id);
+    checkInQuery = { pgBuilding: { $in: buildingIds } };
+  }
+
+  // Find all check-in IDs
+  const checkIns = await PgCheckIn.find(checkInQuery).select("_id");
+  const checkInIds = checkIns.map(c => c._id);
+
+  // Query checkout settlements
+  const checkoutQuery = { pgCheckIn: { $in: checkInIds } };
+  if (startDate && endDate) {
+    checkoutQuery.checkOutDate = { $gte: startDate, $lte: endDate };
+  }
+
+  const checkouts = await PgCheckOut.find(checkoutQuery)
+    .populate("tenant", "_id fullName phone email")
+    .populate({
+      path: "pgCheckIn",
+      populate: [
+        { path: "pgBuilding", select: "_id name buildingAddress buildingCity" },
+        { path: "pgRoom", select: "_id roomNumber floorNo roomType" },
+        { path: "pgBed", select: "_id bedCode" }
+      ]
+    })
+    .sort({ checkOutDate: -1 })
+    .lean();
+
+  return checkouts.map(c => ({
+    checkoutId: c._id,
+    checkOutDate: c.checkOutDate,
+    totalDeductions: c.totalDeductions,
+    deductionBreakdown: c.deductionBreakdown,
+    refundAmount: c.refundAmount,
+    remarks: c.remarks,
+    status: c.status,
+    tenant: c.tenant,
+    checkIn: c.pgCheckIn ? {
+      checkInId: c.pgCheckIn._id,
+      checkInDate: c.pgCheckIn.checkInDate,
+      rentAmount: c.pgCheckIn.rentAmount,
+      securityDepositPaid: c.pgCheckIn.securityDepositPaid,
+      building: c.pgCheckIn.pgBuilding,
+      room: c.pgCheckIn.pgRoom,
+      bed: c.pgCheckIn.pgBed
+    } : null
+  }));
+};
+
+/**
+ * Get tenant personal financial summary by accessToken.
+ */
+const getTenantSelfReport = async (tenantId) => {
+  // 1️⃣ Find active check-in
+  const activeCheckIn = await PgCheckIn.findOne({ tenant: tenantId, status: "Active" })
+    .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
+    .populate("pgRoom", "_id roomNumber floorNo roomType sharingCapacity")
+    .populate("pgBed", "_id bedCode")
+    .lean();
+
+  const allPayments = await PgPayment.find({ tenant: tenantId })
+    .populate("pgBill", "month year")
+    .sort({ paymentDate: -1 })
+    .lean();
+
+  if (!activeCheckIn) {
+    // Check if there are any completed ones to show historical bills or just return empty structure
+    const bills = await PgBill.find({ tenant: tenantId })
+      .populate("pgBuilding", "_id name buildingAddress buildingCity")
+      .populate("pgRoom", "_id roomNumber")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return {
+      hasActiveStay: false,
+      summary: {
+        totalPayable: bills.reduce((sum, b) => sum + b.totalPayable, 0),
+        totalPaid: bills.reduce((sum, b) => sum + b.totalPaid, 0),
+        totalPending: Math.max(0, bills.reduce((sum, b) => sum + (b.totalPayable - b.totalPaid), 0)),
+        totalDiscountReceived: bills.reduce((sum, b) => sum + b.discountAmount, 0),
+        securityDepositPaid: 0
+      },
+      billingHistory: bills,
+      payments: allPayments
+    };
+  }
+
+  // 2️⃣ Query all bills for active stay (or total bills for this tenant)
+  const bills = await PgBill.find({ tenant: tenantId })
+    .populate("pgBuilding", "_id name buildingAddress buildingCity")
+    .populate("pgRoom", "_id roomNumber")
+    .sort({ rentStartDate: -1 })
+    .lean();
+
+  const totalPayable = bills.reduce((sum, b) => sum + b.totalPayable, 0);
+  const totalPaid = bills.reduce((sum, b) => sum + b.totalPaid, 0);
+  const totalPending = Math.max(0, totalPayable - totalPaid);
+  const totalDiscountReceived = bills.reduce((sum, b) => sum + b.discountAmount, 0);
+
+  const securityDepositPaid = allPayments
+    .filter(p => p.pgCheckIn.toString() === activeCheckIn._id.toString() && p.paymentType === "Security Deposit")
+    .reduce((sum, p) => sum + p.amount, 0);
+
+  return {
+    hasActiveStay: true,
+    stayDetails: {
+      checkInId: activeCheckIn._id,
+      checkInDate: activeCheckIn.checkInDate,
+      rentAmount: activeCheckIn.rentAmount,
+      rentDueDay: activeCheckIn.rentDueDay,
+      addOns: activeCheckIn.addOns,
+      building: activeCheckIn.pgBuilding,
+      room: activeCheckIn.pgRoom,
+      bed: activeCheckIn.pgBed
+    },
+    summary: {
+      totalPayable,
+      totalPaid,
+      totalPending,
+      totalDiscountReceived,
+      securityDepositPaid
+    },
+    billingHistory: bills,
+    payments: allPayments
+  };
+};
+
+/**
+ * Get tenant personal checkout/settlement records by accessToken.
+ */
+const getTenantSelfSettlement = async (tenantId) => {
+  const checkouts = await PgCheckOut.find({ tenant: tenantId })
+    .populate({
+      path: "pgCheckIn",
+      populate: [
+        { path: "pgBuilding", select: "_id name buildingAddress buildingCity caretaker" },
+        { path: "pgRoom", select: "_id roomNumber floorNo roomType" },
+        { path: "pgBed", select: "_id bedCode" }
+      ]
+    })
+    .sort({ checkOutDate: -1 })
+    .lean();
+
+  return checkouts.map(c => ({
+    checkoutId: c._id,
+    checkOutDate: c.checkOutDate,
+    totalDeductions: c.totalDeductions,
+    deductionBreakdown: c.deductionBreakdown,
+    refundAmount: c.refundAmount,
+    remarks: c.remarks,
+    status: c.status,
+    checkIn: c.pgCheckIn ? {
+      checkInId: c.pgCheckIn._id,
+      checkInDate: c.pgCheckIn.checkInDate,
+      rentAmount: c.pgCheckIn.rentAmount,
+      securityDepositPaid: c.pgCheckIn.securityDepositPaid,
+      building: c.pgCheckIn.pgBuilding,
+      room: c.pgCheckIn.pgRoom,
+      bed: c.pgCheckIn.pgBed
+    } : null
+  }));
+};
+
+export default {
+  getBuildingReport,
+  getRoomReport,
+  getBuildingTenants,
+  getSettlementReport,
+  getTenantSelfReport,
+  getTenantSelfSettlement
+};
