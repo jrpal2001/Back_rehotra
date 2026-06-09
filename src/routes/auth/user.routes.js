@@ -210,6 +210,7 @@ router.post("/ensure/assignment/:assignmentId", rentController.ensureCurrentRent
 router.post("/payment/:tenantId", rentController.addPayment);                                     // Legacy
 router.post("/payment/assignment/:assignmentId", rentController.addPayment);                     // 🆕 Assignment-only
 router.post("/rent/backdated-payment/assignment/:assignmentId", rentController.recordBackdatedPayment); // 📅 Backdated (Strict)
+router.post("/rent/backdated-payment/lease/:leaseId", rentController.recordBackdatedPayment); // 📅 Backdated (Strict)
 router.post("/rent/apply-discount/:rentId", rentController.applyDiscount);
 
 // 🔁 Generate Next Month Rent
@@ -223,6 +224,11 @@ router.get("/current/assignment/:assignmentId", rentController.getCurrentRent); 
 // 📅 Backdate: Generate rent for a specific month (body: { month, year } or { date: "YYYY-MM-DD" })
 router.post("/rent/generate-by-month/:tenantId", rentController.generateRentByMonth);            // Legacy
 router.post("/rent/generate-by-month/assignment/:assignmentId", rentController.generateRentByMonth); // 🆕 Assignment-only
+router.post("/rent/generate-by-month/lease/:leaseId", rentController.generateRentByMonth); // 🆕 Lease-only
+
+// 📅 Get Generated Rent (No Auto-Generation / No Backfill)
+router.get("/rent/show-by-month/assignment/:assignmentId", rentController.showRentByMonth); // 🆕 Assignment-only
+router.get("/rent/show-by-month/lease/:leaseId", rentController.showRentByMonth); // 🆕 Lease-only
 
 // 📋 List rents by tenant (optional query: fromYear, fromMonth, toYear, toMonth)
 router.get("/rent/list-by-tenant/:tenantId", rentController.listRentsByTenant);                   // Legacy

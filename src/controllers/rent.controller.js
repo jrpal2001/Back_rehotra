@@ -15,6 +15,141 @@ import {
 import { formatDateCorrectlyIST } from "../utils/dateUtils.js";
 import { generateReceiptNumber } from "../utils/receiptGenerator.js"; // 🧾 Import Generator
 
+// 🆕 Lease & Maintenance Imports for unified API support
+import LeaseAgreement from "../lease/LeaseAgreement.model.js";
+import MaintenancePayment from "../lease/LeasePayment.model.js";
+import LeaseExpense from "../lease/LeaseExpense.model.js";
+import { leaseService } from "../lease/lease.service.js";
+
+// Helper: Format Lease Maintenance to match getCurrentRent shape
+const formatLeaseMaintenanceResponse = async (lease, payment) => {
+  if (!payment) return null;
+  
+  const now = moment.tz("Asia/Kolkata");
+  const dueDateIST = moment.tz(payment.dueDate, "Asia/Kolkata");
+  
+  let paymentStatus = payment.status;
+  if (paymentStatus === "Pending" && now.isAfter(dueDateIST.clone().endOf("day"))) {
+    paymentStatus = "Overdue";
+  }
+
+  const installmentExpenses = await LeaseExpense.find({
+    leaseAgreement: lease._id,
+    linkedMaintenancePayment: payment._id
+  }).lean();
+
+  const f = lease.flat ? (typeof lease.flat.toObject === "function" ? lease.flat.toObject() : lease.flat) : null;
+  const cleanedFlat = f ? {
+    _id: f._id,
+    building: f.building,
+    owner: f.owner,
+    manager: f.manager,
+    tenant: f.tenant,
+    floorNumber: f.floorNumber,
+    flatNumber: f.flatNumber,
+    flatType: f.flatType,
+    layoutDetails: f.layoutDetails,
+    areaInSqFt: f.areaInSqFt,
+    isAvailable: f.isAvailable,
+    usageType: f.usageType,
+    rent: f.rent,
+    securityDeposit: f.securityDeposit,
+    maintenanceCharges: f.maintenanceCharges,
+  } : null;
+
+  return {
+    _id: payment._id,
+    leaseAgreement: lease._id,
+
+    // Period info
+    month: payment.month,
+    year: payment.year,
+    periodLabel: payment.periodLabel || `${payment.month} ${payment.year}`,
+    installmentNumber: payment.installmentNumber,
+
+    // Original fields
+    maintenanceAmount: payment.maintenanceAmount || 0,
+    lateFeeAmount: payment.lateFeeAmount || 0,
+    expensesTotal: payment.expensesTotal || 0,
+    previousBalance: payment.previousBalance || 0,
+    discountAmount: payment.discountAmount || 0,
+    totalPayable: payment.totalPayable || 0,
+    totalPaid: payment.totalPaid || 0,
+    remainingBalance: payment.remainingBalance || 0,
+    dueDate: payment.dueDate,
+    paymentStatus: paymentStatus,
+    paymentDate: payment.paymentDate,
+    paymentMode: payment.paymentMode,
+    transactionId: payment.transactionId,
+    paymentNote: payment.paymentNote,
+    receiptNumber: payment.receiptNumber,
+
+    // Nested Flat & Building info
+    flat: cleanedFlat,
+    building: {
+      _id: lease.building?._id || lease.building,
+      buildingName: lease.building?.buildingName || "",
+    },
+    managerInfo: lease.manager
+      ? {
+          id: lease.manager._id,
+          name: lease.manager.fullName,
+          phone: lease.manager.phone,
+          rehotraID: lease.manager.rehotraID,
+        }
+      : null,
+
+    // Date ranges
+    rentStartDate: payment.startDate,
+    rentEndDate: payment.endDate,
+    rentDueDate: payment.dueDate,
+
+    // Flat expenses list
+    expenses: installmentExpenses,
+    
+    // Backward compatibility fields
+    baseRent: 0,
+    isLease: true,
+  };
+};
+
+// Helper: Cascade standard Rent balances forward to subsequent months
+export async function cascadeRentBalances(tenantId, flatId) {
+  const rents = await Rent.find({
+    tenant: tenantId,
+    flat: flatId,
+    status: "Active",
+  }).sort({ rentStartDate: 1 });
+
+  let cumulativeBalance = 0;
+  for (let i = 0; i < rents.length; i++) {
+    const rent = rents[i];
+    if (i > 0) {
+      const oldPreviousBalance = rent.previousBalance || 0;
+      if (Math.abs(oldPreviousBalance - cumulativeBalance) > 0.01) {
+        rent.previousBalance = cumulativeBalance;
+        const newTotalPayable = (rent.baseRent || 0) + cumulativeBalance + (rent.maintenanceCharges || 0) + (rent.expenses || 0) - (rent.discountAmount || 0);
+        rent.totalPayable = newTotalPayable;
+        rent.remainingBalance = Math.max(0, newTotalPayable - (rent.totalPaid || 0));
+        
+        // Update paymentStatus
+        if (rent.remainingBalance <= 0 && newTotalPayable > 0) {
+          rent.paymentStatus = "Paid";
+        } else if (rent.totalPaid > 0 && rent.remainingBalance > 0) {
+          rent.paymentStatus = "Partially Paid";
+        } else if (rent.totalPaid === 0 && rent.remainingBalance > 0) {
+          const now = new Date();
+          rent.paymentStatus = (rent.rentDueDate && now > rent.rentDueDate) ? "Overdue" : "Pending";
+        }
+        
+        rent.carryForwardBalance = cumulativeBalance < 0 ? Math.abs(cumulativeBalance) : 0;
+        await rent.save();
+      }
+    }
+    cumulativeBalance += (rent.totalPayable || 0) - (rent.totalPaid || 0);
+  }
+}
+
 /* ============================================================
    🆕 Shared Helper: Resolve tenantId + flatId from assignmentId
    Used by all rent APIs to support assignmentId-only routes
@@ -1057,8 +1192,8 @@ export const ensureCurrentRentHttp = async (req, res) => {
 ============================================================ */
 export const generateRentByMonth = async (req, res) => {
   try {
-    // Support both assignmentId (new) and tenantId (backward compat)
-    const { tenantId, assignmentId } = req.params;
+    // Support leaseId, assignmentId, tenantId
+    const { tenantId, assignmentId, leaseId } = req.params;
     const { month: bodyMonth, year: bodyYear, date: bodyDate } = req.body || {};
 
     let month, year;
@@ -1080,9 +1215,163 @@ export const generateRentByMonth = async (req, res) => {
       return res.status(400).json(ApiResponse.error("Provide either (month and year) or date (YYYY-MM-DD)."));
     }
 
-    // ==============================
-    // 🆕 Resolve data source: Assignment (preferred) or Tenant (fallback)
-    // ==============================
+    // ==========================================
+    // 🆕 Resolve Lease Agreement (if applicable)
+    // ==========================================
+    let isLease = false;
+    let lease = null;
+
+    if (leaseId) {
+      isLease = true;
+      lease = await LeaseAgreement.findById(leaseId).populate("flat building owner manager").exec();
+    } else if (assignmentId) {
+      // Find assignment first, fallback to lease if not found
+      const assignmentCheck = await Assignment.findById(assignmentId).populate("flat building owner manager").exec();
+      if (assignmentCheck) {
+        // Yes, it is a standard assignment
+      } else {
+        const leaseCheck = await LeaseAgreement.findById(assignmentId).populate("flat building owner manager").exec();
+        if (leaseCheck) {
+          isLease = true;
+          lease = leaseCheck;
+        }
+      }
+    }
+
+    if (isLease) {
+      if (!lease) {
+        return res.status(404).json(ApiResponse.error("Lease agreement not found"));
+      }
+      if (lease.status !== "Active") {
+        return res.status(400).json(ApiResponse.error("Lease agreement is not active"));
+      }
+      if (!lease.terms?.maintenanceIncluded || !(lease.terms?.maintenanceCharges > 0)) {
+        return res.status(400).json(ApiResponse.error("Maintenance is not included in this lease or charge is 0."));
+      }
+
+      const leaseStartDate = lease.leaseStartDate;
+      const paymentMode = lease.terms?.maintenancePaymentMode || "Postpaid";
+
+      // 1. Calculate period start and end based on target month & year
+      const startDay = moment(leaseStartDate).tz("Asia/Kolkata").date();
+      let targetMoment = moment.tz({ year, month: month - 1, date: 1 }, "Asia/Kolkata");
+      if (paymentMode === "Postpaid") {
+        targetMoment = targetMoment.subtract(1, "month");
+      }
+      
+      const daysInTargetMonth = targetMoment.daysInMonth();
+      const safeDay = Math.min(startDay, daysInTargetMonth);
+      const periodStart = targetMoment.date(safeDay).startOf("day");
+      
+      const periodEnd = periodStart.clone().add(1, "month").subtract(1, "day").endOf("day");
+      
+      // Check if period start is before lease start
+      if (periodStart.isBefore(moment(leaseStartDate).tz("Asia/Kolkata").startOf("day"))) {
+        return res.status(400).json(ApiResponse.error("Requested period is before lease start date."));
+      }
+
+      // 2. Check for existing maintenance payment
+      let existingPayment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        $or: [
+          { startDate: periodStart.toDate(), endDate: periodEnd.toDate() },
+          { startDate: { $lte: periodEnd.toDate() }, endDate: { $gte: periodStart.toDate() } },
+        ],
+      });
+
+      if (existingPayment) {
+        const formattedResponse = await formatLeaseMaintenanceResponse(lease, existingPayment);
+        return res.status(200).json(
+          ApiResponse.success(formattedResponse, "Maintenance payment already exists for this period")
+        );
+      }
+
+      // 3. Find previous installment to get previousBalance
+      const installmentNumber = periodStart.diff(moment(leaseStartDate).tz("Asia/Kolkata"), "months") + 1;
+      let previousBalance = 0;
+      if (installmentNumber > 1) {
+        const prevPayment = await MaintenancePayment.findOne({
+          leaseAgreement: lease._id,
+          installmentNumber: installmentNumber - 1,
+        }).lean();
+        if (prevPayment) {
+          previousBalance = prevPayment.remainingBalance || 0;
+        }
+      }
+
+      // 4. Calculate due date
+      const dueDay = lease.terms?.maintenanceDueDay || 5;
+      let cycleDueDate = periodStart.clone();
+      if (paymentMode === "Postpaid") {
+        cycleDueDate.add(1, "month");
+      }
+      const dueDateDay = Math.min(dueDay, cycleDueDate.daysInMonth());
+      let dueDate = cycleDueDate.date(dueDateDay);
+      if (dueDate.isBefore(periodStart)) {
+        dueDate.add(1, "month");
+        const adjustedDay = Math.min(dueDay, dueDate.daysInMonth());
+        dueDate.date(adjustedDay);
+      }
+
+      // 5. Fetch any expenses for this month
+      const targetMonthLabel = periodStart.format("MMM");
+      const targetYearLabel = periodStart.year();
+      const currentExpenses = await LeaseExpense.find({
+        leaseAgreement: lease._id,
+        $or: [
+          { addEveryMonth: true },
+          { month: targetMonthLabel, year: targetYearLabel },
+        ],
+      }).lean();
+      const expensesTotal = currentExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+
+      const chargePerPeriod = lease.terms.maintenanceCharges;
+      const totalPayable = chargePerPeriod + expensesTotal + previousBalance;
+
+      // 6. Create MaintenancePayment
+      const newPayment = await MaintenancePayment.create({
+        leaseAgreement: lease._id,
+        tenant: lease.tenant,
+        flat: lease.flat,
+        installmentNumber,
+        dueDate: dueDate.toDate(),
+        maintenanceAmount: chargePerPeriod,
+        expensesTotal,
+        previousBalance,
+        totalPayable,
+        remainingBalance: totalPayable,
+        status: "Pending",
+        periodLabel: periodStart.format("MMM YYYY"),
+        month: targetMonthLabel,
+        year: targetYearLabel,
+        startDate: periodStart.toDate(),
+        endDate: periodEnd.toDate(),
+      });
+
+      // 7. Link expenses to this payment
+      if (currentExpenses.length > 0) {
+        await LeaseExpense.updateMany(
+          { _id: { $in: currentExpenses.map(e => e._id) } },
+          { $set: { linkedMaintenancePayment: newPayment._id } }
+        );
+      }
+
+      // 8. Cascade balances forward
+      await leaseService.cascadeMaintenancePayments(lease._id, installmentNumber);
+
+      // Fetch the updated newPayment
+      const refreshedPayment = await MaintenancePayment.findById(newPayment._id);
+
+      // Format response
+      const formattedResponse = await formatLeaseMaintenanceResponse(lease, refreshedPayment);
+      return res.status(201).json(
+        ApiResponse.success(formattedResponse, `Lease maintenance generated for ${targetMonthLabel} ${targetYearLabel}`)
+      );
+    }
+
+    // ==========================================
+    // 🏠 Standard Rent / Assignment
+    // ==========================================
     let assignment = null;
     let tenant = null;
     let sourceRentAmount, sourceConditions, sourceFlatId, sourceOwnerId, sourceManagerId, sourceBuildingId, sourceLeaseStart;
@@ -1141,11 +1430,19 @@ export const generateRentByMonth = async (req, res) => {
       leaseStart: sourceLeaseStart,
     };
 
+    const paymentMode = sourceConditions?.paymentMode || "Postpaid";
+
+    // ✅ FIX POSTPAID BASE DATE: For postpaid, the rent generated for month M is for the period starting 1 month before.
+    let targetMoment = moment.tz({ year, month: month - 1, date: 1 }, "Asia/Kolkata");
+    if (paymentMode === "Postpaid") {
+      targetMoment = targetMoment.subtract(1, "month");
+    }
+
     const rentStartMoment = moment(rentStartDate).tz("Asia/Kolkata");
     const dayOfMonth = rentStartMoment.date();
-    const daysInTargetMonth = moment.tz({ year, month: month - 1, date: 1 }, "Asia/Kolkata").daysInMonth();
+    const daysInTargetMonth = targetMoment.daysInMonth();
     const safeDay = Math.min(dayOfMonth, daysInTargetMonth);
-    const baseDate = moment.tz({ year, month: month - 1, date: safeDay }, "Asia/Kolkata").toDate();
+    const baseDate = targetMoment.date(safeDay).toDate();
 
     const period = makePeriod(tenantForPeriod, baseDate);
 
@@ -1260,7 +1557,6 @@ export const generateRentByMonth = async (req, res) => {
       discountAmount: 0,
     });
 
-    const paymentMode = sourceConditions?.paymentMode || "Prepaid";
     const { reportMonth, reportYear } = getReportPeriod(paymentMode, period.month, period.year);
 
     const rentDoc = await Rent.create({
@@ -1300,14 +1596,18 @@ export const generateRentByMonth = async (req, res) => {
       rentStatus: "Pending",
     });
 
-    console.log(`📝 [Backdate] Added rent ${rentDoc._id} for ${period.month} ${period.year} to tenant ${tenant._id}`);
+    // ✅ Cascade balances forward
+    await cascadeRentBalances(tenant._id, sourceFlatId);
 
-    const rentJson = rentDoc.toJSON();
+    // Re-fetch rent document to get updated cascaded totals
+    const finalRent = await Rent.findById(rentDoc._id);
+
+    const rentJson = finalRent.toJSON();
     const securityDepositRemaining = (assignment?.securityDeposit?.remainingDeposit || tenant?.securityDeposit?.remainingDeposit || 0);
     rentJson.securityDepositRemaining = securityDepositRemaining;
     rentJson.totalPayableWithSecurityDeposit = (rentJson.totalPayable || 0) + securityDepositRemaining;
     rentJson.totalRemainingWithSecurityDeposit = (rentJson.remainingBalance || 0) + securityDepositRemaining;
-    rentJson.carryForwardBalance = rentDoc.carryForwardBalance ?? (rentJson.previousBalance < 0 ? Math.abs(rentJson.previousBalance) : 0);
+    rentJson.carryForwardBalance = finalRent.carryForwardBalance ?? (rentJson.previousBalance < 0 ? Math.abs(rentJson.previousBalance) : 0);
 
     return res.status(201).json(
       ApiResponse.success(rentJson, `Rent generated for ${period.month} ${period.year}`)
@@ -2647,9 +2947,10 @@ const getSharedFlatRentHistory = async (req, res) => {
 ============================================================ */
 const recordBackdatedPayment = async (req, res) => {
   try {
-    const { assignmentId } = req.params;
+    const { assignmentId, leaseId } = req.params;
     const {
       rentId,
+      paymentId, // for lease
       amount,
       paymentMethod,
       paymentDate,
@@ -2657,77 +2958,284 @@ const recordBackdatedPayment = async (req, res) => {
       transactionId,
     } = req.body;
 
-    if (!rentId || !amount || !paymentMethod) {
-      return res.status(400).json(
-        ApiResponse.error("rentId, amount, and paymentMethod are required.")
+    // ==========================================
+    // 🆕 Resolve Lease Agreement (if applicable)
+    // ==========================================
+    let isLease = false;
+    let lease = null;
+    let assignment = null;
+
+    if (leaseId) {
+      isLease = true;
+      lease = await LeaseAgreement.findById(leaseId).exec();
+    } else if (assignmentId) {
+      assignment = await Assignment.findById(assignmentId).exec();
+      if (!assignment) {
+        lease = await LeaseAgreement.findById(assignmentId).exec();
+        if (lease) {
+          isLease = true;
+        }
+      }
+    }
+
+    if (isLease) {
+      const targetPaymentId = paymentId || rentId;
+
+      if (!targetPaymentId || !amount || !paymentMethod) {
+        return res.status(400).json(
+          ApiResponse.error("paymentId/rentId, amount, and paymentMethod are required.")
+        );
+      }
+
+      // Fetch the specific MaintenancePayment
+      const payment = await MaintenancePayment.findById(targetPaymentId);
+      if (!payment) {
+        return res.status(404).json(ApiResponse.error("Maintenance payment not found."));
+      }
+
+      // Ensure payment belongs to the lease
+      const finalLease = lease || await LeaseAgreement.findById(payment.leaseAgreement);
+      if (finalLease && String(payment.leaseAgreement) !== String(finalLease._id)) {
+        return res.status(400).json(
+          ApiResponse.error("This payment does not belong to the given lease agreement.")
+        );
+      }
+
+      // Record the payment details
+      const user = req.user;
+      
+      // Generate receipt number
+      const receiptNumber = await generateReceiptNumber(
+        finalLease.owner,
+        "LMP",
+        paymentDate || new Date()
+      );
+
+      payment.totalPaid = (payment.totalPaid || 0) + Number(amount);
+      payment.paymentDate = paymentDate ? new Date(paymentDate) : new Date();
+      payment.paymentMode = paymentMethod;
+      payment.transactionId = transactionId || null;
+      payment.paymentNote = remarks || "";
+      payment.receiptNumber = receiptNumber;
+
+      await payment.save();
+
+      // Recalculate and cascade all balances starting from the next installment
+      await leaseService.cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
+
+      // Re-fetch the updated payment to get latest calculated totals
+      const refreshedPayment = await MaintenancePayment.findById(payment._id);
+      const formatted = await formatLeaseMaintenanceResponse(finalLease, refreshedPayment);
+
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            payment: formatted,
+          },
+          "Backdated lease payment recorded successfully. Future months cascaded."
+        )
+      );
+    } else {
+      // ==========================================
+      // 🏠 Standard Rent / Assignment
+      // ==========================================
+      if (!rentId || !amount || !paymentMethod) {
+        return res.status(400).json(
+          ApiResponse.error("rentId, amount, and paymentMethod are required.")
+        );
+      }
+
+      // 1. Fetch the specific rent record
+      const rent = await Rent.findById(rentId);
+      if (!rent) {
+        return res.status(404).json(ApiResponse.error("Rent record not found."));
+      }
+
+      // 2. Security Check: Ensure rent belongs to this assignment
+      if (assignment && String(rent.assignment) !== String(assignment._id)) {
+        return res.status(400).json(
+          ApiResponse.error("This rent does not belong to the given assignment.")
+        );
+      }
+
+      // 3. Status check
+      if (rent.status !== "Active") {
+        return res.status(400).json(
+          ApiResponse.error("Cannot add payment to a cancelled or archived rent.")
+        );
+      }
+
+      // 4. Record the payment
+      const user = req.user;
+      const isManager = user?.role === "Manager";
+
+      // Generate Receipt Number
+      const receiptNumber = await generateReceiptNumber(
+        rent.owner,
+        "RNT",
+        paymentDate || new Date()
+      );
+
+      const payment = await Payment.create({
+        rent: rent._id,
+        tenant: rent.tenant,
+        flat: rent.flat,
+        building: rent.building,
+        owner: rent.owner,
+        manager: isManager ? user._id : null,
+        assignment: rent.assignment || null,
+        amount: Number(amount),
+        paymentMethod,
+        paymentDate: paymentDate || new Date(),
+        transactionId: transactionId || null,
+        remarks: remarks || "",
+        receivedBy: user.role === "Manager" ? "Manager" : "Owner",
+        receiptNumber,
+      });
+
+      // ✅ Cascade balances forward since this is a backdated payment
+      await cascadeRentBalances(rent.tenant, rent.flat);
+
+      // Re-fetch rent to get updated totals (from Payment pre-save hook and balance cascade)
+      const updatedRent = await Rent.findById(rent._id).populate("payments");
+
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            rent: updatedRent,
+            payment: payment,
+          },
+          "Backdated payment recorded successfully. Future months cascaded."
+        )
       );
     }
-
-    // 1. Fetch the specific rent record
-    const rent = await Rent.findById(rentId);
-    if (!rent) {
-      return res.status(404).json(ApiResponse.error("Rent record not found."));
-    }
-
-    // 2. Security Check: Ensure rent belongs to this assignment
-    if (assignmentId && String(rent.assignment) !== String(assignmentId)) {
-      return res.status(400).json(
-        ApiResponse.error("This rent does not belong to the given assignment.")
-      );
-    }
-
-    // 3. Status check
-    if (rent.status !== "Active") {
-      return res.status(400).json(
-        ApiResponse.error("Cannot add payment to a cancelled or archived rent.")
-      );
-    }
-
-    // 4. Record the payment
-    const user = req.user;
-    const isManager = user?.role === "Manager";
-
-    // Generate Receipt Number
-    const receiptNumber = await generateReceiptNumber(
-      rent.owner,
-      "RNT",
-      paymentDate || new Date()
-    );
-
-    const payment = await Payment.create({
-      rent: rent._id,
-      tenant: rent.tenant,
-      flat: rent.flat,
-      building: rent.building,
-      owner: rent.owner,
-      manager: isManager ? user._id : null,
-      assignment: rent.assignment || null,
-      amount: Number(amount),
-      paymentMethod,
-      paymentDate: paymentDate || new Date(),
-      transactionId: transactionId || null,
-      remarks: remarks || "",
-      receivedBy: user.role === "Manager" ? "Manager" : "Owner",
-      receiptNumber,
-    });
-
-    // Re-fetch rent to get updated totals (from Payment pre-save hook)
-    const updatedRent = await Rent.findById(rent._id).populate("payments");
-
-    return res.status(200).json(
-      ApiResponse.success(
-        {
-          rent: updatedRent,
-          payment: payment,
-        },
-        "Backdated payment recorded successfully. Future months cascaded."
-      )
-    );
   } catch (err) {
     console.error("❌ recordBackdatedPayment error:", err);
     return res.status(500).json(
       ApiResponse.error("Failed to record backdated payment", err.message)
     );
+  }
+};
+
+export const showRentByMonth = async (req, res) => {
+  try {
+    const { assignmentId, leaseId } = req.params;
+    const { month: queryMonth, year: queryYear } = req.query || {};
+
+    let month, year;
+    const now = moment().tz("Asia/Kolkata");
+
+    if (queryMonth != null && queryYear != null) {
+      month = Number(queryMonth);
+      year = Number(queryYear);
+      if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000 || year > 2100) {
+        return res.status(400).json(ApiResponse.error("Invalid month (1-12) or year."));
+      }
+    } else {
+      month = now.month() + 1;
+      year = now.year();
+    }
+
+    let isLease = false;
+    let lease = null;
+    let assignment = null;
+
+    if (leaseId) {
+      isLease = true;
+      lease = await LeaseAgreement.findById(leaseId).populate("flat building owner manager").exec();
+    } else if (assignmentId) {
+      assignment = await Assignment.findById(assignmentId).populate("flat building owner manager").exec();
+      if (!assignment) {
+        lease = await LeaseAgreement.findById(assignmentId).populate("flat building owner manager").exec();
+        if (lease) {
+          isLease = true;
+        }
+      }
+    }
+
+    if (isLease) {
+      if (!lease) {
+        return res.status(404).json(ApiResponse.error("Lease agreement not found."));
+      }
+
+      const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const targetMonthLabel = SHORT_MONTHS[month - 1];
+
+      const payment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        month: targetMonthLabel,
+        year: year,
+      });
+
+      if (!payment) {
+        return res.status(404).json(ApiResponse.error(`Maintenance installment not found for ${targetMonthLabel} ${year}.`));
+      }
+
+      const formatted = await formatLeaseMaintenanceResponse(lease, payment);
+      return res.status(200).json(ApiResponse.success(formatted, "Lease maintenance retrieved successfully."));
+    } else {
+      if (!assignment) {
+        return res.status(404).json(ApiResponse.error("Assignment not found."));
+      }
+
+      const FULL_MONTHS = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+      ];
+      const targetMonthLabel = FULL_MONTHS[month - 1];
+
+      const rent = await Rent.findOne({
+        tenant: assignment.tenant,
+        flat: assignment.flat,
+        assignment: assignment._id,
+        status: "Active",
+        month: targetMonthLabel,
+        year: year,
+      })
+      .populate("payments")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .populate("manager", "fullName phone rehotraID");
+
+      if (!rent) {
+        return res.status(404).json(ApiResponse.error(`Rent record not found for ${targetMonthLabel} ${year}.`));
+      }
+
+      const tenant = await Tenant.findById(assignment.tenant).select("securityDeposit conditions").lean();
+      
+      const rentData = rent.toObject();
+      if (!rentData.flatNumber && rent.flat?.flatNumber) rentData.flatNumber = rent.flat.flatNumber;
+      if (!rentData.buildingName && rent.building?.buildingName) rentData.buildingName = rent.building.buildingName;
+      if (rent.manager) {
+        rentData.managerInfo = {
+          id: rent.manager._id,
+          name: rent.manager.fullName,
+          phone: rent.manager.phone,
+          rehotraID: rent.manager.rehotraID,
+        };
+      }
+
+      const securityDepositRemaining = assignment.securityDeposit?.remainingDeposit || tenant?.securityDeposit?.remainingDeposit || 0;
+      rentData.securityDepositRemaining = securityDepositRemaining;
+      rentData.totalPayableWithSecurityDeposit = (rentData.totalPayable || 0) + securityDepositRemaining;
+      rentData.totalRemainingWithSecurityDeposit = (rentData.remainingBalance || 0) + securityDepositRemaining;
+      rentData.carryForwardBalance = rent.carryForwardBalance ?? (rentData.previousBalance < 0 ? Math.abs(rentData.previousBalance) : 0);
+
+      rentData.displayExpenses = await FlatExpense.find({
+        flat: rent.flat._id || rent.flat,
+        tenant: rent.tenant,
+        includeInRent: true,
+        $or: [
+          { addEveryMonth: true },
+          oneTimeExpenseClause(rent.rentStartDate, rent.rentEndDate),
+        ],
+      }).lean();
+
+      return res.status(200).json(ApiResponse.success(rentData, "Rent details retrieved successfully."));
+    }
+  } catch (err) {
+    console.error("❌ showRentByMonth error:", err);
+    return res.status(500).json(ApiResponse.error("Failed to retrieve rent by month", err.message));
   }
 };
 
@@ -2743,4 +3251,5 @@ export const rentController = {
   getSharedFlatRentHistory,
   generateRentByMonth,
   listRentsByTenant,
+  showRentByMonth,
 };
