@@ -165,97 +165,204 @@ const addSubCategory = asyncHandler(async (req, res) => {
 /**
  * ✏️ Edit a sub category (update name, description, icon, add/remove images)
  */
+
 const editSubCategory = asyncHandler(async (req, res) => {
   const { categoryId, subCategoryId } = req.params;
-  const { name, description, displayOrder, isActive, removeImageKeys, replaceImageKeys } = req.body;
+
+  const {
+    name,
+    description,
+    displayOrder,
+    isActive,
+  } = req.body;
 
   const category = await DemoImage.findById(categoryId);
+
   if (!category) {
     throw new ApiError(404, "Category not found");
   }
 
   const subCategory = category.subCategories.id(subCategoryId);
+
   if (!subCategory) {
     throw new ApiError(404, "Sub category not found");
   }
 
-  // Update text fields
+  // Update basic fields
   if (name !== undefined) subCategory.name = name;
   if (description !== undefined) subCategory.description = description;
-  if (displayOrder !== undefined) subCategory.displayOrder = Number(displayOrder);
-  if (isActive !== undefined) subCategory.isActive = isActive === true || isActive === "true";
+  if (displayOrder !== undefined)
+    subCategory.displayOrder = Number(displayOrder);
 
-  // Handle file uploads
+  if (isActive !== undefined)
+    subCategory.isActive =
+      isActive === true || isActive === "true";
+
   const files = req.files || [];
 
-  // Update icon if new one is uploaded
-  const iconFile = files.find((f) => f.fieldname === "icon");
+  // ===============================
+  // Update Icon
+  // ===============================
+  const iconFile = files.find(
+    (file) => file.fieldname === "icon"
+  );
+
   if (iconFile) {
-    // Delete old icon from S3
-    if (subCategory.icon && subCategory.icon.key) {
+    if (subCategory.icon?.key) {
       await deleteObject(subCategory.icon.key);
     }
-    const ext = path.extname(iconFile.originalname) || ".jpg";
+
+    const ext =
+      path.extname(iconFile.originalname) || ".jpg";
+
     const s3Key = `demo-images/${category.category.toLowerCase()}/icons/${Date.now()}${ext}`;
+
     const { url, key } = await putObject(iconFile, s3Key);
-    subCategory.icon = { url, key };
+
+    subCategory.icon = {
+      url,
+      key,
+    };
   }
 
-  const imageFiles = files.filter((f) => f.fieldname === "images");
+  // ===============================
+  // Images
+  // ===============================
+  const imageFiles = files.filter(
+    (file) => file.fieldname === "images"
+  );
+
   let fileIndex = 0;
 
-  // In-place image replacements
-  let keysToReplace = replaceImageKeys;
-  if (typeof keysToReplace === "string") {
-    try { keysToReplace = JSON.parse(keysToReplace); } catch { keysToReplace = []; }
+  // ===============================
+  // Replace Images By Index
+  // ===============================
+  let replaceIndexes = req.body.replaceIndexes || [];
+
+  if (typeof replaceIndexes === "string") {
+    try {
+      replaceIndexes = JSON.parse(replaceIndexes);
+    } catch {
+      replaceIndexes = [];
+    }
   }
-  if (keysToReplace && Array.isArray(keysToReplace) && keysToReplace.length > 0) {
-    for (const oldKey of keysToReplace) {
-      const idx = subCategory.images.findIndex((img) => img.key === oldKey);
-      if (idx !== -1 && fileIndex < imageFiles.length) {
-        // Delete the old S3 object
-        await deleteObject(oldKey);
 
-        // Upload replacement
+  if (
+    Array.isArray(replaceIndexes) &&
+    replaceIndexes.length > 0
+  ) {
+    for (const imageIndex of replaceIndexes) {
+      const idx = Number(imageIndex);
+
+      if (
+        idx >= 0 &&
+        idx < subCategory.images.length &&
+        imageFiles[fileIndex]
+      ) {
+        // Delete old image
+        await deleteObject(
+          subCategory.images[idx].key
+        );
+
+        // Upload new image
         const file = imageFiles[fileIndex];
-        const ext = path.extname(file.originalname) || ".jpg";
-        const s3Key = `demo-images/${category.category.toLowerCase()}/${Date.now()}-${Math.random().toString(36).substring(7)}${ext}`;
-        const { url, key } = await putObject(file, s3Key);
 
-        // Replace in-place
-        subCategory.images[idx] = { url, key };
+        const ext =
+          path.extname(file.originalname) || ".jpg";
+
+        const s3Key = `demo-images/${category.category.toLowerCase()}/${Date.now()}-${Math.random()
+          .toString(36)
+          .substring(7)}${ext}`;
+
+        const { url, key } = await putObject(
+          file,
+          s3Key
+        );
+
+        // Replace at same index
+        subCategory.images[idx] = {
+          url,
+          key,
+        };
+
         fileIndex++;
       }
     }
   }
 
-  // Remove specific images by S3 key
-  let keysToRemove = removeImageKeys;
-  if (typeof keysToRemove === "string") {
-    try { keysToRemove = JSON.parse(keysToRemove); } catch { keysToRemove = []; }
-  }
-  if (keysToRemove && Array.isArray(keysToRemove) && keysToRemove.length > 0) {
-    for (const key of keysToRemove) {
-      await deleteObject(key);
+  // ===============================
+  // Remove Images By Index
+  // ===============================
+  let removeIndexes = req.body.removeIndexes || [];
+
+  if (typeof removeIndexes === "string") {
+    try {
+      removeIndexes = JSON.parse(removeIndexes);
+    } catch {
+      removeIndexes = [];
     }
-    subCategory.images = subCategory.images.filter(
-      (img) => !keysToRemove.includes(img.key)
-    );
   }
 
-  // Add any remaining images as new (appended)
-  for (let i = fileIndex; i < imageFiles.length; i++) {
+  if (
+    Array.isArray(removeIndexes) &&
+    removeIndexes.length > 0
+  ) {
+    removeIndexes
+      .map(Number)
+      .sort((a, b) => b - a);
+
+    for (const idx of removeIndexes) {
+      if (
+        idx >= 0 &&
+        idx < subCategory.images.length
+      ) {
+        await deleteObject(
+          subCategory.images[idx].key
+        );
+
+        subCategory.images.splice(idx, 1);
+      }
+    }
+  }
+
+  // ===============================
+  // Add Remaining Images
+  // ===============================
+  for (
+    let i = fileIndex;
+    i < imageFiles.length;
+    i++
+  ) {
     const file = imageFiles[i];
-    const ext = path.extname(file.originalname) || ".jpg";
-    const s3Key = `demo-images/${category.category.toLowerCase()}/${Date.now()}-${Math.random().toString(36).substring(7)}${ext}`;
-    const { url, key } = await putObject(file, s3Key);
-    subCategory.images.push({ url, key });
+
+    const ext =
+      path.extname(file.originalname) || ".jpg";
+
+    const s3Key = `demo-images/${category.category.toLowerCase()}/${Date.now()}-${Math.random()
+      .toString(36)
+      .substring(7)}${ext}`;
+
+    const { url, key } = await putObject(
+      file,
+      s3Key
+    );
+
+    subCategory.images.push({
+      url,
+      key,
+    });
   }
 
   await category.save();
 
-  return res.status(200).json(ApiResponse.success(subCategory, "Sub category updated successfully"));
+  return res.status(200).json(
+    ApiResponse.success(
+      subCategory,
+      "Sub category updated successfully"
+    )
+  );
 });
+
 
 /**
  * 🗑️ Delete a sub category (and its S3 images + icon)
