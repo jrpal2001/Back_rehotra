@@ -11,6 +11,7 @@ import settlementRoutes from './settlement/settlement.routes.js';
 import visitRequestRoutes from './visitRequest.routes.js';
 import leaseRoutes from '../lease/lease.routes.js';
 import pgRoutes from '../pg/routes/pg.routes.js';
+import demoImageRoutes from './demoImage.routes.js';
 
 const router = express.Router();
 
@@ -27,5 +28,6 @@ router.use('/settlement', settlementRoutes);
 router.use('/visit-request', visitRequestRoutes);
 router.use('/lease', leaseRoutes);
 router.use('/pg', pgRoutes);
+router.use('/demo-images', demoImageRoutes);
 
 export default router;

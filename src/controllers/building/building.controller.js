@@ -2395,9 +2395,12 @@ const getBuildingDetailById = asyncHandler(async (req, res) => {
     const response = {
       _id: building._id,
       buildingName: building.buildingName,
+      buildingOwnerName: building.buildingOwnerName,
       phoneNumber: building.phoneNumber,
       buildingImage: building.buildingImage,
       buildingLocationImage: building.buildingLocationImage,
+      propertyDirection: building.propertyDirection,
+      propertyMode: building.propertyMode,
 
       // Address Info
       address: {
