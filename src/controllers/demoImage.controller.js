@@ -403,10 +403,12 @@ const deleteSubCategory = asyncHandler(async (req, res) => {
 const getSubCategory = asyncHandler(async (req, res) => {
   const { categoryId, subCategoryId } = req.params;
   const { page = 1, limit = 20 } = req.query;
+
   const pageNum = Math.max(1, Number(page));
   const limitNum = Math.max(1, Number(limit));
 
   const category = await DemoImage.findById(categoryId).lean();
+
   if (!category) {
     throw new ApiError(404, "Category not found");
   }
@@ -414,27 +416,39 @@ const getSubCategory = asyncHandler(async (req, res) => {
   const subCategory = (category.subCategories || []).find(
     (sc) => sc._id.toString() === subCategoryId
   );
+
   if (!subCategory) {
     throw new ApiError(404, "Sub category not found");
   }
 
-  // Paginate images within the sub category
   const allImages = subCategory.images || [];
-  const totalCount = allImages.length;
-  const totalPages = Math.ceil(totalCount / limitNum);
-  const startIndex = (pageNum - 1) * limitNum;
-  subCategory.images = allImages.slice(startIndex, startIndex + limitNum);
 
-  return res.status(200).json(ApiResponse.success(
-    { category: category.category, subCategory },
-    "Sub category fetched successfully",
-    {
-      totalImages: totalCount,
-      totalPages,
-      currentPage: pageNum,
-      limit: limitNum,
-    }
-  ));
+  const totalImages = allImages.length;
+  const totalPages = Math.ceil(totalImages / limitNum);
+  const startIndex = (pageNum - 1) * limitNum;
+  const endIndex = startIndex + limitNum;
+
+  const paginatedImages = allImages.slice(startIndex, endIndex);
+
+  subCategory.images = paginatedImages;
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        category: category.category,
+        subCategory,
+      },
+      "Sub category fetched successfully",
+      {
+        page: pageNum,
+        limit: limitNum,
+        totalImages,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPreviousPage: pageNum > 1,
+      }
+    )
+  );
 });
 
 export {
