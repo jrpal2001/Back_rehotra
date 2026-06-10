@@ -137,6 +137,7 @@ const generateMaintenanceSchedule = (lease) => {
       dueDate: dueDate.toDate(),
       maintenanceAmount: chargePerPeriod,
       totalPayable: chargePerPeriod,
+      remainingBalance: chargePerPeriod,
       periodLabel,
       month: currentPeriodStart.format("MMM"),
       year: currentPeriodStart.year(),
@@ -836,8 +837,8 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
   // Status is auto-updated by the pre-save hook
   await leaseRepository.saveMaintenancePayment(payment);
 
-  // 🔄 Recalculate and cascade all balances/credits starting from the next installment
-  await cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
+  // 🔄 Recalculate and cascade all balances/credits starting from installment #1 to ensure full ledger consistency
+  await cascadeMaintenancePayments(payment.leaseAgreement, 1);
 
   return payment;
 };
@@ -889,8 +890,8 @@ const applyMaintenanceDiscount = async ({ paymentId, user, userType, body }) => 
   // pre-save hook auto-recalculates totalPayable, remainingBalance, status
   await leaseRepository.saveMaintenancePayment(payment);
 
-  // 🔄 Recalculate and cascade all balances/credits starting from the next installment
-  await cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
+  // 🔄 Recalculate and cascade all balances/credits starting from installment #1 to ensure full ledger consistency
+  await cascadeMaintenancePayments(payment.leaseAgreement, 1);
 
   return payment;
 };
