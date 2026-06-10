@@ -100,32 +100,63 @@ const tenantAcceptVisitRequest = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Visit timing is incomplete. Please provide date and times or ensure the owner's proposal was complete.");
   }
 
-  visitRequest.status = "Accepted";
+  const dateEquals = (d1, d2) => {
+    if (!d1 && !d2) return true;
+    if (!d1 || !d2) return false;
+    return new Date(d1).getTime() === new Date(d2).getTime();
+  };
+
+  const isTimeChanged = 
+    (visitDate && !dateEquals(visitDate, visitRequest.timePeriod?.visitDate)) ||
+    (startTime && !dateEquals(startTime, visitRequest.timePeriod?.startTime)) ||
+    (endTime && !dateEquals(endTime, visitRequest.timePeriod?.endTime));
+
+  const formattedDate = new Date(finalVisitDate).toLocaleDateString();
+  const formattedTime = `${new Date(finalStartTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(finalEndTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+
   visitRequest.timePeriod = {
     visitDate: finalVisitDate,
     startTime: finalStartTime,
     endTime: finalEndTime,
   };
 
-  await visitRequest.save();
+  if (isTimeChanged) {
+    visitRequest.status = "Pending Owner Approval";
+    await visitRequest.save();
 
-  // 🔔 Notify Owner/Manager
-  const formattedDate = new Date(visitDate).toLocaleDateString();
-  const formattedTime = `${new Date(startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    // 🔔 Notify Owner/Manager about counter-proposed time
+    await notificationService.notifyVisitRequestTimeChanged(
+      visitRequest.requestedBy,
+      {
+        tenantName: visitRequest.tenant.fullName,
+        flatNumber: visitRequest.flat.flatNumber,
+        buildingName: visitRequest.building.buildingName || visitRequest.building.name,
+        visitDate: formattedDate,
+        visitTime: formattedTime,
+        requestId: visitRequest._id
+      }
+    );
 
-  await notificationService.notifyVisitRequestAccepted(
-    visitRequest.requestedBy,
-    { 
-      tenantName: visitRequest.tenant.fullName,
-      flatNumber: visitRequest.flat.flatNumber,
-      buildingName: visitRequest.building.buildingName || visitRequest.building.name,
-      visitDate: formattedDate,
-      visitTime: formattedTime,
-      requestId: visitRequest._id
-    }
-  );
+    return res.status(200).json(ApiResponse.success(visitRequest, "Visit request time updated, pending owner approval"));
+  } else {
+    visitRequest.status = "Accepted";
+    await visitRequest.save();
 
-  return res.status(200).json(ApiResponse.success(visitRequest, "Visit request accepted"));
+    // 🔔 Notify Owner/Manager about acceptance
+    await notificationService.notifyVisitRequestAccepted(
+      visitRequest.requestedBy,
+      {
+        tenantName: visitRequest.tenant.fullName,
+        flatNumber: visitRequest.flat.flatNumber,
+        buildingName: visitRequest.building.buildingName || visitRequest.building.name,
+        visitDate: formattedDate,
+        visitTime: formattedTime,
+        requestId: visitRequest._id
+      }
+    );
+
+    return res.status(200).json(ApiResponse.success(visitRequest, "Visit request accepted"));
+  }
 });
 
 /**
@@ -295,6 +326,79 @@ const getVisitDetails = asyncHandler(async (req, res) => {
   return res.status(200).json(ApiResponse.success(formattedResponse, "Visit request details fetched successfully"));
 });
 
+/**
+ * 🙋‍♂️ Owner/Manager decides (Accept or Reject) on a visit request with counter-proposed time
+ */
+const ownerDecisionVisitRequest = asyncHandler(async (req, res) => {
+  const { requestId } = req.params;
+  const { action, status } = req.body;
+  const user = req.user;
+
+  if (!action && !status) {
+    throw new ApiError(400, "Action (Accept/Reject) or status (Accepted/Rejected) is required");
+  }
+
+  const normalizedAction = (action || status).toLowerCase();
+  if (normalizedAction !== "accept" && normalizedAction !== "reject" && normalizedAction !== "accepted" && normalizedAction !== "rejected") {
+    throw new ApiError(400, "Invalid action. Allowed values: Accept, Reject, Accepted, Rejected");
+  }
+
+  const visitRequest = await VisitRequest.findById(requestId).populate("flat building tenant");
+  if (!visitRequest) {
+    throw new ApiError(404, "Visit request not found");
+  }
+
+  if (!visitRequest.requestedBy.equals(user._id) && visitRequest.owner?.toString() !== user._id.toString()) {
+    throw new ApiError(403, "Access denied. Only the initiator or owner can respond to this request.");
+  }
+
+  if (visitRequest.status !== "Pending Owner Approval") {
+    throw new ApiError(400, "Visit request is not pending owner approval");
+  }
+
+  const ownerName = user.fullName;
+
+  if (normalizedAction === "accept" || normalizedAction === "accepted") {
+    visitRequest.status = "Accepted";
+    await visitRequest.save();
+
+    const formattedDate = visitRequest.timePeriod.visitDate ? new Date(visitRequest.timePeriod.visitDate).toLocaleDateString() : "";
+    const formattedTime = (visitRequest.timePeriod.startTime && visitRequest.timePeriod.endTime) ?
+      `${new Date(visitRequest.timePeriod.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(visitRequest.timePeriod.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : "";
+
+    // 🔔 Notify Tenant
+    await notificationService.notifyVisitRequestOwnerAccepted(
+      visitRequest.tenant._id,
+      {
+        ownerName,
+        flatNumber: visitRequest.flat.flatNumber,
+        buildingName: visitRequest.building.buildingName || visitRequest.building.name,
+        visitDate: formattedDate,
+        visitTime: formattedTime,
+        requestId: visitRequest._id
+      }
+    );
+
+    return res.status(200).json(ApiResponse.success(visitRequest, "Visit request accepted by owner"));
+  } else {
+    visitRequest.status = "Rejected";
+    await visitRequest.save();
+
+    // 🔔 Notify Tenant
+    await notificationService.notifyVisitRequestOwnerRejected(
+      visitRequest.tenant._id,
+      {
+        ownerName,
+        flatNumber: visitRequest.flat.flatNumber,
+        buildingName: visitRequest.building.buildingName || visitRequest.building.name,
+        requestId: visitRequest._id
+      }
+    );
+
+    return res.status(200).json(ApiResponse.success(visitRequest, "Visit request rejected by owner"));
+  }
+});
+
 export {
   initiateVisitRequest,
   tenantAcceptVisitRequest,
@@ -302,4 +406,5 @@ export {
   tenantCompleteVisitRequest,
   getVisitRequests,
   getVisitDetails,
+  ownerDecisionVisitRequest,
 };

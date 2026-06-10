@@ -7,6 +7,7 @@ import {
   tenantCompleteVisitRequest,
   getVisitRequests,
   getVisitDetails,
+  ownerDecisionVisitRequest,
 } from "../controllers/visitRequest.controller.js";
 
 const router = express.Router();
@@ -16,6 +17,7 @@ router.use(verifyJWT);
 
 // Owner/Manager routes
 router.post("/initiate", initiateVisitRequest);
+router.patch("/:requestId/owner-decision", ownerDecisionVisitRequest);
 
 // Tenant routes
 router.patch("/:requestId/accept", tenantAcceptVisitRequest);

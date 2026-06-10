@@ -42,6 +42,9 @@ const NOTIFICATION_TYPE_TO_SETTING = {
     "PG_LEAVE_REQUEST_CREATED": null,
     "PG_TENANT_CHECKOUT": null,
     "FLAT_ASSIGNED": null,
+    "VISIT_REQUEST_TIME_CHANGED": null,
+    "VISIT_REQUEST_OWNER_ACCEPTED": null,
+    "VISIT_REQUEST_OWNER_REJECTED": null,
 };
 
 /**
@@ -844,6 +847,59 @@ export async function notifyVisitRequestRejected(userId, details) {
 }
 
 /**
+ * 🔄 Notify owner/manager when tenant proposes a new time for a visit
+ */
+export async function notifyVisitRequestTimeChanged(userId, details) {
+    const { tenantName, flatNumber, buildingName, visitDate, visitTime, requestId } = details;
+    const title = `🔄 Visit Time Changed by Tenant`;
+    const body = `Tenant ${tenantName} proposed a new time for Flat ${flatNumber} in ${buildingName} on ${visitDate} at ${visitTime}. Please approve or reject.`;
+    const data = { 
+        type: "VISIT_REQUEST_TIME_CHANGED", 
+        requestId: String(requestId),
+        tenantName,
+        flatNumber,
+        buildingName,
+        visitTime
+    };
+    return sendNotificationToUsers([userId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ✅ Notify tenant when owner accepts the counter-proposed visit time
+ */
+export async function notifyVisitRequestOwnerAccepted(tenantId, details) {
+    const { ownerName, flatNumber, buildingName, visitDate, visitTime, requestId } = details;
+    const title = `✅ Visit Request Confirmed`;
+    const body = `${ownerName || "Owner"} accepted the proposed visit time for Flat ${flatNumber} on ${visitDate} at ${visitTime}.`;
+    const data = { 
+        type: "VISIT_REQUEST_OWNER_ACCEPTED", 
+        requestId: String(requestId),
+        ownerName,
+        flatNumber,
+        buildingName,
+        visitTime
+    };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
+ * ❌ Notify tenant when owner rejects the counter-proposed visit time
+ */
+export async function notifyVisitRequestOwnerRejected(tenantId, details) {
+    const { ownerName, flatNumber, buildingName, requestId } = details;
+    const title = `❌ Visit Request Rejected`;
+    const body = `${ownerName || "Owner"} rejected the proposed visit time for Flat ${flatNumber}.`;
+    const data = { 
+        type: "VISIT_REQUEST_OWNER_REJECTED", 
+        requestId: String(requestId),
+        ownerName,
+        flatNumber,
+        buildingName
+    };
+    return sendNotificationToUsers([tenantId].filter(Boolean), title, body, data);
+}
+
+/**
  * 🚨 Notify all admins when owner/manager requests settlement completion permission
  */
 export async function notifySettlementPermissionRequestedToAdmin(adminIds, details) {
@@ -995,6 +1051,9 @@ export const notificationService = {
     notifyVisitRequestPending,
     notifyVisitRequestAccepted,
     notifyVisitRequestRejected,
+    notifyVisitRequestTimeChanged,
+    notifyVisitRequestOwnerAccepted,
+    notifyVisitRequestOwnerRejected,
     notifyPgComplaintCreated,
     notifyPgBedAssigned,
     notifyPgTenancyConditionsUpdated,
