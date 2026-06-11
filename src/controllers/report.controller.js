@@ -2458,19 +2458,69 @@ const managertenants = asyncHandler(async (req, res) => {
     const occupiedFlats = assignedFlats.filter(f => !f.isAvailable).length;
     const vacantFlats = totalFlats - occupiedFlats;
 
-    // Get tenants from assigned flats only with full profile details
-    const tenants = await Tenant.find({
+    // 🛡️ DETECT CURRENT OCCUPANTS (Assignment-First approach)
+    const Assignment = mongoose.model("Assignment");
+    const activeAssignments = await Assignment.find({
       flat: { $in: filteredFlatIds },
       building: buildingId,
-      isActiveTenant: true,
+      status: { $in: ["Active", "Pending Acceptance"] },
     })
-      .select("-refreshTokens -FcmTokens -password -__v")
+      .populate({
+        path: "tenant",
+        select: "-refreshTokens -FcmTokens -password -__v"
+      })
       .populate("owner", "fullName phone email rehotraID profilePhoto")
       .populate("manager", "fullName phone email rehotraID profilePhoto")
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("flat", "flatNumber floorLabel flatType floorNumber rent securityDeposit maintenanceCharges areaInSqFt membersAllowed flatImage isAvailable layoutDetails")
       .populate("rentHistory")
       .lean();
+
+    let tenants = [];
+    if (activeAssignments.length > 0) {
+      tenants = activeAssignments.map(assignment => {
+        if (!assignment.tenant) return null;
+        return {
+          ...assignment.tenant,
+          owner: assignment.owner,
+          manager: assignment.manager,
+          building: assignment.building,
+          flat: assignment.flat,
+          rentHistory: assignment.rentHistory || [],
+          isActiveTenant: assignment.status === "Active",
+          
+          // Populate assignment-specific details to mimic old tenant fields
+          rentAmount: assignment.rentAmount,
+          leaseStart: assignment.leaseStart,
+          leaseEnd: assignment.leaseEnd,
+          rentDueDay: assignment.rentDueDay,
+          securityDeposit: assignment.securityDeposit,
+          parking: assignment.parking,
+          totalMembers: assignment.totalMembers,
+          petsAllowed: assignment.petsAllowed,
+          foodPreference: assignment.foodPreference,
+          rentStatus: assignment.rentStatus,
+          conditions: assignment.conditions,
+          rentIncreaseHistory: assignment.rentIncreaseHistory,
+        };
+      }).filter(Boolean);
+    }
+
+    // Fallback to legacy "isActiveTenant" if no assignments found
+    if (tenants.length === 0) {
+      tenants = await Tenant.find({
+        flat: { $in: filteredFlatIds },
+        building: buildingId,
+        isActiveTenant: true,
+      })
+        .select("-refreshTokens -FcmTokens -password -__v")
+        .populate("owner", "fullName phone email rehotraID profilePhoto")
+        .populate("manager", "fullName phone email rehotraID profilePhoto")
+        .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
+        .populate("flat", "flatNumber floorLabel flatType floorNumber rent securityDeposit maintenanceCharges areaInSqFt membersAllowed flatImage isAvailable layoutDetails")
+        .populate("rentHistory")
+        .lean();
+    }
 
     const buildingWithStats = {
       ...building,
