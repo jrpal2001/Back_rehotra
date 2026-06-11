@@ -65,7 +65,7 @@ const assignmentSchema = new Schema(
       auto: { type: String, default: null },
     },
 
-    // 🏠 Stay Info
+    // 🏠 Stay InfO
     totalMembers: { type: Number, default: 1 },
     petsAllowed: { type: Boolean, default: false },
     foodPreference: {
