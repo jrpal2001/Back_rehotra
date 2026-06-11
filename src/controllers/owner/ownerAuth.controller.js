@@ -96,11 +96,13 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
   // Fetch candidate rents
   let query = {
     owner: ownerId,
-    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
-    $or: [
-      { status: "Active" },
-      { status: { $exists: false } },
-    ],
+    $and: [
+      { $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })) },
+      { $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ]}
+    ]
   };
 
   // 🔒 If Manager, restrict to managed flats
@@ -348,11 +350,13 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   let allRents = await Rent.find({
     owner: ownerId,
     flat: { $in: allFlatIds }, // Ensure we check only flat belonging to owner at that time (approx)
-    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
-    $or: [
-      { status: "Active" },
-      { status: { $exists: false } }, // Legacy support
-    ],
+    $and: [
+      { $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })) },
+      { $or: [
+        { status: "Active" },
+        { status: { $exists: false } }, // Legacy support
+      ]}
+    ]
   }).select(
     "flat totalPayable totalPaid remainingBalance rentDueDate lastPaymentDate paymentStatus status expenses discountAmount tenant month year baseRent maintenanceCharges"
   ).populate("tenant", "conditions")
@@ -416,7 +420,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     0
   );
   const discountFlatIds = [...new Set(
-    currentMonthRents.filter(r => (r.discountAmount || 0) > 0).map(r => r.flat?.toString())
+    currentMonthRents.filter(r => (r.discountAmount || 0) > 0).map(r => r.flat?._id?.toString() || r.flat?.toString())
   )];
   const discountFlats = discountFlatIds.length;
 
@@ -427,21 +431,21 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
 
   // Counts
-  const uniqueFlatIds = [...new Set(currentMonthRents.map(r => r.flat?.toString()))];
+  const uniqueFlatIds = [...new Set(currentMonthRents.map(r => r.flat?._id?.toString() || r.flat?.toString()))];
   const totalRentFlats = uniqueFlatIds.length;
 
   const receivedFlatIds = [...new Set(
-    currentMonthRents.filter(r => r.totalPaid > 0).map(r => r.flat?.toString())
+    currentMonthRents.filter(r => r.totalPaid > 0).map(r => r.flat?._id?.toString() || r.flat?.toString())
   )];
   const receivedRentFlats = receivedFlatIds.length;
 
   const remainingFlatIds = [...new Set(
-    currentMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+    currentMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?._id?.toString() || r.flat?.toString())
   )];
   const remainingRentFlats = remainingFlatIds.length;
 
   const lastMonthRemainingFlatIds = [...new Set(
-    lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?.toString())
+    lastMonthRents.filter(r => (r.remainingBalance || 0) > 0).map(r => r.flat?._id?.toString() || r.flat?.toString())
   )];
   const lastMonthRemainingFlats = lastMonthRemainingFlatIds.length;
 
@@ -485,7 +489,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
 
   // We iterate currentMonthRents
   currentMonthRents.forEach((r) => {
-    const flatIdStr = r.flat?.toString();
+    const flatIdStr = r.flat?._id?.toString() || r.flat?.toString();
     const paymentMode = r.assignment?.conditions?.paymentMode || r.tenant?.conditions?.paymentMode || "Postpaid";
 
     // Check payment status from utils or logic
@@ -767,11 +771,13 @@ const getOwnerDashboardFlatRents = asyncHandler(async (req, res) => {
   // Fetch candidate rents
   let query = {
     owner: ownerId,
-    $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })),
-    $or: [
-      { status: "Active" },
-      { status: { $exists: false } },
-    ],
+    $and: [
+      { $or: monthsToFetch.map(m => ({ month: m.month, year: m.year })) },
+      { $or: [
+        { status: "Active" },
+        { status: { $exists: false } },
+      ]}
+    ]
   };
 
   // Populate needed fields
