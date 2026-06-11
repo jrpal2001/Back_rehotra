@@ -1772,8 +1772,17 @@ const addPayment = async (req, res) => {
     const user = req.user;
     const isOwner =
       user?.role === "Owner" && String(rent.owner) === String(user._id);
-    const isManager =
-      user?.role === "Manager" && String(rent.manager) === String(user._id);
+    let isManager = false;
+    if (user?.role === "Manager") {
+      if (rent.manager && String(rent.manager) === String(user._id)) {
+        isManager = true;
+      } else {
+        const building = await BuildingModel.findById(rent.building).select("managers").lean();
+        if (building?.managers) {
+          isManager = building.managers.some(m => String(m) === String(user._id));
+        }
+      }
+    }
 
     if (!isOwner && !isManager) {
       return res.status(403).json(ApiResponse.error("Not authorized"));
@@ -1880,7 +1889,17 @@ const applyDiscount = async (req, res) => {
 
     const user = req.user;
     const isOwner = user?.role === "Owner" && String(rent.owner) === String(user._id);
-    const isManager = user?.role === "Manager" && String(rent.manager) === String(user._id);
+    let isManager = false;
+    if (user?.role === "Manager") {
+      if (rent.manager && String(rent.manager) === String(user._id)) {
+        isManager = true;
+      } else {
+        const building = await BuildingModel.findById(rent.building).select("managers").lean();
+        if (building?.managers) {
+          isManager = building.managers.some(m => String(m) === String(user._id));
+        }
+      }
+    }
     if (!isOwner && !isManager) {
       return res.status(403).json(ApiResponse.error("Not authorized"));
     }
