@@ -24,7 +24,7 @@ const notificationSchema = new mongoose.Schema(
     },
     NotificationTime: {
       type: Date,
-      default: Date.now(),
+      default: Date.now,
       // required: true,
     },
     // sent: {
