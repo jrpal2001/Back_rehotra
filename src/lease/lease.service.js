@@ -1021,6 +1021,24 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       leaseAgreement: lease._id,
       linkedMaintenancePayment: payment._id
     }).lean();
+     //maintenance hide for farst month
+    const nowIST = moment().tz("Asia/Kolkata").startOf('day');
+    const endDateStr = moment.utc(payment.endDate).format("YYYY-MM-DD");
+    const endDateIST = moment.tz(endDateStr, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
+
+    const isStillInPeriod = nowIST.isSameOrBefore(endDateIST, 'day');
+
+    let isRentHidden = false;
+    let maintenanceAmountToShow = payment.maintenanceAmount || 0;
+    let totalPayableVal = payment.totalPayable || 0;
+    let remainingBalanceVal = payment.remainingBalance || 0;
+
+    if (paymentMode === "Postpaid" && isStillInPeriod) {
+      isRentHidden = true;
+      totalPayableVal = Math.max(0, totalPayableVal - maintenanceAmountToShow);
+      remainingBalanceVal = Math.max(0, remainingBalanceVal - maintenanceAmountToShow);
+      maintenanceAmountToShow = 0;
+    }
 
     // Build getCurrentRent-shaped response
     const cleanedFlat = cleanFlatDetails(lease.flat);
@@ -1035,15 +1053,15 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       installmentNumber: payment.installmentNumber,
 
       // Original fields
-      maintenanceAmount: payment.maintenanceAmount || 0,
+      maintenanceAmount: maintenanceAmountToShow,
       lateFeeAmount: payment.lateFeeAmount || 0,
       expensesTotal: payment.expensesTotal || 0,
       previousBalance: payment.previousBalance || 0,
       discountAmount: payment.discountAmount || 0,
-      totalPayable: payment.totalPayable || 0,
+      totalPayable: totalPayableVal,
       totalPaid: payment.totalPaid || 0,
-      remainingBalance: payment.remainingBalance || 0,
-
+      remainingBalance: remainingBalanceVal,
+      //maintenance hide for farst month
       // Status & tracking
       status: paymentStatus,
       paymentDate: payment.paymentDate || null,
@@ -1079,6 +1097,7 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       isLeaseSystem: true,
       maintenanceIncluded: true,
       maintenancePaymentMode: paymentMode,
+      isRentHidden: isRentHidden,
 
       paymentStatusMessage: "Current maintenance installment.",
 
@@ -1159,6 +1178,7 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
     isLeaseSystem: true,
     maintenanceIncluded: false,
     maintenancePaymentMode: lease.terms?.maintenancePaymentMode || "Postpaid",
+    isRentHidden: false,
 
     paymentStatusMessage: "No maintenance charges. Showing only expenses.",
 

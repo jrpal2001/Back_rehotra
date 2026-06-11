@@ -1374,13 +1374,14 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
         let finalDueDate = dueDateSource ? dueDateSource.rentDueDate : "";
         let finalDueDateIST = dueDateISTMoment?.format("YYYY-MM-DD") || null;
         let finalDueDateFormatted = dueDateISTMoment?.format("D MMM YYYY") || null;
+        let maintObj = null;
 
         if (lease) {
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
           const maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
           if (maintenanceIncluded) {
             try {
-              const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+              maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
               maintenancePaymentStatus = maintObj?.status || "Pending";
               if (maintObj) {
                 finalDueDate = maintObj.dueDate || "";
@@ -1392,7 +1393,30 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
             }
           }
         }
+        //maintenance hide for farst month
+        // ✅ Postpaid rent visibility logic
+        const isRentHidden = flat.usageType !== "Lease" && paymentMode === "Postpaid" && (!dueDateSource || new Date(dueDateSource.rentEndDate) > new Date());
 
+        // ✅ Postpaid maintenance visibility logic
+        let isMaintenanceHidden = false;
+        if (lease && lease.terms?.maintenanceIncluded) {
+          isMaintenanceHidden = maintObj?.isRentHidden || false;
+        }
+
+        if (isRentHidden) {
+          finalDueDate = "";
+          finalDueDateIST = null;
+          finalDueDateFormatted = null;
+          paymentStatus = "Paid";
+        }
+
+        if (isMaintenanceHidden) {
+          finalDueDate = "";
+          finalDueDateIST = null;
+          finalDueDateFormatted = null;
+          maintenancePaymentStatus = "Paid";
+        }
+        //maintenance hide for farst month
         occupiedFlats.push({
           flatId: flat._id,
           flatNo: flat.flatNumber || "",
@@ -1418,6 +1442,8 @@ const getDashboardAllFlats = asyncHandler(async (req, res) => {
           ...(maintenancePaymentStatus !== undefined && { maintenancePaymentStatus }),
           rentAmount: assignment?.rentAmount || activeTenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
+          isRentHidden: isRentHidden,
+          isMaintenanceHidden: isMaintenanceHidden,
           isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
           manager: flat.manager ? {
             managerId: flat.manager._id || "",
@@ -1794,13 +1820,14 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
         let finalDueDate = dueDateSource ? dueDateSource.rentDueDate : "";
         let finalDueDateIST = finalDueDateISTMoment?.format("YYYY-MM-DD") || null;
         let finalDueDateFormatted = finalDueDateISTMoment?.format("D MMM YYYY") || null;
+        let maintObj = null;
 
         if (lease) {
           leaseAmountPaymentStatus = lease.leasePaymentStatus || "Pending";
           const maintenanceIncluded = lease.terms?.maintenanceIncluded || false;
           if (maintenanceIncluded) {
             try {
-              const maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
+              maintObj = await leaseService.getCurrentMaintenance({ leaseId: lease._id });
               maintenancePaymentStatus = maintObj?.status || "Pending";
               if (maintObj) {
                 finalDueDate = maintObj.dueDate || "";
@@ -1812,6 +1839,30 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
             }
           }
         }
+        //maintenance hide for farst month
+        // ✅ Postpaid rent visibility logic
+        const isRentHidden = flat.usageType !== "Lease" && paymentMode === "Postpaid" && (!dueDateSource || new Date(dueDateSource.rentEndDate) > new Date());
+
+        // ✅ Postpaid maintenance visibility logic
+        let isMaintenanceHidden = false;
+        if (lease && lease.terms?.maintenanceIncluded) {
+          isMaintenanceHidden = maintObj?.isRentHidden || false;
+        }
+
+        if (isRentHidden) {
+          finalDueDate = "";
+          finalDueDateIST = null;
+          finalDueDateFormatted = null;
+          paymentStatus = "Paid";
+        }
+
+        if (isMaintenanceHidden) {
+          finalDueDate = "";
+          finalDueDateIST = null;
+          finalDueDateFormatted = null;
+          maintenancePaymentStatus = "Paid";
+        }
+        //maintenance hide for farst month
 
         occupiedFlats.push({
           flatId: flat._id,
@@ -1838,6 +1889,8 @@ const getManagerDashboardFlats = asyncHandler(async (req, res) => {
           ...(maintenancePaymentStatus !== undefined && { maintenancePaymentStatus }),
           rentAmount: activeAssignment?.rentAmount || flat.tenant?.rentAmount || flat.rent || "",
           paymentMode: paymentMode,
+          isRentHidden: isRentHidden,
+          isMaintenanceHidden: isMaintenanceHidden,
           isLoggedIn: Boolean(flat.tenant?.refreshTokens && flat.tenant.refreshTokens.length > 0),
         });
       }

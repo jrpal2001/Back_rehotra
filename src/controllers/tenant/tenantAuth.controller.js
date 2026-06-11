@@ -527,21 +527,40 @@ const tenantProfile = asyncHandler(async (req, res) => {
           if (paymentStatus === "Pending" && payment.dueDate && nowIST.isAfter(moment.tz(payment.dueDate, "Asia/Kolkata").endOf("day"))) {
             paymentStatus = "Overdue";
           }
+          //maintenance hide for farst month
+          const paymentMode = leaseDoc.terms?.maintenancePaymentMode || "Postpaid";
+          const now = moment().tz("Asia/Kolkata").startOf('day');
+          const endDateStr = moment.utc(payment.endDate).format("YYYY-MM-DD");
+          const endDateIST = moment.tz(endDateStr, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
 
+          const isStillInPeriod = now.isSameOrBefore(endDateIST, 'day');
+
+          let isRentHidden = false;
+          let maintenanceAmountToShow = payment.maintenanceAmount || 0;
+          let totalPayableVal = payment.totalPayable || 0;
+          let remainingBalanceVal = payment.remainingBalance || 0;
+
+          if (paymentMode === "Postpaid" && isStillInPeriod) {
+            isRentHidden = true;
+            totalPayableVal = Math.max(0, totalPayableVal - maintenanceAmountToShow);
+            remainingBalanceVal = Math.max(0, remainingBalanceVal - maintenanceAmountToShow);
+            maintenanceAmountToShow = 0;
+          }
+          //maintenance hide for farst month
           currentMonthMaintenance = {
             _id: payment._id,
             month: payment.month || targetMonth,
             year: payment.year || targetYear,
             periodLabel: payment.periodLabel || `${payment.month || targetMonth} ${payment.year || targetYear}`,
             installmentNumber: payment.installmentNumber,
-            maintenanceAmount: payment.maintenanceAmount || 0,
+            maintenanceAmount: maintenanceAmountToShow,
             lateFeeAmount: payment.lateFeeAmount || 0,
             expensesTotal: payment.expensesTotal || 0,
             previousBalance: payment.previousBalance || 0,
             discountAmount: payment.discountAmount || 0,
-            totalPayable: payment.totalPayable || 0,
+            totalPayable: totalPayableVal,
             totalPaid: payment.totalPaid || 0,
-            remainingBalance: payment.remainingBalance || 0,
+            remainingBalance: remainingBalanceVal,
             status: paymentStatus,
             paymentDate: payment.paymentDate || null,
             paymentMode: payment.paymentMode || null,
@@ -560,6 +579,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
               status: e.status || "Merged",
             })),
             maintenanceIncluded: true,
+            isRentHidden: isRentHidden,
           };
         } else {
           currentMonthMaintenance = {
@@ -587,6 +607,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             endDate: null,
             currentExpenses: [],
             maintenanceIncluded: true,
+            isRentHidden: false,
           };
         }
       } else {
@@ -637,6 +658,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
             addEveryMonth: e.addEveryMonth || false,
           })),
           maintenanceIncluded: false,
+          isRentHidden: false,
         };
       }
     }
