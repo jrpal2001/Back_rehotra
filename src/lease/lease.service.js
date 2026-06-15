@@ -1334,7 +1334,7 @@ const createLeaseFlat = async ({ user, body = {} }) => {
     membersAllowed,
 
     // Dynamic utilities, layout & inventories
-    layoutDetails: flatType === "BHK" ? parseMaybeJSON(body.layoutDetails) : null,
+    layoutDetails: (flatType === "BHK" || flatType?.includes("BHK")) ? parseMaybeJSON(body.layoutDetails || body.layout) : null,
     water: parseMaybeJSON(body.water),
     electricity: parseMaybeJSON(body.electricity),
     appliances: parseMaybeJSON(body.appliances),

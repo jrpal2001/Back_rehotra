@@ -78,6 +78,7 @@ const createFlat = asyncHandler(async (req, res) => {
       flatNumber,
       flatType,
       layoutDetails,
+      layout,
       areaInSqFt,
       rent,
       securityDeposit,
@@ -112,7 +113,7 @@ const createFlat = asyncHandler(async (req, res) => {
     };
 
     // Parse object fields
-    layoutDetails = parseMaybeJSON(layoutDetails);
+    layoutDetails = parseMaybeJSON(layoutDetails || layout);
     preferences = parseMaybeJSON(preferences);
     electricity = parseMaybeJSON(electricity);
     water = parseMaybeJSON(water);
@@ -179,8 +180,8 @@ const createFlat = asyncHandler(async (req, res) => {
       flatNumber: flatNumber.trim(),
       flatType,
 
-      // Only include layoutDetails for custom "BHK" type, set null for all others
-      layoutDetails: flatType === "BHK" ? layoutDetails : null,
+      // Only include layoutDetails for custom "BHK" type and BHK-derived types, set null for all others
+      layoutDetails: (flatType === "BHK" || flatType?.includes("BHK")) ? layoutDetails : null,
       areaInSqFt: Number(areaInSqFt),
 
       rent: Number(rent),

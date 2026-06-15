@@ -318,8 +318,8 @@ flatSchema.pre("save", function (next) {
     return next(new Error("Layout details are required for custom BHK flats."));
   }
 
-  // For specific BHK types (1 BHK to 10 BHK) and other types, layoutDetails should be null
-  if (this.flatType !== "BHK") {
+  // For specific BHK types (1 BHK to 10 BHK) and other non-BHK types, layoutDetails should be null unless they are BHK-derived
+  if (this.flatType !== "BHK" && !this.flatType?.includes("BHK")) {
     this.layoutDetails = null;
   }
 

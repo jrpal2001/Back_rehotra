@@ -1066,9 +1066,29 @@ export const getPgDashboardEmptyBeds = asyncHandler(async (req, res) => {
 // ==========================================
 
 export const getEmptyBedsGroupedByRoom = asyncHandler(async (req, res) => {
-  const { pgBuildingId } = req.query;
+  const { pgBuildingId, page, limit } = req.query;
   const result = await pgToletService.getEmptyBedsGroupedByRoom(req.user, req.userType, pgBuildingId);
-  return res.status(200).json(ApiResponse.success(result, "Empty beds grouped by room fetched successfully."));
+
+  const pageNum = parseInt(page, 10) || 1;
+  const limitNum = parseInt(limit, 10) || 10;
+  const skip = (pageNum - 1) * limitNum;
+
+  const paginatedResult = result.slice(skip, skip + limitNum);
+  const total = result.length;
+  const totalPages = Math.ceil(total / limitNum);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      paginatedResult,
+      "Empty beds grouped by room fetched successfully.",
+      {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        totalPages
+      }
+    )
+  );
 });
 
 export const toggleToletStatus = asyncHandler(async (req, res) => {
