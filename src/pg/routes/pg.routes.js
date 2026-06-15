@@ -37,6 +37,7 @@ import {
   getBuildingDetails,
   updatePgRoom,
   createOrUpdateMenuTemplate,
+  patchMenuTemplate,
   getMenuTemplate,
   updateMealOptOut,
   getMealPrepCounts,
@@ -105,6 +106,7 @@ import {
   directAssignBedSchema,
   updateTenancyConditionsSchema,
   menuTemplateSchema,
+  patchMenuTemplateSchema,
   mealOptOutSchema,
   menuOverrideSchema,
   createLeaveRequestSchema,
@@ -205,6 +207,7 @@ router.get("/assign-bed/building/:buildingId/empty-beds", isOwnerOrManager, getE
 // 🍳 Mess & Food Routes
 // ==========================================
 router.post("/menu-template", isOwnerOrManager, validate(menuTemplateSchema), createOrUpdateMenuTemplate);
+router.patch("/menu-template/:buildingId", isOwnerOrManager, validate(patchMenuTemplateSchema), patchMenuTemplate);
 router.get("/building/:buildingId/menu-template", getMenuTemplate);
 router.post("/menu-override", isOwnerOrManager, validate(menuOverrideSchema), saveMenuOverride);
 router.post("/meal-optout", isTenant, validate(mealOptOutSchema), updateMealOptOut);

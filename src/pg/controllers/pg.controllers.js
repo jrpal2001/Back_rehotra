@@ -305,21 +305,33 @@ export const createOrUpdateMenuTemplate = asyncHandler(async (req, res) => {
     template = await pgRepository.createMenuTemplate(req.body);
   }
 
-  if (req.body.mealConfig) {
-    const building = await pgRepository.findBuildingById(req.body.pgBuilding);
-    if (building) {
+  let mealConfig = null;
+  const building = await pgRepository.findBuildingById(req.body.pgBuilding);
+  if (building) {
+    if (req.body.mealConfig) {
       building.mealConfig = req.body.mealConfig;
       await pgRepository.saveDoc(building);
     }
+    mealConfig = building.mealConfig;
   }
 
-  return res.status(200).json(ApiResponse.success(template, "Menu template saved successfully."));
+  const responseData = {
+    ...template.toObject(),
+    mealConfig
+  };
+
+  return res.status(200).json(ApiResponse.success(responseData, "Menu template saved successfully."));
 });
 
 export const getMenuTemplate = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
   const template = await pgFoodService.getMenuTemplate(buildingId);
-  return res.status(200).json(ApiResponse.success(template, "Menu template retrieved successfully."));
+  const building = await pgRepository.findBuildingById(buildingId);
+
+  const responseData = template ? template.toObject() : { pgBuilding: buildingId, menuItems: [] };
+  responseData.mealConfig = building ? building.mealConfig : null;
+
+  return res.status(200).json(ApiResponse.success(responseData, "Menu template retrieved successfully."));
 });
 
 export const saveMenuOverride = asyncHandler(async (req, res) => {
@@ -840,11 +852,7 @@ export const createComplaint = asyncHandler(async (req, res) => {
   let checkIn;
 
   if (requestCheckInId) {
-    checkIn = await pgRepository.findCheckInById(requestCheckInId)
-      .populate("pgBuilding")
-      .populate("pgRoom")
-      .populate("pgBed")
-      .populate("tenant");
+    checkIn = await pgRepository.findCheckInById(requestCheckInId);
     if (!checkIn) {
       return res.status(404).json(ApiResponse.error("Check-in record not found."));
     }
@@ -854,11 +862,7 @@ export const createComplaint = asyncHandler(async (req, res) => {
   } else {
     checkIn = await pgRepository.findActiveCheckInByTenant(req.user._id);
     if (checkIn) {
-      checkIn = await pgRepository.findCheckInById(checkIn._id)
-        .populate("pgBuilding")
-        .populate("pgRoom")
-        .populate("pgBed")
-        .populate("tenant");
+      checkIn = await pgRepository.findCheckInById(checkIn._id);
     }
     if (!checkIn) {
       return res.status(404).json(ApiResponse.error("Tenant has no active check-in."));
@@ -1456,4 +1460,20 @@ export const getAssignedBedsList = asyncHandler(async (req, res) => {
     return res.status(status).json(ApiResponse.error(err.message));
   }
 });
+
+export const patchMenuTemplate = asyncHandler(async (req, res) => {
+  try {
+    const result = await pgFoodService.patchMenuTemplate({
+      buildingId: req.params.buildingId,
+      body: req.body,
+      user: req.user,
+      userType: req.userType
+    });
+    return res.status(200).json(ApiResponse.success(result, "Menu template patched successfully."));
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
 

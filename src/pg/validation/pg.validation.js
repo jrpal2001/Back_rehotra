@@ -495,4 +495,49 @@ export const unassignPgBuildingManagerSchema = Joi.object({
   })
 });
 
+const patchMealTimeSchema = Joi.object({
+  enabled: Joi.boolean().optional(),
+  startTime: Joi.string().regex(/^([0-9]|0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/).optional().messages({
+    "string.pattern.base": "startTime must be in HH:MM format."
+  }),
+  endTime: Joi.string().regex(/^([0-9]|0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$/).optional().messages({
+    "string.pattern.base": "endTime must be in HH:MM format."
+  })
+});
+
+export const patchMenuTemplateSchema = Joi.object({
+  menuItemId: objectIdSchema.optional(),
+  dayOfWeek: Joi.array().items(
+    Joi.string().valid("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+  ).optional(),
+  mealType: Joi.string().valid("Breakfast", "Lunch", "Snacks", "Dinner").optional(),
+  menuItem: Joi.string().trim().optional(),
+  deleteMenuItemIds: Joi.array().items(objectIdSchema).optional(),
+  addMenuItems: Joi.array().items(
+    Joi.object({
+      dayOfWeek: Joi.array().items(
+        Joi.string().valid("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+      ).min(1).required(),
+      mealType: Joi.string().valid("Breakfast", "Lunch", "Snacks", "Dinner").required(),
+      menuItem: Joi.string().required().trim()
+    })
+  ).optional(),
+  menuItems: Joi.array().items(
+    Joi.object({
+      dayOfWeek: Joi.array().items(
+        Joi.string().valid("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+      ).min(1).required(),
+      mealType: Joi.string().valid("Breakfast", "Lunch", "Snacks", "Dinner").required(),
+      menuItem: Joi.string().required().trim()
+    })
+  ).optional(),
+  mealConfig: Joi.object({
+    breakfast: patchMealTimeSchema.optional(),
+    lunch: patchMealTimeSchema.optional(),
+    snacks: patchMealTimeSchema.optional(),
+    dinner: patchMealTimeSchema.optional()
+  }).optional()
+});
+
+
 

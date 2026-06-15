@@ -307,8 +307,68 @@ graph TD
       }
     }
     ```
-*   **Expected Response**: `200 OK` returning the saved menu template.
+*   **Expected Response**: `200 OK` returning the saved menu template along with the building's configured `mealConfig` object.
 *   *Note*: Templates are resolved dynamically. Pre-generating schedule rows in advance is no longer done. If `mealConfig` is provided, it will also automatically configure/update the building's meal timings.
+
+### 3b. Patch Menu Template (Partial update or single item update)
+*   **Role**: Owner / Manager
+*   **Method**: `PATCH`
+*   **URL**: `{{baseUrl}}/pg/menu-template/{{buildingId}}`
+*   **Description**: Partially updates the weekly menu template (e.g. updating menu items list or meal configurations) or updates a specific item inside the template by its ID.
+*   **Sending Request Body Options**:
+
+    #### Option A: Update a single item within the master template by its ID
+    *   **Body (JSON)**:
+        ```json
+        {
+          "menuItemId": "6a2f929c9ea0e7b08040ff20",
+          "menuItem": "Rava Idli, Sambar & Coconut Chutney",
+          "dayOfWeek": ["Monday", "Thursday"],
+          "mealType": "Breakfast"
+        }
+        ```
+
+    #### Option B: Update the entire template array or meal configuration
+    *   **Body (JSON)**:
+        ```json
+        {
+          "menuItems": [
+            { "dayOfWeek": ["Monday", "Thursday"], "mealType": "Breakfast", "menuItem": "Rava Idli, Sambar & Coconut Chutney" }
+          ],
+          "mealConfig": {
+            "breakfast": { "enabled": true, "startTime": "07:30", "endTime": "09:30" }
+          }
+        }
+        ```
+
+    #### Option C: Remove / Delete one or more menu items by their ID
+    *   **Body (JSON)**:
+        ```json
+        {
+          "deleteMenuItemIds": [
+            "6a2f929c9ea0e7b08040ff20",
+            "6a2f929c9ea0e7b08040ff21"
+          ]
+        }
+        ```
+
+    #### Option D: Remove one or more menu items and add new menu items in the same call
+    *   **Body (JSON)**:
+        ```json
+        {
+          "deleteMenuItemIds": [
+            "6a2f929c9ea0e7b08040ff20"
+          ],
+          "addMenuItems": [
+            {
+              "dayOfWeek": ["Monday", "Thursday"],
+              "mealType": "Breakfast",
+              "menuItem": "Medu Vada & Sambar"
+            }
+          ]
+        }
+        ```
+*   **Expected Response**: `200 OK` returning the updated menu template details.
 
 ---
 
@@ -936,7 +996,7 @@ graph TD
 *   **Role**: Owner / Manager / Tenant
 *   **Method**: `GET`
 *   **URL**: `{{baseUrl}}/pg/building/{{buildingId}}/menu-template`
-*   **Expected Response**: `200 OK` returning the base weekly menu template document.
+*   **Expected Response**: `200 OK` returning the base weekly menu template document along with the building's configured `mealConfig` object.
 
 ---
 

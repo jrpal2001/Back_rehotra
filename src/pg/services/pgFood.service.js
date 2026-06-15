@@ -366,12 +366,132 @@ const getMenuTemplate = async (buildingId) => {
   return pgRepository.findMenuTemplateByBuilding(buildingId);
 };
 
+/**
+ * Patch master food menu template (add, update, delete items or configurations)
+ *
+ * @param {object} params
+ * @param {string} params.buildingId
+ * @param {object} params.body
+ * @param {object} params.user
+ * @param {string} params.userType
+ * @returns {Promise<object>}
+ */
+const patchMenuTemplate = async ({ buildingId, body, user, userType }) => {
+  const { menuItemId, dayOfWeek, mealType, menuItem, deleteMenuItemIds, addMenuItems, menuItems, mealConfig } = body;
+
+  let template = await pgRepository.findMenuTemplateByBuilding(buildingId);
+  if (!template) {
+    const err = new Error("Menu template not found for this building.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const building = await pgRepository.findBuildingById(buildingId);
+  if (!building) {
+    const err = new Error("Associated building not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const isOwner = userType === "owner" && building.owner.toString() === user._id.toString();
+  const isManager = userType === "manager" && building.manager && building.manager.toString() === user._id.toString();
+  if (userType !== "admin" && !isOwner && !isManager) {
+    const err = new Error("Access Denied. You do not own/manage this building.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  let updated = false;
+
+  // 1. Delete menu items
+  if (deleteMenuItemIds && deleteMenuItemIds.length > 0) {
+    template.menuItems = template.menuItems.filter(
+      (item) => !deleteMenuItemIds.includes(item._id.toString())
+    );
+    template.markModified("menuItems");
+    updated = true;
+  }
+
+  // 2. Add menu items
+  if (addMenuItems && addMenuItems.length > 0) {
+    addMenuItems.forEach((item) => {
+      template.menuItems.push({
+        dayOfWeek: item.dayOfWeek,
+        mealType: item.mealType,
+        menuItem: item.menuItem
+      });
+    });
+    template.markModified("menuItems");
+    updated = true;
+  }
+
+  // 3. Update single menu item
+  if (menuItemId) {
+    const item = template.menuItems.id(menuItemId);
+    if (!item) {
+      const err = new Error("Menu item not found in the template.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (dayOfWeek !== undefined) item.dayOfWeek = dayOfWeek;
+    if (mealType !== undefined) item.mealType = mealType;
+    if (menuItem !== undefined) item.menuItem = menuItem;
+
+    template.markModified("menuItems");
+    updated = true;
+  }
+
+  // 4. Overwrite entire menuItems if no specific add/delete/single-update params were passed
+  if (!menuItemId && (!deleteMenuItemIds || deleteMenuItemIds.length === 0) && (!addMenuItems || addMenuItems.length === 0)) {
+    if (menuItems !== undefined) {
+      template.menuItems = menuItems;
+      template.markModified("menuItems");
+      updated = true;
+    }
+  }
+
+  if (updated) {
+    await pgRepository.saveDoc(template);
+  }
+
+  if (mealConfig) {
+    if (!building.mealConfig) {
+      building.mealConfig = {};
+    }
+    for (const key of ["breakfast", "lunch", "snacks", "dinner"]) {
+      if (mealConfig[key] !== undefined) {
+        if (!building.mealConfig[key]) {
+          building.mealConfig[key] = { enabled: true, startTime: "08:00", endTime: "10:00" };
+        }
+        if (mealConfig[key].enabled !== undefined) {
+          building.mealConfig[key].enabled = mealConfig[key].enabled;
+        }
+        if (mealConfig[key].startTime !== undefined) {
+          building.mealConfig[key].startTime = mealConfig[key].startTime;
+        }
+        if (mealConfig[key].endTime !== undefined) {
+          building.mealConfig[key].endTime = mealConfig[key].endTime;
+        }
+      }
+    }
+    building.markModified("mealConfig");
+    await pgRepository.saveDoc(building);
+  }
+
+  return {
+    ...template.toObject(),
+    mealConfig: building.mealConfig
+  };
+};
+
 export const pgFoodService = {
   updateMealOptOut,
   calculateMealCounts,
   getMenuSchedule,
   getMenuTemplate,
-  saveMenuOverride
+  saveMenuOverride,
+  patchMenuTemplate
 };
 
 export default pgFoodService;
