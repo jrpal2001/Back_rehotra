@@ -195,7 +195,7 @@ const getOwnerOnlineRooms = async (user, userType, pgBuildingId = null) => {
     .lean();
 
   const roomIds = rooms.map(r => r._id);
-  const beds = await PgBed.find({ pgRoom: { $in: roomIds } }).lean();
+  const beds = await PgBed.find({ pgRoom: { $in: roomIds }, status: { $ne: "Occupied" } }).lean();
 
   const bedsMap = new Map();
   beds.forEach(bed => {
