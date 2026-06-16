@@ -568,7 +568,14 @@ export const applyBillDiscount = asyncHandler(async (req, res) => {
 
   await pgRepository.saveDoc(bill);
 
-  return res.status(200).json(ApiResponse.success(bill, "Discount applied and bill updated successfully."));
+  // Strip populated references from response
+  const billResponse = bill.toObject();
+  delete billResponse.pgBuilding;
+  delete billResponse.pgRoom;
+  delete billResponse.pgBed;
+  delete billResponse.tenant;
+
+  return res.status(200).json(ApiResponse.success(billResponse, "Discount applied and bill updated successfully."));
 });
 
 // ==========================================

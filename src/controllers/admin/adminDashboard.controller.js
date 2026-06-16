@@ -502,7 +502,7 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
     const pipeline = [
       { $match: matchStage },
 
-      // Join Buildings
+      // Join Buildings (Rent/Lease)
       {
         $lookup: {
           from: "buildings",
@@ -512,15 +512,44 @@ const getAllOwnersForAdmin = asyncHandler(async (req, res) => {
         },
       },
 
-      // Extract building names
+      // Join PG Buildings
+      {
+        $lookup: {
+          from: "pgbuildings",
+          localField: "_id",
+          foreignField: "owner",
+          as: "pgBuildings",
+        },
+      },
+
+      // Extract building names with type labels
       {
         $addFields: {
-          buildingNames: {
+          regularBuildingNames: {
             $map: {
               input: "$buildings",
               as: "b",
-              in: "$$b.buildingName",
+              in: { $concat: ["$$b.buildingName", " (Rent/Lease)"] },
             },
+          },
+          pgBuildingNames: {
+            $map: {
+              input: "$pgBuildings",
+              as: "pb",
+              in: { $concat: ["$$pb.name", " (PG)"] },
+            },
+          },
+        },
+      },
+
+      // Combine building names
+      {
+        $addFields: {
+          buildingNames: {
+            $concatArrays: [
+              { $ifNull: ["$regularBuildingNames", []] },
+              { $ifNull: ["$pgBuildingNames", []] },
+            ],
           },
         },
       },
@@ -1594,7 +1623,11 @@ const getOwnerBuildings = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Valid owner ID is required"));
     }
 
-    // 🔍 SEARCH FILTER
+    const currentPage = parseInt(page) || 1;
+    const perPage = parseInt(limit) || 10;
+    const skip = (currentPage - 1) * perPage;
+
+    // 🔍 SEARCH FILTERS
     const searchFilter = search
       ? {
         $or: [
@@ -1606,38 +1639,51 @@ const getOwnerBuildings = asyncHandler(async (req, res) => {
       }
       : {};
 
-    const skip = (page - 1) * limit;
+    const pgSearchFilter = search
+      ? {
+        $or: [
+          { name: { $regex: search, $options: "i" } },
+          { buildingAddress: { $regex: search, $options: "i" } },
+          { buildingCity: { $regex: search, $options: "i" } },
+          { buildingState: { $regex: search, $options: "i" } },
+        ],
+      }
+      : {};
 
-    // 📌 Query buildings
-    const buildings = await Building.find({
-      owner: ownerId,
-      ...searchFilter,
-    })
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
+    // 📌 Query regular and PG buildings (in parallel)
+    const [buildings, pgBuildings] = await Promise.all([
+      Building.find({ owner: ownerId, ...searchFilter }).lean(),
+      PgBuilding.find({ owner: ownerId, ...pgSearchFilter }).lean()
+    ]);
 
-    const totalBuildingsCount = await Building.countDocuments({
-      owner: ownerId,
-      ...searchFilter,
-    });
+    // Fetch stats for regular buildings
+    const regularBuildingIds = buildings.map((b) => b._id);
+    const flats = regularBuildingIds.length > 0
+      ? await Flat.find({ building: { $in: regularBuildingIds } }).lean()
+      : [];
 
-    if (buildings.length === 0) {
-      return res.json(ApiResponse.success([], "No buildings found", {
-        total: 0,
-        page: Number(page),
-        limit: Number(limit),
-        totalPages: 0
-      }));
+    // Fetch stats for PG buildings
+    const pgBuildingIds = pgBuildings.map((pb) => pb._id);
+    const pgRoomMap = new Map();
+    const pgBedsMap = new Map();
+
+    if (pgBuildingIds.length > 0) {
+      const [rooms, beds] = await Promise.all([
+        PgRoom.find({ pgBuilding: { $in: pgBuildingIds } }).lean(),
+        PgBed.find({ pgBuilding: { $in: pgBuildingIds } }).lean(),
+      ]);
+
+      pgBuildingIds.forEach((pbId) => {
+        const pbIdStr = pbId.toString();
+        const buildingRooms = rooms.filter((r) => r.pgBuilding && r.pgBuilding.toString() === pbIdStr);
+        const buildingBeds = beds.filter((b) => b.pgBuilding && b.pgBuilding.toString() === pbIdStr);
+        pgRoomMap.set(pbIdStr, buildingRooms);
+        pgBedsMap.set(pbIdStr, buildingBeds);
+      });
     }
 
-    const buildingIds = buildings.map((b) => b._id);
-
-    // Fetch all flats in these buildings
-    const flats = await Flat.find({ building: { $in: buildingIds } }).lean();
-
-    // 🏗 Format building data
-    const responseData = buildings.map((building) => {
+    // Format regular buildings
+    const regularBuildingList = buildings.map((building) => {
       const buildingFlats = flats.filter(
         (f) => String(f.building) === String(building._id)
       );
@@ -1646,35 +1692,89 @@ const getOwnerBuildings = asyncHandler(async (req, res) => {
       const occupiedUnits = buildingFlats.filter((f) => !f.isAvailable).length;
       const emptyUnits = totalUnits - occupiedUnits;
 
-      const occupiedPercent =
-        totalUnits === 0 ? 0 : Number(((occupiedUnits / totalUnits) * 100).toFixed(1));
+      const occupiedPercent = totalUnits ? ((occupiedUnits / totalUnits) * 100).toFixed(1) : "0";
+      const emptyPercent = totalUnits ? ((emptyUnits / totalUnits) * 100).toFixed(1) : "0";
 
-      const emptyPercent =
-        totalUnits === 0 ? 0 : Number(((emptyUnits / totalUnits) * 100).toFixed(1));
+      // Determine building type (Rent, Lease, or Rent/Lease)
+      const usageTypes = Array.from(new Set(buildingFlats.map(f => f.usageType).filter(Boolean)));
+      let type = "Rent/Lease";
+      if (usageTypes.length > 0) {
+        if (usageTypes.includes("Rent") && usageTypes.includes("Lease")) {
+          type = "Rent/Lease";
+        } else if (usageTypes.includes("Rent")) {
+          type = "Rent";
+        } else if (usageTypes.includes("Lease")) {
+          type = "Lease";
+        }
+      }
 
       return {
         buildingId: building._id,
-        name: building.buildingName,
+        name: `${building.buildingName} (${type})`,
         address: `${building.buildingAddress}, ${building.buildingCity}, ${building.buildingState} - ${building.buildingPinCode}`,
         totalUnits,
         occupiedUnits,
         emptyUnits,
         occupiedPercent,
         emptyPercent,
-        image: building.buildingImage || "",
+        image: building.buildingImage?.[0] || building.buildingImage || "",
+        type
       };
     });
 
-    // ✅ RESPONSE WITH PAGINATION IN META
+    // Format PG buildings
+    const pgBuildingList = pgBuildings.map((pb) => {
+      const buildingKey = pb._id.toString();
+      const rooms = pgRoomMap.get(buildingKey) || [];
+      const beds = pgBedsMap.get(buildingKey) || [];
+
+      const totalUnits = rooms.length;
+      // Get the set of room IDs that have occupied beds
+      const occupiedRoomIds = new Set(
+        beds.filter(b => b.status === "Occupied" && b.pgRoom).map(b => b.pgRoom.toString())
+      );
+      const occupiedUnits = occupiedRoomIds.size;
+      const emptyUnits = totalUnits - occupiedUnits;
+
+      const totalBeds = beds.length;
+      const occupiedBeds = beds.filter((b) => b.status === "Occupied").length;
+      const emptyBeds = totalBeds - occupiedBeds;
+
+      return {
+        buildingId: pb._id,
+        name: `${pb.name} (PG)`,
+        address: `${pb.buildingAddress}, ${pb.buildingCity}, ${pb.buildingState} - ${pb.buildingPinCode}`,
+        image: pb.pgImages?.[0] || pb.buildingLocationImage || "",
+        totalUnits: totalUnits,
+        occupiedUnits: occupiedUnits,
+        emptyUnits: emptyUnits,
+        occupiedRoomPercent: totalUnits ? ((occupiedUnits / totalUnits) * 100).toFixed(1) : "0",
+        emptyRoomPercent: totalUnits ? ((emptyUnits / totalUnits) * 100).toFixed(1) : "0",
+        totalBeds,
+        occupiedBeds,
+        emptyBeds,
+        occupiedBedPercent: totalBeds ? ((occupiedBeds / totalBeds) * 100).toFixed(1) : "0",
+        emptyBedPercent: totalBeds ? ((emptyBeds / totalBeds) * 100).toFixed(1) : "0",
+        type: "PG"
+      };
+    });
+
+    // Merge lists
+    const combinedList = [...regularBuildingList, ...pgBuildingList];
+
+    // Pagination
+    const total = combinedList.length;
+    const paginatedList = combinedList.slice(skip, skip + perPage);
+
     return res.status(200).json(
       ApiResponse.success(
-        responseData,
+        paginatedList,
         "Owner buildings fetched successfully",
         {
-          total: totalBuildingsCount,
-          page: Number(page),
-          limit: Number(limit),
-          totalPages: Math.ceil(totalBuildingsCount / limit),
+          total,
+          page: currentPage,
+          limit: perPage,
+          totalPages: Math.ceil(total / perPage),
         }
       )
     );
@@ -2313,8 +2413,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
         emptyUnits: empty,
         occupiedPercent: total ? ((occupied / total) * 100).toFixed(1) : "0",
         emptyPercent: total ? ((empty / total) * 100).toFixed(1) : "0",
-        type: type,
-        rooms: []
+        type: type
       };
     });
 
@@ -2324,32 +2423,17 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
       const rooms = pgRoomMap.get(buildingKey) || [];
       const beds = pgBedsMap.get(buildingKey) || [];
 
-      // Calculate room-wise bed details
-      const roomsDetailed = rooms.map((room) => {
-        const roomKey = room._id.toString();
-        const roomBeds = beds.filter((b) => b.pgRoom && b.pgRoom.toString() === roomKey);
-        const totalBeds = roomBeds.length;
-        const occupiedBeds = roomBeds.filter((b) => b.status === "Occupied").length;
-        const emptyBeds = totalBeds - occupiedBeds;
-
-        return {
-          roomId: room._id,
-          roomNumber: room.roomNumber,
-          totalBeds,
-          occupiedBeds,
-          emptyBeds,
-        };
-      });
-
-      // Total units represents the total number of ROOMS
       const totalUnits = rooms.length;
-      // Occupied units represents the number of rooms with >= 1 occupied bed
-      const occupiedUnits = roomsDetailed.filter((r) => r.occupiedBeds > 0).length;
+      // Get the set of room IDs that have occupied beds
+      const occupiedRoomIds = new Set(
+        beds.filter(b => b.status === "Occupied" && b.pgRoom).map(b => b.pgRoom.toString())
+      );
+      const occupiedUnits = occupiedRoomIds.size;
       const emptyUnits = totalUnits - occupiedUnits;
 
-      // Calculate building-level statistics based on total beds
       const totalBeds = beds.length;
       const occupiedBeds = beds.filter((b) => b.status === "Occupied").length;
+      const emptyBeds = totalBeds - occupiedBeds;
 
       return {
         buildingId: pb._id,
@@ -2361,10 +2445,12 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
         emptyUnits: emptyUnits,
         occupiedRoomPercent: totalUnits ? ((occupiedUnits / totalUnits) * 100).toFixed(1) : "0",
         emptyRoomPercent: totalUnits ? ((emptyUnits / totalUnits) * 100).toFixed(1) : "0",
+        totalBeds,
+        occupiedBeds,
+        emptyBeds,
         occupiedBedPercent: totalBeds ? ((occupiedBeds / totalBeds) * 100).toFixed(1) : "0",
-        emptyBedPercent: totalBeds ? (((totalBeds - occupiedBeds) / totalBeds) * 100).toFixed(1) : "0",
-        type: "PG",
-        rooms: roomsDetailed
+        emptyBedPercent: totalBeds ? ((emptyBeds / totalBeds) * 100).toFixed(1) : "0",
+        type: "PG"
       };
     });
 
