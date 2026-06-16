@@ -244,7 +244,21 @@ export const changeRoomSchema = Joi.object({
   toBedId: objectIdSchema.required().messages({
     "any.required": "toBedId is required."
   }),
-  reason: Joi.string().trim().allow("").optional()
+  reason: Joi.string().trim().allow("").optional(),
+  rentAmount: Joi.number().min(0).optional(),
+  securityDepositPaid: Joi.number().min(0).optional(),
+  bedAmenities: Joi.array().items(
+    Joi.object({
+      name: Joi.string().required(),
+      count: Joi.number().integer().min(1).allow(null).optional()
+    })
+  ).optional()
+});
+
+export const applyScheduledRoomChangeSchema = Joi.object({
+  checkInId: objectIdSchema.required().messages({
+    "any.required": "checkInId is required."
+  })
 });
 
 // 🚪 Checkout Tenant Schema
@@ -311,7 +325,8 @@ export const menuOverrideSchema = Joi.object({
   breakfast: Joi.string().allow("").optional(),
   lunch: Joi.string().allow("").optional(),
   snacks: Joi.string().allow("").optional(),
-  dinner: Joi.string().allow("").optional()
+  dinner: Joi.string().allow("").optional(),
+  fullDayOff: Joi.boolean().optional()
 });
 
 

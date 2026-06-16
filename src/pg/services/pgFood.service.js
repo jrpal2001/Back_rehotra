@@ -74,6 +74,31 @@ const calculateMealCounts = async (buildingId, date, activeCheckIns) => {
   // Find all active check-ins in this building
   const checkIns = activeCheckIns || await pgRepository.findActiveCheckInsInBuilding(buildingId);
 
+  // Retrieve the menu items for this date to check for OFF meals
+  const override = await pgRepository.findMenuScheduleByBuildingAndDate(buildingId, normalizedDate);
+  let dayMenu = {};
+  if (override) {
+    dayMenu = {
+      breakfast: override.breakfast,
+      lunch: override.lunch,
+      snacks: override.snacks,
+      dinner: override.dinner
+    };
+  } else {
+    const dayOfWeek = moment(normalizedDate).tz("Asia/Kolkata").format("dddd");
+    const template = await pgRepository.findMenuTemplateByBuilding(buildingId);
+    if (template && template.menuItems) {
+      template.menuItems.forEach((item) => {
+        const isMatch = Array.isArray(item.dayOfWeek) 
+          ? item.dayOfWeek.includes(dayOfWeek) 
+          : item.dayOfWeek === dayOfWeek;
+        if (isMatch) {
+          dayMenu[item.mealType.toLowerCase()] = item.menuItem;
+        }
+      });
+    }
+  }
+
   // Helper to determine tenant's default choice from User preference
   const getTenantDefaultChoice = (tenant) => {
     if (!tenant || !tenant.foodPreference) return "Veg";
@@ -85,6 +110,13 @@ const calculateMealCounts = async (buildingId, date, activeCheckIns) => {
   // Helper to calculate statistics for a specific meal type
   const calculateMealStats = (mealType) => {
     const stats = { eating: 0, skipping: 0, veg: 0, nonVeg: 0 };
+
+    // Force zero portions if meal is OFF or empty
+    const menuItem = dayMenu[mealType.toLowerCase()] || "";
+    if (menuItem.toUpperCase() === "OFF" || menuItem.toUpperCase() === "CLOSED" || menuItem.trim() === "") {
+      stats.skipping = checkIns.length;
+      return stats;
+    }
 
     checkIns.forEach((checkIn) => {
       const defaultChoice = getTenantDefaultChoice(checkIn.tenant);
@@ -147,7 +179,13 @@ const calculateMealCounts = async (buildingId, date, activeCheckIns) => {
  * @returns {Promise<object>} The saved override document
  */
 const saveMenuOverride = async (overrideData) => {
-  const { pgBuilding, date, breakfast, lunch, snacks, dinner } = overrideData;
+  let { pgBuilding, date, breakfast, lunch, snacks, dinner, fullDayOff } = overrideData;
+  if (fullDayOff === true) {
+    breakfast = "OFF";
+    lunch = "OFF";
+    snacks = "OFF";
+    dinner = "OFF";
+  }
   const tz = "Asia/Kolkata";
   const startOfDay = moment(date).tz(tz).startOf("day").toDate();
   const dayOfWeek = moment(date).tz(tz).format("dddd");

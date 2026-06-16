@@ -21,6 +21,10 @@ import LeaseAmountPayment from "../../lease/LeaseAmountPayment.model.js";
 import PgBuilding from "../../pg/model/PgBuilding.model.js";
 import PgBed from "../../pg/model/PgBed.model.js";
 import PgRoom from "../../pg/model/PgRoom.model.js";
+import moment from "moment-timezone";
+import { LeaseAgreement } from "../../lease/LeaseAgreement.model.js";
+import { MaintenancePayment } from "../../lease/LeasePayment.model.js";
+import pgToletService from "../../pg/services/pgTolet.service.js";
 
 
 
@@ -1911,8 +1915,8 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
   try {
     const { managerId } = req.params;
 
-    // Fetch Manager Data
-    const manager = await User.findOne({ _id: managerId, role: "Manager" })
+    // Fetch Manager Data (using Manager model directly to populate discriminator fields like owner)
+    const manager = await Manager.findOne({ _id: managerId })
       .select(
         "fullName email phone profilePhoto dateOfBirth rehotraID gender religion address createdAt owner"
       )
@@ -1922,17 +1926,119 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Manager not found"));
     }
 
-    // Assigned Buildings
-    const assignedBuildings = await Building.find({ managers: managerId })
-      .select("buildingName address");
+    const type = (req.query.type || "rent").toLowerCase();
 
-    // Assigned Flats
-    const flats = await Flat.find({ manager: managerId });
+    let totalAssignedBuildings = 0;
+    
+    // For Rent/Lease
+    let totalFlats = 0;
+    let totalOccupiedFlats = 0;
+    let totalEmptyFlats = 0;
+    let totalTenants = 0;
 
-    const totalFlats = flats.length;
-    const occupiedFlats = flats.filter(f => !f.isAvailable || f.tenant !== null).length;
-    const emptyFlats = flats.filter(f => f.isAvailable && f.tenant === null).length;
-    const totalTenants = flats.filter(f => f.tenant !== null).length;
+    // For PG
+    let totalRooms = 0;
+    let totalOccupiedRooms = 0;
+    let totalEmptyRooms = 0;
+    let totalBeds = 0;
+    let totalOccupiedBeds = 0;
+    let totalEmptyBeds = 0;
+
+    // Financial calculations
+    const nowIST = moment().tz("Asia/Kolkata");
+    const monthName = nowIST.format("MMMM"); // e.g. "June"
+    const monthShort = nowIST.format("MMM"); // e.g. "Jun"
+    const yearInt = nowIST.year();
+
+    let totalAmount = 0;
+    let amountReceived = 0;
+    let amountBalance = 0;
+
+    if (type === "pg") {
+      const pgBuildings = await PgBuilding.find({ manager: managerId }).select("_id");
+      const pgBuildingIds = pgBuildings.map(b => b._id);
+      totalAssignedBuildings = pgBuildingIds.length;
+
+      if (totalAssignedBuildings > 0) {
+        const rooms = await PgRoom.find({ pgBuilding: { $in: pgBuildingIds } }).select("_id");
+        totalRooms = rooms.length;
+
+        const beds = await PgBed.find({ pgBuilding: { $in: pgBuildingIds } }).select("pgRoom status");
+        totalBeds = beds.length;
+        totalOccupiedBeds = beds.filter(b => b.status === "Occupied").length;
+        totalEmptyBeds = totalBeds - totalOccupiedBeds;
+        totalTenants = totalOccupiedBeds;
+
+        const occupiedRoomIds = new Set(
+          beds.filter(b => b.status === "Occupied").map(b => b.pgRoom.toString())
+        );
+        totalOccupiedRooms = occupiedRoomIds.size;
+        totalEmptyRooms = totalRooms - totalOccupiedRooms;
+
+        // PG Financial Breakdown
+        const pgBills = await PgBill.find({
+          pgBuilding: { $in: pgBuildingIds },
+          month: monthName,
+          year: yearInt
+        });
+        for (const bill of pgBills) {
+          totalAmount += bill.totalPayable || 0;
+          amountReceived += bill.totalPaid || 0;
+          const rem = (bill.totalPayable || 0) - (bill.totalPaid || 0);
+          amountBalance += rem > 0 ? rem : 0;
+        }
+      }
+    } else {
+      // Assigned Buildings (Rent/Lease)
+      const assignedBuildings = await Building.find({ managers: managerId })
+        .select("buildingName address");
+      totalAssignedBuildings = assignedBuildings.length;
+
+      // Assigned Flats
+      const flats = await Flat.find({ manager: managerId });
+      totalFlats = flats.length;
+      const occupiedFlats = flats.filter(f => !f.isAvailable || f.tenant !== null).length;
+      const emptyFlats = flats.filter(f => f.isAvailable && f.tenant === null).length;
+      totalOccupiedFlats = occupiedFlats;
+      totalEmptyFlats = emptyFlats;
+      totalTenants = flats.filter(f => f.tenant !== null).length;
+
+      if (type === "lease") {
+        // Lease Financial Breakdown
+        const activeLeases = await LeaseAgreement.find({
+          manager: managerId,
+          status: { $in: ["Active", "Pending Acceptance"] }
+        }).select("_id");
+        const leaseIds = activeLeases.map(l => l._id);
+
+        if (leaseIds.length > 0) {
+          const payments = await MaintenancePayment.find({
+            leaseAgreement: { $in: leaseIds },
+            month: monthShort,
+            year: yearInt
+          });
+          for (const payment of payments) {
+            totalAmount += payment.totalPayable || 0;
+            amountReceived += payment.totalPaid || 0;
+            amountBalance += payment.remainingBalance || 0;
+          }
+        }
+      } else {
+        // Rent Financial Breakdown
+        const rents = await Rent.find({
+          manager: managerId,
+          month: monthName,
+          year: yearInt,
+          status: "Active"
+        });
+
+        for (const rent of rents) {
+          totalAmount += rent.totalPayable || 0;
+          amountReceived += rent.totalPaid || 0;
+          amountBalance += rent.remainingBalance || 0;
+        }
+      }
+    }
 
     // Convert null → ""
     const safe = (v) => (v ? v : "");
@@ -1945,10 +2051,7 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
             rehotraID: safe(manager.rehotraID),
             email: safe(manager.email),
             phone: safe(manager.phone),
-
-            // ⭐ FIXED → your field is profilePhoto (not profileImage)
             profilePhoto: safe(manager.profilePhoto),
-
             gender: safe(manager.gender),
             dob: manager.dateOfBirth ? manager.dateOfBirth : "",
             religion: safe(manager.religion),
@@ -1970,12 +2073,31 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
               rehotraID: "",
             },
 
-          analytics: {
-            totalAssignedBuildings: assignedBuildings.length,
-            totalFlats,
-            totalOccupiedFlats: occupiedFlats,
-            totalEmptyFlats: emptyFlats,
-            totalTenants,
+          analytics: type === "pg"
+            ? {
+              totalAssignedBuildings,
+              totalRooms,
+              totalOccupiedRooms,
+              totalEmptyRooms,
+              totalBeds,
+              totalOccupiedBeds,
+              totalEmptyBeds,
+              totalTenants,
+            }
+            : {
+              totalAssignedBuildings,
+              totalFlats,
+              totalOccupiedFlats,
+              totalEmptyFlats,
+              occupiedFlats: totalOccupiedFlats,
+              emptyFlats: totalEmptyFlats,
+              totalTenants,
+            },
+
+          amountBreakdown: {
+            totalAmount,
+            amountReceived,
+            amountBalance,
           },
         },
         "Manager profile fetched successfully"
@@ -3842,6 +3964,23 @@ const repairTenantRentHistory = asyncHandler(async (req, res) => {
   }
 });
 
+const getAdminOnlineBuildings = asyncHandler(async (req, res) => {
+  const result = await pgToletService.getTenantOnlineBuildings(req.query);
+  return res.status(200).json(ApiResponse.success(result, "Online PG buildings fetched successfully."));
+});
+
+const getAdminOnlineRooms = asyncHandler(async (req, res) => {
+  const { buildingId } = req.params;
+  const result = await pgToletService.getTenantOnlineRooms(buildingId);
+  return res.status(200).json(ApiResponse.success(result, "Online PG rooms fetched successfully."));
+});
+
+const getAdminOnlineBeds = asyncHandler(async (req, res) => {
+  const { roomId } = req.params;
+  const result = await pgToletService.getTenantOnlineBeds(roomId);
+  return res.status(200).json(ApiResponse.success(result, "Online PG beds fetched successfully."));
+});
+
 export const adminDashboardController = {
   adminDashboard,
   verifyServiceProvider,
@@ -3865,4 +4004,7 @@ export const adminDashboardController = {
   getToletFlatDetailsForAdmin,
   getAllBuildingsForAdmin,
   repairTenantRentHistory,
+  getAdminOnlineBuildings,
+  getAdminOnlineRooms,
+  getAdminOnlineBeds,
 };

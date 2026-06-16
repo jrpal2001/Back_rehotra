@@ -450,8 +450,17 @@ graph TD
       "dinner": "Special Thali"
     }
     ```
-*   **Expected Response**: `200 OK` returning the saved override document with `isOverride: true`.
-*   *Note*: To turn a meal back **"ON"** (revert it to the standard weekly template), you can send the value `"TEMPLATE"` (case-insensitive) for that meal in the request body (e.g. `"lunch": "TEMPLATE"`). The backend will automatically fetch the corresponding template menu for that day of the week and restore it.
+*   **Option to Turn Off All Meals (Full Day Off)**:
+    You can also turn off all meals for the entire day by passing `"fullDayOff": true` in the body:
+    ```json
+    {
+      "pgBuilding": "{{buildingId}}",
+      "date": "2026-06-16",
+      "fullDayOff": true
+    }
+    ```
+*   **Expected Response**: `200 OK` returning the saved override document with all meals set to `"OFF"`.
+*   *Note*: To turn a meal back **"ON"** (revert it to the standard weekly template), you can send the value `"TEMPLATE"` (case-insensitive) for that meal in the request body (e.g. `"lunch": "TEMPLATE"`). The backend will automatically fetch the corresponding template menu for that day of the week and restore it. When a meal is set to `"OFF"`, the daily portion counts will automatically calculate `0` portions to prepare for that meal.
 
 ---
 
@@ -801,6 +810,69 @@ graph TD
     }
     ```
 *   **Expected Response**: `200 OK` returning the updated check-in, logged `PgRoomChange` snapshot, and calculated pro-rated rent adjustments.
+
+### 14b. Scheduled Room Change (Apply at end of cycle / next billing cycle)
+*   **Role**: Owner / Manager
+*   **Method**: `POST`
+*   **URL**: `{{baseUrl}}/pg/room-change/schedule`
+*   **Body (JSON)**:
+    ```json
+    {
+      "checkInId": "{{checkInId}}",
+      "toBedId": "{{anotherBedId}}", // ObjectId of another available bed
+      "reason": "Upgrade room starting next month",
+      "rentAmount": 9500, // Optional: custom monthly rent rate for the target bed
+      "securityDepositPaid": 12000, // Optional: updated security deposit paid
+      "bedAmenities": [ // Optional: custom amenities for the target bed
+        { "name": "Study Table", "count": 1 },
+        { "name": "Wardrobe", "count": 1 }
+      ]
+    }
+    ```
+*   **Expected Response**: `200 OK` returning the check-in with the scheduled change details stored inside `pendingUpdates`.
+
+### 14c. Preview Room Change Rent (Calculate amount before making change)
+*   **Role**: Owner / Manager
+*   **Method**: `POST`
+*   **URL**: `{{baseUrl}}/pg/room-change/preview`
+*   **Body (JSON)**:
+    ```json
+    {
+      "checkInId": "{{checkInId}}",
+      "toBedId": "{{anotherBedId}}", // ObjectId of another available bed
+      "rentAmount": 6000 // Optional: custom monthly rent rate to calculate proration for
+    }
+    ```
+*   **Expected Response**: `200 OK` returning the calculated proration segments and the total rent adjustment amount.
+    ```json
+    {
+      "success": true,
+      "message": "Room change rent preview calculated successfully.",
+      "data": {
+        "originalRent": 8500,
+        "newRent": 5000,
+        "adjustmentAmount": -2100,
+        "segments": [
+          { "rentRate": 8500, "days": 12 },
+          { "rentRate": 5000, "days": 18 }
+        ],
+        "totalDays": 30,
+        "targetRentForCycle": 6400
+      }
+    }
+    ```
+
+### 14d. Apply Scheduled Room Change Immediately (Test utility / manual override)
+*   **Role**: Owner / Manager
+*   **Method**: `POST`
+*   **URL**: `{{baseUrl}}/pg/room-change/apply-scheduled`
+*   **Body (JSON)**:
+    ```json
+    {
+      "checkInId": "{{checkInId}}"
+    }
+    ```
+*   **Expected Response**: `200 OK` returning the updated check-in, showing that the scheduled room transfer has been immediately applied (bed references swapped, and log created).
 
 ### 15. Checkout Tenant & Deposit Settlement
 *   **Role**: Owner / Manager

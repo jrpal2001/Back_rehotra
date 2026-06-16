@@ -52,8 +52,68 @@ const generateCycleBills = async () => {
         if (checkIn.pendingUpdates && checkIn.pendingUpdates.effectiveDate) {
           const effectiveDate = moment(checkIn.pendingUpdates.effectiveDate).tz(tz).startOf("day");
           if (nextCycleStart.isSameOrAfter(effectiveDate)) {
+            // Apply scheduled Room Change if present
+            if (checkIn.pendingUpdates.pgRoom && checkIn.pendingUpdates.pgBed) {
+              const fromBedId = checkIn.pgBed._id || checkIn.pgBed;
+              const toBedId = checkIn.pendingUpdates.pgBed;
+
+              const fromBed = await pgRepository.findBedById(fromBedId);
+              const toBed = await pgRepository.findBedById(toBedId);
+              const fromRoom = await pgRepository.findRoomById(checkIn.pgRoom._id || checkIn.pgRoom);
+              const toRoom = await pgRepository.findRoomById(checkIn.pendingUpdates.pgRoom);
+
+              if (toBed && toBed.status === "Available") {
+                // Release old bed
+                if (fromBed) {
+                  fromBed.status = "Available";
+                  fromBed.currentTenant = null;
+                  fromBed.currentCheckIn = null;
+                  await pgRepository.saveDoc(fromBed);
+                }
+
+                // Occupy new bed
+                toBed.status = "Occupied";
+                toBed.currentTenant = checkIn.tenant._id || checkIn.tenant;
+                toBed.currentCheckIn = checkIn._id;
+                await pgRepository.saveDoc(toBed);
+
+                const oldRent = checkIn.rentAmount;
+                const oldBuildingId = checkIn.pgBuilding._id || checkIn.pgBuilding;
+                const oldRoomId = checkIn.pgRoom._id || checkIn.pgRoom;
+                const oldBedId = checkIn.pgBed._id || checkIn.pgBed;
+
+                // Update checkIn references
+                checkIn.pgBuilding = toBed.pgBuilding._id || toBed.pgBuilding;
+                checkIn.pgRoom = toBed.pgRoom._id || toBed.pgRoom;
+                checkIn.pgBed = toBed._id;
+
+                // Log the Room Change
+                await pgRepository.createRoomChange({
+                  tenant: checkIn.tenant._id || checkIn.tenant,
+                  pgCheckIn: checkIn._id,
+                  fromBuilding: oldBuildingId,
+                  toBuilding: toBed.pgBuilding._id || toBed.pgBuilding,
+                  fromRoom: oldRoomId,
+                  toRoom: toBed.pgRoom._id || toBed.pgRoom,
+                  fromBed: oldBedId,
+                  toBed: toBed._id,
+                  fromRent: oldRent,
+                  toRent: checkIn.pendingUpdates.rentAmount || (toRoom ? toRoom.baseRentPerBed : 0),
+                  fromSharingCapacity: fromRoom ? fromRoom.sharingCapacity : 0,
+                  toSharingCapacity: toRoom ? toRoom.sharingCapacity : 0,
+                  fromRoomType: fromRoom ? fromRoom.roomType : "Non-AC",
+                  toRoomType: toRoom ? toRoom.roomType : "Non-AC",
+                  reason: "Scheduled room change applied at cycle end",
+                  changedBy: checkIn.tenant._id || checkIn.tenant
+                });
+              }
+            }
+
             if (checkIn.pendingUpdates.rentAmount !== undefined && checkIn.pendingUpdates.rentAmount !== null) {
               checkIn.rentAmount = checkIn.pendingUpdates.rentAmount;
+            }
+            if (checkIn.pendingUpdates.securityDepositPaid !== undefined && checkIn.pendingUpdates.securityDepositPaid !== null) {
+              checkIn.securityDepositPaid = checkIn.pendingUpdates.securityDepositPaid;
             }
             if (checkIn.pendingUpdates.bedAmenities && checkIn.pendingUpdates.bedAmenities.length > 0) {
               const bedId = checkIn.pgBed._id || checkIn.pgBed;

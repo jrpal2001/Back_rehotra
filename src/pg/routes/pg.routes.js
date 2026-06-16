@@ -26,6 +26,9 @@ import {
   createBookingProposal,
   confirmCheckIn,
   changeRoom,
+  scheduleRoomChange,
+  previewRoomChange,
+  applyScheduledRoomChange,
   checkoutTenant,
   directAssignBed,
   updateTenancyConditions,
@@ -102,6 +105,7 @@ import {
   createBookingProposalSchema,
   confirmCheckInSchema,
   changeRoomSchema,
+  applyScheduledRoomChangeSchema,
   checkoutTenantSchema,
   directAssignBedSchema,
   updateTenancyConditionsSchema,
@@ -189,7 +193,10 @@ router.get("/tolet/tenant/rooms/:roomId/beds", isTenant, getTenantOnlineBeds);
 // router.post("/booking/propose", isOwnerOrManager, validate(createBookingProposalSchema), createBookingProposal);
 // router.post("/booking/:bookingId/confirm", isOwnerOrManager, validate(confirmCheckInSchema), confirmCheckIn);
 router.post("/booking/direct-assign", isOwnerOrManager, validate(directAssignBedSchema), directAssignBed);
-router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), changeRoom);
+  router.post("/room-change", isOwnerOrManager, validate(changeRoomSchema), changeRoom);
+  router.post("/room-change/schedule", isOwnerOrManager, validate(changeRoomSchema), scheduleRoomChange);
+  router.post("/room-change/preview", isOwnerOrManager, validate(changeRoomSchema), previewRoomChange);
+  router.post("/room-change/apply-scheduled", isOwnerOrManager, validate(applyScheduledRoomChangeSchema), applyScheduledRoomChange);
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
 router.patch("/booking/:checkInId/conditions", isOwnerOrManager, validate(updateTenancyConditionsSchema), updateTenancyConditions);
 router.get("/booking/assigned-beds", getAssignedBedsList);

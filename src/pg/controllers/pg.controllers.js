@@ -192,6 +192,30 @@ export const changeRoom = asyncHandler(async (req, res) => {
   return res.status(200).json(ApiResponse.success(result, "Room change executed successfully."));
 });
 
+export const scheduleRoomChange = asyncHandler(async (req, res) => {
+  const { checkInId, toBedId, reason, rentAmount, securityDepositPaid, bedAmenities } = req.body;
+  const result = await pgTenancyService.scheduleRoomChange(
+    checkInId,
+    toBedId,
+    reason,
+    req.user._id,
+    { rentAmount, securityDepositPaid, bedAmenities }
+  );
+  return res.status(200).json(ApiResponse.success(result, "Room change scheduled to apply at cycle end successfully."));
+});
+
+export const previewRoomChange = asyncHandler(async (req, res) => {
+  const { checkInId, toBedId, rentAmount } = req.body;
+  const result = await pgTenancyService.previewRoomChangeRent(checkInId, toBedId, rentAmount);
+  return res.status(200).json(ApiResponse.success(result, "Room change rent preview calculated successfully."));
+});
+
+export const applyScheduledRoomChange = asyncHandler(async (req, res) => {
+  const { checkInId } = req.body;
+  const result = await pgTenancyService.applyScheduledRoomChange(checkInId);
+  return res.status(200).json(ApiResponse.success(result, "Scheduled room change applied immediately."));
+});
+
 export const checkoutTenant = asyncHandler(async (req, res) => {
   const { checkInId, checkOutDate, deductions, remarks } = req.body;
   const result = await pgTenancyService.checkoutTenant(checkInId, checkOutDate, deductions || [], remarks || "");

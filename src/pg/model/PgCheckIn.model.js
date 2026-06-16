@@ -24,7 +24,10 @@ const pgCheckInSchema = new Schema({
     }
   },
   pendingUpdates: {
+    pgRoom: { type: Schema.Types.ObjectId, ref: "PgRoom", default: null },
+    pgBed: { type: Schema.Types.ObjectId, ref: "PgBed", default: null },
     rentAmount: { type: Number, default: null },
+    securityDepositPaid: { type: Number, default: null },
     bedAmenities: [{
       name: { type: String, required: true },
       count: { type: Number, default: null }

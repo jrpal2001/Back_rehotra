@@ -4,6 +4,7 @@ import { calculateRentPeriod, calculateProRatedRent, getDaysCountInclusive } fro
 import mongoose from "mongoose";
 import moment from "moment-timezone";
 import PgLeaveRequest from "../model/PgLeaveRequest.model.js";
+import PgExpense from "../model/PgExpense.model.js";
 
 /**
  * Propose a new booking for a tenant on a specific bed
@@ -219,54 +220,134 @@ const changeRoom = async (checkInId, toBedId, reason, changedById) => {
   // 4️⃣ Mid-Cycle Rent Adjustment logic
   let adjustmentAmount = 0;
 
-  // Find current cycle's pending or paid PgBill
-  // To verify if there is an active bill for the current period
   const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(checkIn._id) ||
     (await pgRepository.findBillsByCheckIn(checkIn._id))[0];
 
-  if (activeBill && oldRent !== newRent) {
+  if (activeBill) {
     const start = activeBill.rentStartDate;
     const end = activeBill.rentEndDate;
     const today = new Date();
 
-    // Check if current date falls within this bill cycle
     if (today >= start && today <= end) {
       const totalDays = getDaysCountInclusive(start, end);
-      const daysInOldRoom = getDaysCountInclusive(start, today) - 1; // days spent up to transition
-      const daysInNewRoom = totalDays - daysInOldRoom;
 
-      const proRatedOld = calculateProRatedRent(oldRent, totalDays, daysInOldRoom);
-      const proRatedNew = calculateProRatedRent(newRent, totalDays, daysInNewRoom);
-      const targetRentForCycle = proRatedOld + proRatedNew;
+      // Fetch previous room changes in this cycle
+      const prevChanges = await pgRepository.findRoomChangesByCheckIn(checkIn._id);
+      const cycleChanges = prevChanges.filter(c => c.changeDate >= start && c.changeDate <= end)
+        .sort((a, b) => a.changeDate - b.changeDate);
 
-      adjustmentAmount = targetRentForCycle - oldRent;
+      // Reconstruct timeline segments
+      const segments = [];
+      let currentSegmentStart = moment(start).tz("Asia/Kolkata").startOf("day");
+
+      for (const change of cycleChanges) {
+        const changeMoment = moment(change.changeDate).tz("Asia/Kolkata").startOf("day");
+        const segmentEnd = moment(changeMoment).subtract(1, "day").endOf("day");
+        const segmentDays = getDaysCountInclusive(currentSegmentStart.toDate(), segmentEnd.toDate());
+        if (segmentDays > 0) {
+          segments.push({
+            rentRate: change.fromRent,
+            days: segmentDays
+          });
+        }
+        currentSegmentStart = changeMoment;
+      }
+
+      // Add segment for the room we are leaving today
+      const todayStart = moment(today).tz("Asia/Kolkata").startOf("day");
+      const segmentEnd = moment(todayStart).subtract(1, "day").endOf("day");
+      const segmentDays = getDaysCountInclusive(currentSegmentStart.toDate(), segmentEnd.toDate());
+      if (segmentDays > 0) {
+        segments.push({
+          rentRate: oldRent,
+          days: segmentDays
+        });
+      }
+
+      // Add segment for the new room from today until end of cycle
+      const cycleEnd = moment(end).tz("Asia/Kolkata").endOf("day");
+      const remainingDays = getDaysCountInclusive(todayStart.toDate(), cycleEnd.toDate());
+      if (remainingDays > 0) {
+        segments.push({
+          rentRate: newRent,
+          days: remainingDays
+        });
+      }
+
+      // Sum targeted prorated rents
+      let targetRentForCycle = 0;
+      segments.forEach(seg => {
+        targetRentForCycle += calculateProRatedRent(seg.rentRate, totalDays, seg.days);
+      });
+
+      const originalRent = activeBill.baseRent;
+      adjustmentAmount = targetRentForCycle - originalRent;
+
+      // Create or update the adjustment PgExpense
+      let adjustmentExpense = await PgExpense.findOne({
+        pgCheckIn: checkIn._id,
+        pgBill: activeBill._id,
+        expenseType: "Room Change Rent Adjustment"
+      });
 
       if (adjustmentAmount !== 0) {
-        // Create an adjustment PgExpense for rent differential
-        // Positive adjustment: client owes money
-        // Negative adjustment: client gets credit
-        const rentAdjustmentExpense = await pgRepository.createExpense({
-          pgCheckIn: checkIn._id,
-          pgBuilding: toBed.pgBuilding._id,
-          pgRoom: toBed.pgRoom._id,
-          pgBed: toBed._id,
-          expenseType: "Room Change Rent Adjustment",
-          amount: adjustmentAmount,
-          description: `Rent adjustment for mid-cycle room transfer: ${daysInOldRoom} days in old room, ${daysInNewRoom} days in new room.`,
-          status: "Unpaid"
-        });
+        const desc = `Rent adjustment for mid-cycle room transfer: ` +
+          segments.map(s => `${s.days} days @ ₹${s.rentRate}`).join(", ") + ".";
 
-        // Trigger dynamic bill updates if current bill is pending
-        if (activeBill && (activeBill.status === "Pending" || activeBill.status === "Partially Paid")) {
-          activeBill.expenseCharges += adjustmentAmount;
-          activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges +
-            activeBill.electricityCharges + activeBill.otherCharges +
-            activeBill.expenseCharges + activeBill.previousBalance -
-            activeBill.discountAmount;
-          await pgRepository.saveDoc(activeBill);
+        if (adjustmentExpense) {
+          const oldExpenseAmount = adjustmentExpense.amount || 0;
+          adjustmentExpense.amount = adjustmentAmount;
+          adjustmentExpense.description = desc;
+          await pgRepository.saveDoc(adjustmentExpense);
 
-          rentAdjustmentExpense.pgBill = activeBill._id;
-          await pgRepository.saveDoc(rentAdjustmentExpense);
+          if (activeBill.status === "Pending" || activeBill.status === "Partially Paid") {
+            activeBill.expenseCharges = activeBill.expenseCharges - oldExpenseAmount + adjustmentAmount;
+            activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges +
+              activeBill.electricityCharges + activeBill.otherCharges +
+              activeBill.expenseCharges + activeBill.previousBalance -
+              activeBill.discountAmount;
+            activeBill.totalPayable = Math.max(0, activeBill.totalPayable);
+            await pgRepository.saveDoc(activeBill);
+          }
+        } else {
+          adjustmentExpense = await pgRepository.createExpense({
+            pgCheckIn: checkIn._id,
+            pgBuilding: toBed.pgBuilding._id,
+            pgRoom: toBed.pgRoom._id,
+            pgBed: toBed._id,
+            expenseType: "Room Change Rent Adjustment",
+            amount: adjustmentAmount,
+            description: desc,
+            status: "Unpaid"
+          });
+
+          if (activeBill.status === "Pending" || activeBill.status === "Partially Paid") {
+            activeBill.expenseCharges += adjustmentAmount;
+            activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges +
+              activeBill.electricityCharges + activeBill.otherCharges +
+              activeBill.expenseCharges + activeBill.previousBalance -
+              activeBill.discountAmount;
+            activeBill.totalPayable = Math.max(0, activeBill.totalPayable);
+            await pgRepository.saveDoc(activeBill);
+
+            adjustmentExpense.pgBill = activeBill._id;
+            await pgRepository.saveDoc(adjustmentExpense);
+          }
+        }
+      } else {
+        if (adjustmentExpense) {
+          const oldExpenseAmount = adjustmentExpense.amount || 0;
+          await PgExpense.deleteOne({ _id: adjustmentExpense._id });
+
+          if (activeBill.status === "Pending" || activeBill.status === "Partially Paid") {
+            activeBill.expenseCharges -= oldExpenseAmount;
+            activeBill.totalPayable = activeBill.baseRent + activeBill.foodCharges +
+              activeBill.electricityCharges + activeBill.otherCharges +
+              activeBill.expenseCharges + activeBill.previousBalance -
+              activeBill.discountAmount;
+            activeBill.totalPayable = Math.max(0, activeBill.totalPayable);
+            await pgRepository.saveDoc(activeBill);
+          }
         }
       }
     }
@@ -296,6 +377,230 @@ const changeRoom = async (checkInId, toBedId, reason, changedById) => {
     checkIn,
     roomChange,
     adjustmentAmount
+  };
+};
+
+/**
+ * Schedule room/bed change to take effect at cycle end
+ */
+const scheduleRoomChange = async (checkInId, toBedId, reason, changedById, options = {}) => {
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) throw new Error("Active check-in agreement not found");
+  if (checkIn.status !== "Active") throw new Error("Tenancy is not active");
+
+  const toBed = await pgRepository.findBedById(toBedId);
+  if (!toBed) throw new Error("Target bed not found");
+  if (toBed.status !== "Available") throw new Error("Target bed is not available");
+
+  const toRoom = await pgRepository.findRoomById(toBed.pgRoom._id || toBed.pgRoom);
+
+  const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(checkIn._id) ||
+    (await pgRepository.findBillsByCheckIn(checkIn._id))[0];
+
+  let nextCycleStart;
+  if (activeBill) {
+    nextCycleStart = moment(activeBill.rentEndDate).tz("Asia/Kolkata").add(1, "second").startOf("day").toDate();
+  } else {
+    nextCycleStart = moment().tz("Asia/Kolkata").add(1, "month").date(checkIn.rentDueDay || 1).startOf("day").toDate();
+  }
+
+  const { rentAmount, securityDepositPaid, bedAmenities } = options;
+
+  // Update checkIn's pendingUpdates
+  checkIn.pendingUpdates = {
+    pgRoom: toBed.pgRoom._id || toBed.pgRoom,
+    pgBed: toBed._id,
+    rentAmount: rentAmount !== undefined ? rentAmount : (toRoom ? toRoom.baseRentPerBed : checkIn.rentAmount),
+    securityDepositPaid: securityDepositPaid !== undefined ? securityDepositPaid : null,
+    bedAmenities: bedAmenities !== undefined ? bedAmenities : [],
+    effectiveDate: nextCycleStart
+  };
+
+  await pgRepository.saveDoc(checkIn);
+
+  return checkIn;
+};
+
+/**
+ * Calculate mid-cycle rent adjustment preview for a potential room/bed change
+ */
+const previewRoomChangeRent = async (checkInId, toBedId, rentAmount = null) => {
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) throw new Error("Active check-in agreement not found");
+  if (checkIn.status !== "Active") throw new Error("Tenancy is not active");
+
+  const toBed = await pgRepository.findBedById(toBedId);
+  if (!toBed) throw new Error("Target bed not found");
+
+  const toRoom = await pgRepository.findRoomById(toBed.pgRoom._id || toBed.pgRoom);
+  if (!toRoom) throw new Error("Target room not found");
+
+  const oldRent = checkIn.rentAmount;
+  const newRent = rentAmount !== undefined && rentAmount !== null ? rentAmount : toRoom.baseRentPerBed;
+
+  let adjustmentAmount = 0;
+  let segments = [];
+  let totalDays = 0;
+  let targetRentForCycle = 0;
+
+  const activeBill = await pgRepository.findPendingOrPartiallyPaidBill(checkIn._id) ||
+    (await pgRepository.findBillsByCheckIn(checkIn._id))[0];
+
+  const originalRent = activeBill ? activeBill.baseRent : oldRent;
+
+  if (activeBill) {
+    const start = activeBill.rentStartDate;
+    const end = activeBill.rentEndDate;
+    const today = new Date();
+
+    if (today >= start && today <= end) {
+      totalDays = getDaysCountInclusive(start, end);
+
+      // Fetch previous room changes in this cycle
+      const prevChanges = await pgRepository.findRoomChangesByCheckIn(checkIn._id);
+      const cycleChanges = prevChanges.filter(c => c.changeDate >= start && c.changeDate <= end)
+        .sort((a, b) => a.changeDate - b.changeDate);
+
+      // Reconstruct timeline segments
+      let currentSegmentStart = moment(start).tz("Asia/Kolkata").startOf("day");
+
+      for (const change of cycleChanges) {
+        const changeMoment = moment(change.changeDate).tz("Asia/Kolkata").startOf("day");
+        const segmentEnd = moment(changeMoment).subtract(1, "day").endOf("day");
+        const segmentDays = getDaysCountInclusive(currentSegmentStart.toDate(), segmentEnd.toDate());
+        if (segmentDays > 0) {
+          segments.push({
+            rentRate: change.fromRent,
+            days: segmentDays
+          });
+        }
+        currentSegmentStart = changeMoment;
+      }
+
+      // Add segment for the room we are leaving today
+      const todayStart = moment(today).tz("Asia/Kolkata").startOf("day");
+      const segmentEnd = moment(todayStart).subtract(1, "day").endOf("day");
+      const segmentDays = getDaysCountInclusive(currentSegmentStart.toDate(), segmentEnd.toDate());
+      if (segmentDays > 0) {
+        segments.push({
+          rentRate: oldRent,
+          days: segmentDays
+        });
+      }
+
+      // Add segment for the new room from today until end of cycle
+      const cycleEnd = moment(end).tz("Asia/Kolkata").endOf("day");
+      const remainingDays = getDaysCountInclusive(todayStart.toDate(), cycleEnd.toDate());
+      if (remainingDays > 0) {
+        segments.push({
+          rentRate: newRent,
+          days: remainingDays
+        });
+      }
+
+      // Sum targeted prorated rents
+      segments.forEach(seg => {
+        targetRentForCycle += calculateProRatedRent(seg.rentRate, totalDays, seg.days);
+      });
+
+      adjustmentAmount = targetRentForCycle - originalRent;
+    }
+  }
+
+  return {
+    originalRent,
+    newRent,
+    adjustmentAmount,
+    segments,
+    totalDays,
+    targetRentForCycle
+  };
+};
+
+/**
+ * Force apply a scheduled room change immediately (useful for testing or manual overrides)
+ */
+const applyScheduledRoomChange = async (checkInId) => {
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) throw new Error("Active check-in agreement not found");
+  if (checkIn.status !== "Active") throw new Error("Tenancy is not active");
+
+  if (!checkIn.pendingUpdates || !checkIn.pendingUpdates.pgRoom || !checkIn.pendingUpdates.pgBed) {
+    throw new Error("No scheduled room change pending for this check-in");
+  }
+
+  const fromBedId = checkIn.pgBed._id || checkIn.pgBed;
+  const toBedId = checkIn.pendingUpdates.pgBed;
+
+  const fromBed = await pgRepository.findBedById(fromBedId);
+  const toBed = await pgRepository.findBedById(toBedId);
+  const fromRoom = await pgRepository.findRoomById(checkIn.pgRoom._id || checkIn.pgRoom);
+  const toRoom = await pgRepository.findRoomById(checkIn.pendingUpdates.pgRoom);
+
+  if (!toBed) throw new Error("Scheduled target bed not found");
+  if (toBed.status !== "Available") throw new Error("Scheduled target bed is no longer available");
+
+  // 1️⃣ Release old bed
+  if (fromBed) {
+    fromBed.status = "Available";
+    fromBed.currentTenant = null;
+    fromBed.currentCheckIn = null;
+    await pgRepository.saveDoc(fromBed);
+  }
+
+  // 2️⃣ Occupy new bed
+  toBed.status = "Occupied";
+  toBed.currentTenant = checkIn.tenant._id || checkIn.tenant;
+  toBed.currentCheckIn = checkIn._id;
+  await pgRepository.saveDoc(toBed);
+
+  const oldRent = checkIn.rentAmount;
+  const oldBuildingId = checkIn.pgBuilding._id || checkIn.pgBuilding;
+  const oldRoomId = checkIn.pgRoom._id || checkIn.pgRoom;
+  const oldBedId = checkIn.pgBed._id || checkIn.pgBed;
+
+  // 3️⃣ Update checkIn references
+  checkIn.pgBuilding = toBed.pgBuilding._id || toBed.pgBuilding;
+  checkIn.pgRoom = toBed.pgRoom._id || toBed.pgRoom;
+  checkIn.pgBed = toBed._id;
+
+  if (checkIn.pendingUpdates.rentAmount !== undefined && checkIn.pendingUpdates.rentAmount !== null) {
+    checkIn.rentAmount = checkIn.pendingUpdates.rentAmount;
+  }
+  if (checkIn.pendingUpdates.securityDepositPaid !== undefined && checkIn.pendingUpdates.securityDepositPaid !== null) {
+    checkIn.securityDepositPaid = checkIn.pendingUpdates.securityDepositPaid;
+  }
+  if (checkIn.pendingUpdates.bedAmenities && checkIn.pendingUpdates.bedAmenities.length > 0) {
+    toBed.bedAmenities = checkIn.pendingUpdates.bedAmenities;
+    await pgRepository.saveDoc(toBed);
+  }
+
+  // 4️⃣ Log the Room Change
+  const roomChange = await pgRepository.createRoomChange({
+    tenant: checkIn.tenant._id || checkIn.tenant,
+    pgCheckIn: checkIn._id,
+    fromBuilding: oldBuildingId,
+    toBuilding: toBed.pgBuilding._id || toBed.pgBuilding,
+    fromRoom: oldRoomId,
+    toRoom: toBed.pgRoom._id || toBed.pgRoom,
+    fromBed: oldBedId,
+    toBed: toBed._id,
+    fromRent: oldRent,
+    toRent: checkIn.rentAmount,
+    fromSharingCapacity: fromRoom ? fromRoom.sharingCapacity : 0,
+    toSharingCapacity: toRoom ? toRoom.sharingCapacity : 0,
+    fromRoomType: fromRoom ? fromRoom.roomType : "Non-AC",
+    toRoomType: toRoom ? toRoom.roomType : "Non-AC",
+    reason: "Scheduled room change applied immediately (manually triggered)",
+    changedBy: checkIn.tenant._id || checkIn.tenant
+  });
+
+  checkIn.pendingUpdates = null;
+  await pgRepository.saveDoc(checkIn);
+
+  return {
+    checkIn,
+    roomChange
   };
 };
 
@@ -990,6 +1295,9 @@ export const pgTenancyService = {
   createBookingProposal,
   confirmCheckIn,
   changeRoom,
+  scheduleRoomChange,
+  previewRoomChangeRent,
+  applyScheduledRoomChange,
   checkoutTenant,
   directAssignBed,
   updateTenancyConditions,

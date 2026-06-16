@@ -43,6 +43,9 @@ router.get("/service-provider/:id", adminDashboardController.getServiceProviderD
 router.get("/tolet-flats", adminDashboardController.getAllToletFlatsForAdmin);
 router.get("/tolet-flats/:flatId", adminDashboardController.getToletFlatDetailsForAdmin);
 router.get("/buildings", adminDashboardController.getAllBuildingsForAdmin);
+router.get("/tolet/pg/buildings", adminDashboardController.getAdminOnlineBuildings);
+router.get("/tolet/pg/buildings/:buildingId/rooms", adminDashboardController.getAdminOnlineRooms);
+router.get("/tolet/pg/rooms/:roomId/beds", adminDashboardController.getAdminOnlineBeds);
 
 // download requests
 router.get("/download/requests", download.adminGetAllDownloadRequests);
