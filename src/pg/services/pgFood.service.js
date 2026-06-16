@@ -1,5 +1,6 @@
 import pgRepository from "../repository/pg.repository.js";
 import moment from "moment-timezone";
+import { cleanMealConfig } from "../utils/pgHelper.js";
 
 
 /**
@@ -314,8 +315,11 @@ const getMenuSchedule = async ({ buildingId, startDate, endDate, date, day, meal
   const getMealInfo = (mealName, menuItem) => {
     const configKey = mealName.toLowerCase();
     const config = mealConfig && mealConfig[configKey] ? mealConfig[configKey] : {};
+    const item = menuItem || "";
+    const isOff = item.toUpperCase() === "OFF" || item.toUpperCase() === "CLOSED" || item.trim() === "";
     return {
-      menuItem: menuItem || "",
+      menuItem: item,
+      isOff,
       enabled: config.enabled !== undefined ? config.enabled : true,
       startTime: config.startTime || "",
       endTime: config.endTime || ""
@@ -338,32 +342,82 @@ const getMenuSchedule = async ({ buildingId, startDate, endDate, date, day, meal
 
     if (overrideMap.has(dateStr)) {
       const o = overrideMap.get(dateStr).toObject();
-      schedules.push({
+      const br = getMealInfo("breakfast", o.breakfast);
+      const lu = getMealInfo("lunch", o.lunch);
+      const sn = getMealInfo("snacks", o.snacks);
+      const di = getMealInfo("dinner", o.dinner);
+
+      const enabledMeals = [];
+      if (br.enabled) enabledMeals.push(br);
+      if (lu.enabled) enabledMeals.push(lu);
+      if (sn.enabled) enabledMeals.push(sn);
+      if (di.enabled) enabledMeals.push(di);
+
+      const fullDayOff = enabledMeals.length > 0 && enabledMeals.every(m => m.isOff);
+
+      const finalPortions = {
+        date: portionCounts.date,
+        totalStaying: portionCounts.totalStaying
+      };
+      if (br.enabled) finalPortions.breakfast = portionCounts.breakfast;
+      if (lu.enabled) finalPortions.lunch = portionCounts.lunch;
+      if (sn.enabled) finalPortions.snacks = portionCounts.snacks;
+      if (di.enabled) finalPortions.dinner = portionCounts.dinner;
+
+      const scheduleObj = {
         _id: o._id,
         pgBuilding: o.pgBuilding,
         date: dateStr, // Local IST Date String
         dayOfWeek: o.dayOfWeek,
-        breakfast: getMealInfo("breakfast", o.breakfast),
-        lunch: getMealInfo("lunch", o.lunch),
-        snacks: getMealInfo("snacks", o.snacks),
-        dinner: getMealInfo("dinner", o.dinner),
+        fullDayOff,
         isOverride: o.isOverride,
-        foodPortions: portionCounts
-      });
+        foodPortions: finalPortions
+      };
+      if (br.enabled) scheduleObj.breakfast = br;
+      if (lu.enabled) scheduleObj.lunch = lu;
+      if (sn.enabled) scheduleObj.snacks = sn;
+      if (di.enabled) scheduleObj.dinner = di;
+
+      schedules.push(scheduleObj);
     } else {
       const dayMenu = templateMap[dayOfWeekStr] || {};
-      schedules.push({
+      const br = getMealInfo("breakfast", dayMenu["Breakfast"]);
+      const lu = getMealInfo("lunch", dayMenu["Lunch"]);
+      const sn = getMealInfo("snacks", dayMenu["Snacks"]);
+      const di = getMealInfo("dinner", dayMenu["Dinner"]);
+
+      const enabledMeals = [];
+      if (br.enabled) enabledMeals.push(br);
+      if (lu.enabled) enabledMeals.push(lu);
+      if (sn.enabled) enabledMeals.push(sn);
+      if (di.enabled) enabledMeals.push(di);
+
+      const fullDayOff = enabledMeals.length > 0 && enabledMeals.every(m => m.isOff);
+
+      const finalPortions = {
+        date: portionCounts.date,
+        totalStaying: portionCounts.totalStaying
+      };
+      if (br.enabled) finalPortions.breakfast = portionCounts.breakfast;
+      if (lu.enabled) finalPortions.lunch = portionCounts.lunch;
+      if (sn.enabled) finalPortions.snacks = portionCounts.snacks;
+      if (di.enabled) finalPortions.dinner = portionCounts.dinner;
+
+      const scheduleObj = {
         _id: null,
         pgBuilding: buildingId,
         date: dateStr, // Local IST Date String
         dayOfWeek: dayOfWeekStr,
-        breakfast: getMealInfo("breakfast", dayMenu["Breakfast"]),
-        lunch: getMealInfo("lunch", dayMenu["Lunch"]),
-        snacks: getMealInfo("snacks", dayMenu["Snacks"]),
-        dinner: getMealInfo("dinner", dayMenu["Dinner"]),
+        fullDayOff,
         isOverride: false,
-        foodPortions: portionCounts
-      });
+        foodPortions: finalPortions
+      };
+      if (br.enabled) scheduleObj.breakfast = br;
+      if (lu.enabled) scheduleObj.lunch = lu;
+      if (sn.enabled) scheduleObj.snacks = sn;
+      if (di.enabled) scheduleObj.dinner = di;
+
+      schedules.push(scheduleObj);
     }
     currentDay.add(1, "day");
   }
@@ -388,6 +442,7 @@ const getMenuSchedule = async ({ buildingId, startDate, endDate, date, day, meal
       dayOfWeek: s.dayOfWeek,
       mealType: mealType.charAt(0).toUpperCase() + mealType.slice(1).toLowerCase(),
       menuItem: s[normalizedMeal].menuItem,
+      isOff: s[normalizedMeal].isOff,
       enabled: s[normalizedMeal].enabled,
       startTime: s[normalizedMeal].startTime,
       endTime: s[normalizedMeal].endTime,
@@ -519,7 +574,7 @@ const patchMenuTemplate = async ({ buildingId, body, user, userType }) => {
 
   return {
     ...template.toObject(),
-    mealConfig: building.mealConfig
+    mealConfig: cleanMealConfig(building.mealConfig)
   };
 };
 

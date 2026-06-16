@@ -1,6 +1,6 @@
 import pgRepository from "../repository/pg.repository.js";
 import { generateReceiptNumber } from "../../utils/receiptGenerator.js";
-import { calculateRentPeriod, calculateProRatedRent, getDaysCountInclusive } from "../utils/pgHelper.js";
+import { calculateRentPeriod, calculateProRatedRent, getDaysCountInclusive, cleanMealConfig } from "../utils/pgHelper.js";
 import mongoose from "mongoose";
 import moment from "moment-timezone";
 import PgLeaveRequest from "../model/PgLeaveRequest.model.js";
@@ -1179,7 +1179,7 @@ const getAssignedDetails = async (checkInId, user, userType) => {
     rules: checkIn.pgBuilding.rules || [],
     pgImages: checkIn.pgBuilding.pgImages || [],
     caretaker: checkIn.pgBuilding.caretaker,
-    mealConfig: checkIn.pgBuilding.mealConfig,
+    mealConfig: cleanMealConfig(checkIn.pgBuilding.mealConfig),
     cleaningConfig: checkIn.pgBuilding.cleaningConfig,
     isActive: checkIn.pgBuilding.isActive
   } : null;

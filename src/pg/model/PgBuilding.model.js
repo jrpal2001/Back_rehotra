@@ -74,8 +74,32 @@ const pgBuildingSchema = new Schema({
   isActive: { type: Boolean, default: true }
 }, { 
   timestamps: true,
-  toJSON: { virtuals: true },
-  toObject: { virtuals: true }
+  toJSON: { 
+    virtuals: true,
+    transform: (doc, ret) => {
+      if (ret.mealConfig) {
+        for (const key of ["breakfast", "lunch", "snacks", "dinner"]) {
+          if (ret.mealConfig[key] && ret.mealConfig[key].enabled === false) {
+            delete ret.mealConfig[key];
+          }
+        }
+      }
+      return ret;
+    }
+  },
+  toObject: { 
+    virtuals: true,
+    transform: (doc, ret) => {
+      if (ret.mealConfig) {
+        for (const key of ["breakfast", "lunch", "snacks", "dinner"]) {
+          if (ret.mealConfig[key] && ret.mealConfig[key].enabled === false) {
+            delete ret.mealConfig[key];
+          }
+        }
+      }
+      return ret;
+    }
+  }
 });
 
 pgBuildingSchema.index({ buildingLocation: "2dsphere" });

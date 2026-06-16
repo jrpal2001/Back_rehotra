@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import PgBuilding from "../model/PgBuilding.model.js";
+import { cleanMealConfig } from "../utils/pgHelper.js";
 import PgRoom from "../model/PgRoom.model.js";
 import PgBed from "../model/PgBed.model.js";
 
@@ -343,7 +344,13 @@ const fetchOnlineBuildings = async (excludeUser = null, includeUser = null, incl
     }
   ];
 
-  return PgBuilding.aggregate(pipeline);
+  const results = await PgBuilding.aggregate(pipeline);
+  return results.map(b => {
+    if (b.mealConfig) {
+      b.mealConfig = cleanMealConfig(b.mealConfig);
+    }
+    return b;
+  });
 };
 
 /**

@@ -11,6 +11,7 @@ import { ApiResponse } from "../../utils/ApiResponse.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import moment from "moment-timezone";
 import mongoose from "mongoose";
+import { cleanMealConfig } from "../utils/pgHelper.js";
 import PgExpense from "../model/PgExpense.model.js";
 import PgPayment from "../model/PgPayment.model.js";
 
@@ -336,7 +337,7 @@ export const createOrUpdateMenuTemplate = asyncHandler(async (req, res) => {
       building.mealConfig = req.body.mealConfig;
       await pgRepository.saveDoc(building);
     }
-    mealConfig = building.mealConfig;
+    mealConfig = cleanMealConfig(building.mealConfig);
   }
 
   const responseData = {
@@ -353,7 +354,7 @@ export const getMenuTemplate = asyncHandler(async (req, res) => {
   const building = await pgRepository.findBuildingById(buildingId);
 
   const responseData = template ? template.toObject() : { pgBuilding: buildingId, menuItems: [] };
-  responseData.mealConfig = building ? building.mealConfig : null;
+  responseData.mealConfig = building ? cleanMealConfig(building.mealConfig) : null;
 
   return res.status(200).json(ApiResponse.success(responseData, "Menu template retrieved successfully."));
 });

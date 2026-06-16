@@ -313,15 +313,13 @@ const findAttendanceById = async (id) => {
 };
 
 const findAttendanceByTenantAndDate = async (tenantId, date) => {
-  // Normalize date to start of day in UTC/IST for exact matching
-  const startOfDay = new Date(date);
-  startOfDay.setUTCHours(0, 0, 0, 0);
+  // Normalize date to start of day in IST for exact matching
+  const startOfDay = moment(date).tz("Asia/Kolkata").startOf("day").toDate();
   return PgAttendance.findOne({ tenant: tenantId, date: startOfDay });
 };
 
 const findAttendanceByBuildingAndDate = async (buildingId, date) => {
-  const startOfDay = new Date(date);
-  startOfDay.setUTCHours(0, 0, 0, 0);
+  const startOfDay = moment(date).tz("Asia/Kolkata").startOf("day").toDate();
   return PgAttendance.find({ pgBuilding: buildingId, date: startOfDay }).populate("tenant", "_id fullName phone");
 };
 
@@ -381,8 +379,7 @@ const createMenuTemplate = async (data) => {
 // 🗓️ PG Menu Schedule Repositories
 // ==========================================
 const findMenuScheduleByBuildingAndDate = async (buildingId, date) => {
-  const startOfDay = new Date(date);
-  startOfDay.setUTCHours(0, 0, 0, 0);
+  const startOfDay = moment(date).tz("Asia/Kolkata").startOf("day").toDate();
   return PgMenuSchedule.findOne({ pgBuilding: buildingId, date: startOfDay });
 };
 

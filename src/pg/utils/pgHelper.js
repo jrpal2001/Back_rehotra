@@ -73,8 +73,20 @@ export const getDaysCountInclusive = (start, end) => {
   return endDate.diff(startDate, "days") + 1;
 };
 
+export const cleanMealConfig = (mealConfig) => {
+  if (!mealConfig) return null;
+  const config = mealConfig.toObject ? mealConfig.toObject() : JSON.parse(JSON.stringify(mealConfig));
+  for (const key of ["breakfast", "lunch", "snacks", "dinner"]) {
+    if (config[key] && config[key].enabled === false) {
+      delete config[key];
+    }
+  }
+  return config;
+};
+
 export default {
   calculateRentPeriod,
   calculateProRatedRent,
-  getDaysCountInclusive
+  getDaysCountInclusive,
+  cleanMealConfig
 };
