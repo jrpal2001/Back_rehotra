@@ -149,17 +149,50 @@ const calculateOccupancyByBHK = (flats) => {
 const adminDashboard = asyncHandler(async (req, res) => {
   try {
     // TOTAL COUNTS
-    const [totalOwners, totalManagers, totalTenants, buildings, flats] =
-      await Promise.all([
-        User.countDocuments({ role: "Owner" }),
-        User.countDocuments({ role: "Manager" }),
-        User.countDocuments({ role: "Tenant" }),
-        Building.find().lean(),
-        Flat.find().lean()  // Use lean() for plain JS objects
-      ]);
+    const [
+      totalOwners,
+      totalManagers,
+      totalTenants,
+      buildings,
+      flats,
+      pgBuildings,
+      pgRooms,
+      pgBeds
+    ] = await Promise.all([
+      User.countDocuments({ role: "Owner" }),
+      User.countDocuments({ role: "Manager" }),
+      User.countDocuments({ role: "Tenant" }),
+      Building.find().lean(),
+      Flat.find().lean(),
+      PgBuilding.find().lean(),
+      PgRoom.find().lean(),
+      PgBed.find().lean()
+    ]);
 
     const totalBuildings = buildings.length;
     const totalFlats = flats.length;
+    const totalPgBuildings = pgBuildings.length;
+    const totalPgRooms = pgRooms.length;
+    const totalPgBeds = pgBeds.length;
+
+    // PG Bed status breakdown
+    const totalOccupiedPgBeds = pgBeds.filter(b => b.status === "Occupied").length;
+    const totalVacantPgBeds = totalPgBeds - totalOccupiedPgBeds;
+    // Rent vs Lease Flat breakdown
+    const rentFlats = flats.filter(f => f.usageType === "Rent");
+    const leaseFlats = flats.filter(f => f.usageType === "Lease");
+    const totalRentFlats = rentFlats.length;
+    const totalOccupiedRentFlats = rentFlats.filter(f => !f.isAvailable || f.tenant !== null).length;
+    const totalVacantRentFlats = totalRentFlats - totalOccupiedRentFlats;
+    const totalLeaseFlats = leaseFlats.length;
+    const totalOccupiedLeaseFlats = leaseFlats.filter(f => !f.isAvailable || f.tenant !== null).length;
+    const totalVacantLeaseFlats = totalLeaseFlats - totalOccupiedLeaseFlats;
+    // Count buildings having Rent vs Lease flats
+    const rentBuildingIds = new Set(rentFlats.map(f => f.building.toString()));
+    const totalRentBuildings = rentBuildingIds.size;
+    const leaseBuildingIds = new Set(leaseFlats.map(f => f.building.toString()));
+    const totalLeaseBuildings = leaseBuildingIds.size;
+
 
     // DEBUG: Log flat types distribution
     const flatTypeDistribution = {};
@@ -201,13 +234,47 @@ const adminDashboard = asyncHandler(async (req, res) => {
             totalOwners,
             totalManagers,
             totalTenants,
-            totalBuildings,
+            totalBuildings: totalBuildings + totalPgBuildings,
             totalFlats,
+            totalPgBuildings,
+            totalPgRooms,
+            totalPgBeds,
+            pg: {
+              buildings: totalPgBuildings,
+              rooms: totalPgRooms,
+              beds: totalPgBeds,
+              occupiedBeds: totalOccupiedPgBeds,
+              vacantBeds: totalVacantPgBeds,
+            },
+            rent: {
+              buildings: totalRentBuildings,
+              flats: totalRentFlats,
+              occupiedFlats: totalOccupiedRentFlats,
+              vacantFlats: totalVacantRentFlats,
+            },
+            lease: {
+              buildings: totalLeaseBuildings,
+              flats: totalLeaseFlats,
+              occupiedFlats: totalOccupiedLeaseFlats,
+              vacantFlats: totalVacantLeaseFlats,
+            }
           },
 
           overallOccupancy: {
             occupiedPercent,
             vacantPercent,
+            pg: {
+              occupiedPercent: totalPgBeds === 0 ? "0.0" : ((totalOccupiedPgBeds / totalPgBeds) * 100).toFixed(1),
+              vacantPercent: totalPgBeds === 0 ? "0.0" : ((totalVacantPgBeds / totalPgBeds) * 100).toFixed(1),
+            },
+            rent: {
+              occupiedPercent: totalRentFlats === 0 ? "0.0" : ((totalOccupiedRentFlats / totalRentFlats) * 100).toFixed(1),
+              vacantPercent: totalRentFlats === 0 ? "0.0" : ((totalVacantRentFlats / totalRentFlats) * 100).toFixed(1),
+            },
+            lease: {
+              occupiedPercent: totalLeaseFlats === 0 ? "0.0" : ((totalOccupiedLeaseFlats / totalLeaseFlats) * 100).toFixed(1),
+              vacantPercent: totalLeaseFlats === 0 ? "0.0" : ((totalVacantLeaseFlats / totalLeaseFlats) * 100).toFixed(1),
+            }            
           },
 
           occupancyByBHK,
@@ -1712,12 +1779,12 @@ const getOwnerBuildings = asyncHandler(async (req, res) => {
         buildingId: building._id,
         name: `${building.buildingName} (${type})`,
         address: `${building.buildingAddress}, ${building.buildingCity}, ${building.buildingState} - ${building.buildingPinCode}`,
+        image: building.buildingImage?.[0] || building.buildingImage || "",
         totalUnits,
         occupiedUnits,
         emptyUnits,
         occupiedPercent,
         emptyPercent,
-        image: building.buildingImage?.[0] || building.buildingImage || "",
         type
       };
     });
@@ -1794,91 +1861,172 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
     }
 
     // 1️⃣ Fetch Owner
-    const owner = await Owner.findById(ownerId).lean();
+    const owner = await Owner.findById(ownerId)
+      .select(
+        "fullName email phone profilePhoto dateOfBirth rehotraID gender religion address createdAt occupation education"
+      )
+      .lean();
     if (!owner) {
       return res.status(404).json(ApiResponse.error("Owner not found"));
     }
 
+    const type = (req.query.type || "rent").toLowerCase();
+
+    let totalAssignedBuildings = 0;
+    
+    // For Rent/Lease
+    let totalFlats = 0;
+    let totalOccupiedFlats = 0;
+    let totalEmptyFlats = 0;
+    let totalTenants = 0;
+
+    // For PG
+    let totalRooms = 0;
+    let totalOccupiedRooms = 0;
+    let totalEmptyRooms = 0;
+    let totalBeds = 0;
+    let totalOccupiedBeds = 0;
+    let totalEmptyBeds = 0;
+
+    // Financial calculations
+    const nowIST = moment().tz("Asia/Kolkata");
+    const monthName = nowIST.format("MMMM"); // e.g. "June"
+    const monthShort = nowIST.format("MMM"); // e.g. "Jun"
+    const yearInt = nowIST.year();
+
+    let totalAmount = 0;
+    let amountReceived = 0;
+    let amountBalance = 0;
+
+    if (type === "pg") {
+      const pgBuildings = await PgBuilding.find({ owner: ownerId }).select("_id");
+      const pgBuildingIds = pgBuildings.map(b => b._id);
+      totalAssignedBuildings = pgBuildingIds.length;
+
+       if (totalAssignedBuildings > 0) {
+        const rooms = await PgRoom.find({ pgBuilding: { $in: pgBuildingIds } }).select("_id");
+        totalRooms = rooms.length;
+
+        const beds = await PgBed.find({ pgBuilding: { $in: pgBuildingIds } }).select("pgRoom status");
+        totalBeds = beds.length;
+        totalOccupiedBeds = beds.filter(b => b.status === "Occupied").length;
+        totalEmptyBeds = totalBeds - totalOccupiedBeds;
+        totalTenants = totalOccupiedBeds;
+
+        const occupiedRoomIds = new Set(
+          beds.filter(b => b.status === "Occupied").map(b => b.pgRoom.toString())
+        );
+        totalOccupiedRooms = occupiedRoomIds.size;
+        totalEmptyRooms = totalRooms - totalOccupiedRooms;
+
+        // PG Financial Breakdown
+        const pgBills = await PgBill.find({
+          pgBuilding: { $in: pgBuildingIds },
+          month: monthName,
+          year: yearInt
+        });
+        for (const bill of pgBills) {
+          totalAmount += bill.totalPayable || 0;
+          amountReceived += bill.totalPaid || 0;
+          const rem = (bill.totalPayable || 0) - (bill.totalPaid || 0);
+          amountBalance += rem > 0 ? rem : 0;
+        }
+      }
+    } else {
+      // Assigned Buildings (Rent/Lease)
+      const assignedBuildings = await Building.find({ owner: ownerId })
+        .select("buildingName address");
+      totalAssignedBuildings = assignedBuildings.length;
+      const buildingIds = assignedBuildings.map(b => b._id);
+
+      // Assigned Flats
+      const flats = await Flat.find({ building: { $in: buildingIds } });
+      totalFlats = flats.length;
+      const occupiedFlats = flats.filter(f => !f.isAvailable || f.tenant !== null).length;
+      const emptyFlats = flats.filter(f => f.isAvailable && f.tenant === null).length;
+      totalOccupiedFlats = occupiedFlats;
+      totalEmptyFlats = emptyFlats;
+      totalTenants = flats.filter(f => f.tenant !== null).length;
+
+      if (type === "lease") {
+        // Lease Financial Breakdown
+        const activeLeases = await LeaseAgreement.find({
+          owner: ownerId,
+          status: { $in: ["Active", "Pending Acceptance"] }
+        }).select("_id");
+        const leaseIds = activeLeases.map(l => l._id);
+        if (leaseIds.length > 0) {
+          const payments = await MaintenancePayment.find({
+            leaseAgreement: { $in: leaseIds },
+            month: monthShort,
+            year: yearInt
+          });
+          for (const payment of payments) {
+            totalAmount += payment.totalPayable || 0;
+            amountReceived += payment.totalPaid || 0;
+            amountBalance += payment.remainingBalance || 0;
+          }
+        }
+      } else {
+        // Rent Financial Breakdown
+        const rents = await Rent.find({
+          owner: ownerId,
+          month: monthName,
+          year: yearInt,
+          status: "Active"
+        });
+        for (const rent of rents) {
+          totalAmount += rent.totalPayable || 0;
+          amountReceived += rent.totalPaid || 0;
+          amountBalance += rent.remainingBalance || 0;
+        }
+      }
+    }
     // Helper: Convert null → ""
     const safe = (v) => (v ? v : "");
-
-    // 2️⃣ Fetch buildings
-    const buildings = await Building.find({ owner: ownerId }).lean();
-    const totalBuildings = buildings.length;
-
-    // 3️⃣ Fetch flats from buildings
-    const buildingIds = buildings.map((b) => b._id);
-    const flats = await Flat.find({ building: { $in: buildingIds } }).lean();
-
-    const totalFlats = flats.length;
-    const totalOccupied = flats.filter((f) => !f.isAvailable).length;
-    const totalEmpty = totalFlats - totalOccupied;
-
-    // 4️⃣ Managers count
-    const totalManagers = buildings.filter((b) => b.manager != null).length;
-
-    // 5️⃣ Tenants count
-    const totalTenants = await Tenant.countDocuments({
-      building: { $in: buildingIds },
-    });
-
-    // 6️⃣ Rent Analytics: Current Month
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-
-    const rentData = await rentModel.find({
-      building: { $in: buildingIds },
-      createdAt: { $gte: startOfMonth, $lte: endOfMonth },
-    });
-
-    const currentMonthTotalRent = rentData.reduce(
-      (sum, r) => sum + (r.totalRentAmount || 0),
-      0
-    );
-
-    const currentMonthRentReceived = rentData.reduce(
-      (sum, r) => sum + (r.amountPaid || 0),
-      0
-    );
-
-    const currentMonthRentBalance =
-      currentMonthTotalRent - currentMonthRentReceived;
-
-    // 7️⃣ FINAL RESPONSE
     return res.status(200).json(
       ApiResponse.success(
         {
-          ownerProfile: {
-            name: safe(owner.fullName),
+          profile: {
+            fullName: safe(owner.fullName),
+            rehotraID: safe(owner.rehotraID),
             email: safe(owner.email),
             phone: safe(owner.phone),
-            dob: owner.dateOfBirth ? owner.dateOfBirth : "",
+            profilePhoto: safe(owner.profilePhoto),
             gender: safe(owner.gender),
+            dob: owner.dateOfBirth ? owner.dateOfBirth : "",
             religion: safe(owner.religion),
+            address: safe(owner.address),
             profession: safe(owner.occupation),
             education: safe(owner.education),
-            address: safe(owner.address),
-
-            // ⭐ FIXED → use profilePhoto
-            profilePhoto: safe(owner.profilePhoto),
-
             dateJoined: safe(owner.createdAt),
           },
 
-          buildingAnalytics: {
-            totalBuildings,
-            totalFlats,
-            totalOccupied,
-            totalEmpty,
-            totalManagers,
-            totalTenants,
-          },
+          analytics: type === "pg"
+            ? {
+              totalAssignedBuildings,
+              totalRooms,
+              totalOccupiedRooms,
+              totalEmptyRooms,
+              totalBeds,
+              totalOccupiedBeds,
+              totalEmptyBeds,
+              totalTenants,
+            }
+            : {
+              totalAssignedBuildings,
+              totalFlats,
+              totalOccupiedFlats,
+              totalEmptyFlats,
+              occupiedFlats: totalOccupiedFlats,
+              emptyFlats: totalEmptyFlats,
+              totalTenants,
+            },
 
-          rentAnalytics: {
-            currentMonthTotalRent,
-            currentMonthRentReceived,
-            currentMonthRentBalance,
+          amountBreakdown: {
+            totalAmount,
+            amountReceived,
+            amountBalance,
           },
         },
         "Owner profile fetched successfully"
@@ -1888,7 +2036,7 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
     console.error("❌ Owner Profile Error:", error);
     return res
       .status(500)
-      .json(ApiResponse.error("Server error", error.message));
+      .json(ApiResponse.error("Failed to fetch owner profile", error.message));
   }
 });
 
@@ -1900,9 +2048,192 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Building ID is required"));
     }
 
-    // Fetch building
+    const floorPage = parseInt(req.query.floorPage) || 1;
+    const floorLimit = parseInt(req.query.floorLimit) || 10;
+    const unitPage = parseInt(req.query.unitPage || req.query.flatPage || req.query.roomPage) || 1;
+    const unitLimit = parseInt(req.query.unitLimit || req.query.flatLimit || req.query.roomLimit) || 10;
+    // SAFE helpers (no undefined ever)
+    const safeArr = (v) => (Array.isArray(v) ? v : []);
+    const safeStr = (v) => (v ? v : "");
+    const getFloorLabel = (num) => {
+      if (num === -1) return "Basement";
+      if (num === 0) return "Ground Floor";
+      const suffix =
+        num % 10 === 1 && num !== 11
+          ? "st"
+          : num % 10 === 2 && num !== 12
+            ? "nd"
+            : num % 10 === 3 && num !== 13
+              ? "rd"
+              : "th";
+      return `${num}${suffix} Floor`;
+    };
+    // 1️⃣ Try fetching PG building first
+    const pgBuilding = await PgBuilding.findById(buildingId)
+      .populate("owner", "fullName phone email rehotraID profilePhoto address")
+      .populate("manager", "fullName phone email rehotraID profilePhoto address")
+      .lean();
+    if (pgBuilding) {
+      // Fetch rooms and beds
+      const rooms = await PgRoom.find({ pgBuilding: buildingId }).lean();
+      const beds = await PgBed.find({ pgBuilding: buildingId })
+        .populate("currentTenant", "fullName phone email")
+        .lean();
+      // Group rooms by floorNo
+      const roomsByFloor = {};
+      rooms.forEach((room) => {
+        const floorNo = room.floorNo !== undefined && room.floorNo !== null ? room.floorNo : 0;
+        if (!roomsByFloor[floorNo]) {
+          roomsByFloor[floorNo] = [];
+        }
+        roomsByFloor[floorNo].push(room);
+      });
+      // Sort floor numbers numerically ascending
+      const sortedFloorNos = Object.keys(roomsByFloor)
+        .map(Number)
+        .sort((a, b) => a - b);
+      const totalFloors = sortedFloorNos.length;
+      const floorSkip = (floorPage - 1) * floorLimit;
+      const paginatedFloorNos = sortedFloorNos.slice(floorSkip, floorSkip + floorLimit);
+      const floors = {};
+      const floorUnitsCount = {};
+      paginatedFloorNos.forEach((floorNo) => {
+        const floorLabel = getFloorLabel(floorNo);
+        const floorRooms = roomsByFloor[floorNo] || [];
+        // Sort rooms naturally by roomNumber
+        floorRooms.sort((a, b) => {
+          const aNum = a.roomNumber || "";
+          const bNum = b.roomNumber || "";
+          return aNum.localeCompare(bNum, undefined, { numeric: true, sensitivity: 'base' });
+        });
+        floorUnitsCount[floorLabel] = floorRooms.length;
+        // Paginate units
+        const unitSkip = (unitPage - 1) * unitLimit;
+        const paginatedRooms = floorRooms.slice(unitSkip, unitSkip + unitLimit);
+        floors[floorLabel] = [];
+        paginatedRooms.forEach((room) => {
+          const roomBeds = beds.filter(
+            (b) => b.pgRoom && b.pgRoom.toString() === room._id.toString()
+          );
+          const totalBeds = roomBeds.length;
+          const occupiedBeds = roomBeds.filter((b) => b.status === "Occupied").length;
+          const emptyBeds = totalBeds - occupiedBeds;
+          const roomStatus = occupiedBeds > 0 ? "Active" : "Empty";
+          const firstOccupiedBed = roomBeds.find((b) => b.status === "Occupied" && b.currentTenant);
+          floors[floorLabel].push({
+            roomId: room._id,
+            roomNumber: room.roomNumber,
+            status: roomStatus,
+            sharingCapacity: room.sharingCapacity,
+            roomType: room.roomType,
+            bathroomType: room.bathroomType,
+            baseRentPerBed: room.baseRentPerBed,
+            securityDepositPerBed: room.securityDepositPerBed,
+            tenantName: firstOccupiedBed ? firstOccupiedBed.currentTenant.fullName : "",
+            tenantPhone: firstOccupiedBed ? firstOccupiedBed.currentTenant.phone : "",
+            tenantEmail: firstOccupiedBed ? firstOccupiedBed.currentTenant.email : "",
+            leaseEndDate: "",
+            previousTenant: "",
+            beds: roomBeds.map((b) => ({
+              bedId: b._id,
+              bedCode: b.bedCode,
+              status: b.status,
+              tenantName: b.currentTenant ? b.currentTenant.fullName : "",
+              tenantPhone: b.currentTenant ? b.currentTenant.phone : "",
+              tenantEmail: b.currentTenant ? b.currentTenant.email : "",
+            })),
+            totalBeds,
+            occupiedBeds,
+            emptyBeds,
+          });
+        });
+      });
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            // getBuildingDetailsForManagerAdmin style
+            building: {
+              name: safeStr(pgBuilding.name),
+              address: safeStr(pgBuilding.buildingAddress),
+              image: safeStr(pgBuilding.pgImages?.[0] || pgBuilding.buildingLocationImage),
+              amenities: safeArr(pgBuilding.commonAmenities?.map(a => a.name)),
+              parking: [],
+              security: safeArr(pgBuilding.rules),
+              waterSupply: "",
+              electricityBackup: "",
+              genderType: safeStr(pgBuilding.genderType),
+              foodAllowType: safeStr(pgBuilding.foodAllowType),
+              caretaker: pgBuilding.caretaker || null,
+              type: "PG"
+            },
+            owner: pgBuilding.owner
+              ? {
+                ownerName: safeStr(pgBuilding.owner.fullName),
+                ownerRehotraID: safeStr(pgBuilding.owner.rehotraID),
+                ownerPhone: safeStr(pgBuilding.owner.phone),
+                ownerEmail: safeStr(pgBuilding.owner.email),
+                ownerProfilePhoto: safeStr(pgBuilding.owner.profilePhoto),
+                ownerAddress: safeStr(pgBuilding.owner.address),
+              }
+              : {
+                ownerName: "",
+                ownerRehotraID: "",
+                ownerPhone: "",
+                ownerEmail: "",
+                ownerProfilePhoto: "",
+                ownerAddress: "",
+              },
+            floors,
+            pagination: {
+              floors: {
+                page: floorPage,
+                limit: floorLimit,
+                total: totalFloors,
+                totalPages: Math.ceil(totalFloors / floorLimit),
+              },
+              units: {
+                page: unitPage,
+                limit: unitLimit,
+                floorUnitsCount,
+              }
+            },
+            // Original getBuildingDetailsForAdmin style (Backward compatibility)
+            buildingInfo: {
+              buildingName: pgBuilding.name,
+              buildingImage: pgBuilding.pgImages,
+              address: pgBuilding.buildingAddress,
+              city: pgBuilding.buildingCity,
+              state: pgBuilding.buildingState,
+              pinCode: pgBuilding.buildingPinCode,
+            },
+            amenities: pgBuilding.commonAmenities?.map(a => a.name) || [],
+            ownerInfo: pgBuilding.owner
+              ? {
+                name: pgBuilding.owner.fullName,
+                phone: pgBuilding.owner.phone,
+                email: pgBuilding.owner.email,
+                profileImage: pgBuilding.owner.profilePhoto,
+                address: pgBuilding.owner.address,
+              }
+              : null,
+            managerInfo: pgBuilding.manager
+              ? {
+                name: pgBuilding.manager.fullName,
+                phone: pgBuilding.manager.phone,
+                email: pgBuilding.manager.email,
+                profilePhoto: pgBuilding.manager.profilePhoto,
+                address: pgBuilding.manager.address,
+                rehotraID: pgBuilding.manager.rehotraID,
+              }
+              : null,
+          },
+          "Building details fetched successfully"
+        )
+      );
+    }
+    // 2️⃣ Fetch regular building
     const building = await Building.findById(buildingId)
-      .populate("owner", "fullName phone email profileImage address")
+      .populate("owner", "fullName phone email profilePhoto profileImage address rehotraID")
       .populate("managers", "fullName phone email profilePhoto address rehotraID")
       .lean();
 
@@ -1910,57 +2241,100 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
-    // Fetch flats with previous tenants + current tenant
+     // Fetch flats (all flats for admin)
     const flats = await Flat.find({ building: buildingId })
-      .populate({
-        path: "tenant",
-        select: "fullName phone leaseEndDate",
-      })
-      .populate({
-        path: "previousTenants.tenant",
-        select: "fullName phone",
-      })
+      .populate("tenant", "fullName phone email leaseEndDate")
       .lean();
+      // Determine building type (Rent, Lease, or Rent/Lease)
+    const usageTypes = flats.map(f => f.usageType).filter(Boolean);
+    const uniqueUsageTypes = [...new Set(usageTypes)];
+    let type = "Rent/Lease";
+    if (uniqueUsageTypes.length > 0) {
+      if (uniqueUsageTypes.includes("Rent") && uniqueUsageTypes.includes("Lease")) {
+        type = "Rent/Lease";
+      } else if (uniqueUsageTypes.includes("Rent")) {
+        type = "Rent";
+      } else if (uniqueUsageTypes.includes("Lease")) {
+        type = "Lease";
+      }
+    }
 
     // Group flats by floor
-    const floors = {};
-
+    const flatsByFloor = {};
     flats.forEach((flat) => {
-      const floorLabel = flat.floorLabel;
-
-      if (!floors[floorLabel]) floors[floorLabel] = [];
-
-      // 🔥 Occupied Flat
-      if (!flat.isAvailable && flat.tenant) {
-        floors[floorLabel].push({
-          flatNo: flat.flatNumber,
-          status: "Active",
-          tenantName: flat.tenant.fullName,
-          tenantPhone: flat.tenant.phone,
-          leaseEndDate: flat.tenant.leaseEndDate || "N/A",
-        });
+      const floorNo = flat.floorNumber !== undefined && flat.floorNumber !== null ? flat.floorNumber : 0;
+      if (!flatsByFloor[floorNo]) {
+        flatsByFloor[floorNo] = [];
       }
+      flatsByFloor[floorNo].push(flat);
+    });
+    // Sort floor numbers numerically ascending
+    const sortedFloorNos = Object.keys(flatsByFloor)
+      .map(Number)
+      .sort((a, b) => a - b);
+    const totalFloors = sortedFloorNos.length;
+    const floorSkip = (floorPage - 1) * floorLimit;
+    const paginatedFloorNos = sortedFloorNos.slice(floorSkip, floorSkip + floorLimit);    
+    const floors = {};
+    const floorUnitsCount = {};
 
-      // 🔥 Empty Flat — show previous tenant
-      else {
-        let lastTenant = null;
+    paginatedFloorNos.forEach((floorNo) => {
+      const floorFlats = flatsByFloor[floorNo] || [];
 
-        if (flat.previousTenants?.length > 0) {
-          lastTenant = flat.previousTenants[flat.previousTenants.length - 1];
+      // Sort flats naturally by flatNumber
+      floorFlats.sort((a, b) => {
+        const aNum = a.flatNumber || "";
+        const bNum = b.flatNumber || "";
+        return aNum.localeCompare(bNum, undefined, { numeric: true, sensitivity: 'base' });
+      });
+
+      // Derive floorLabel
+      const firstFlat = floorFlats[0];
+      const floorLabel = firstFlat?.floorLabel || getFloorLabel(floorNo);
+
+      floorUnitsCount[floorLabel] = floorFlats.length;
+
+      // Paginate units
+      const unitSkip = (unitPage - 1) * unitLimit;
+      const paginatedFlats = floorFlats.slice(unitSkip, unitSkip + unitLimit);
+
+      floors[floorLabel] = [];
+      paginatedFlats.forEach((flat) => {
+        if (flat.isAvailable && flat.tenant === null) {
+          let lastTenant = null;
+          if (flat.previousTenants?.length > 0) {
+            lastTenant = flat.previousTenants[flat.previousTenants.length - 1];
+          }
+          floors[floorLabel].push({
+            flatId: flat._id,
+            flatNo: flat.flatNumber,
+            flatNumber: flat.flatNumber,
+            status: "Empty",
+            usageType: flat.usageType || "Rent",
+            tenantName: lastTenant?.tenant?.fullName || lastTenant?.tenantName || "N/A",
+            tenantPhone: lastTenant?.tenant?.phone || lastTenant?.tenantPhone || "N/A",
+            tenantEmail: lastTenant?.tenant?.email || "N/A",
+            leaseEndDate: lastTenant?.moveOutDate || lastTenant?.leaseEndDate || "N/A",
+            previousTenant: lastTenant?.tenant || "",
+          });
+        } else {
+          floors[floorLabel].push({
+            flatId: flat._id,
+            flatNo: flat.flatNumber,
+            flatNumber: flat.flatNumber,
+            status: "Active",
+            usageType: flat.usageType || "Rent",
+            tenantName: flat.tenant ? flat.tenant.fullName : "N/A",
+            tenantPhone: flat.tenant ? flat.tenant.phone : "N/A",
+            tenantEmail: flat.tenant ? flat.tenant.email : "N/A",
+            leaseEndDate: flat.tenant ? (flat.tenant.leaseEndDate || "N/A") : "N/A",
+            previousTenant: "",
+          });
         }
-
-        floors[floorLabel].push({
-          flatNo: flat.flatNumber,
-          status: "Empty",
-          tenantName: lastTenant?.tenant?.fullName || "N/A",
-          tenantPhone: lastTenant?.tenant?.phone || "N/A",
-          leaseEndDate: lastTenant?.moveOutDate || lastTenant?.leaseEndDate || "N/A",
-        });
-      }
+      });
     });
 
-    // Extract amenities
-    const amenities = building.amenities
+    const originalAmenities = building.amenities
       ? Object.entries(building.amenities)
         .filter(([key, value]) => value === true)
         .map(([key]) => key)
@@ -1969,6 +2343,50 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
     return res.status(200).json(
       ApiResponse.success(
         {
+          // getBuildingDetailsForManagerAdmin style
+          building: {
+            name: safeStr(building.buildingName),
+            address: safeStr(building.buildingAddress),
+            image: safeStr(building.buildingImage?.[0] || building.buildingImage || ""),
+            amenities: originalAmenities,
+            parking: building.parkingFacilities || [],
+            security: building.securityFeatures || [],
+            waterSupply: safeStr(building.waterSupply),
+            electricityBackup: safeStr(building.electricityBackup),
+            type: type
+          },
+          owner: building.owner
+            ? {
+              ownerName: safeStr(building.owner.fullName),
+              ownerRehotraID: safeStr(building.owner.rehotraID),
+              ownerPhone: safeStr(building.owner.phone),
+              ownerEmail: safeStr(building.owner.email),
+              ownerProfilePhoto: safeStr(building.owner.profilePhoto || building.owner.profileImage),
+              ownerAddress: safeStr(building.owner.address),
+            }
+            : {
+              ownerName: "",
+              ownerRehotraID: "",
+              ownerPhone: "",
+              ownerEmail: "",
+              ownerProfilePhoto: "",
+              ownerAddress: "",
+            },
+          floors,
+          pagination: {
+            floors: {
+              page: floorPage,
+              limit: floorLimit,
+              total: totalFloors,
+              totalPages: Math.ceil(totalFloors / floorLimit),
+            },
+            units: {
+              page: unitPage,
+              limit: unitLimit,
+              floorUnitsCount,
+            }
+          },
+
           buildingInfo: {
             buildingName: building.buildingName,
             buildingImage: building.buildingImage,
@@ -1978,17 +2396,16 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
             pinCode: building.buildingPinCode,
           },
 
-          amenities,
-
-          ownerInfo: {
-            name: building.owner?.fullName,
-            phone: building.owner?.phone,
-            email: building.owner?.email,
-            profileImage: building.owner?.profileImage,
-            address: building.owner?.address,
-          },
-
-          // Return first manager for API backward compatibility
+          amenities: originalAmenities,
+          ownerInfo: building.owner
+            ? {
+              name: building.owner.fullName,
+              phone: building.owner.phone,
+              email: building.owner.email,
+              profileImage: building.owner.profilePhoto || building.owner.profileImage,
+              address: building.owner.address,
+            }
+            : null,
           managerInfo: building.managers?.length > 0 ? {
             name: building.managers[0].fullName,
             phone: building.managers[0].phone,
@@ -1997,8 +2414,6 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
             address: building.managers[0].address,
             rehotraID: building.managers[0].rehotraID,
           } : null,
-
-          floors,
         },
         "Building details fetched successfully"
       )
@@ -2007,7 +2422,7 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
     console.error("❌ Error in getBuildingDetailsForAdmin:", error);
     return res
       .status(500)
-      .json(ApiResponse.error("Server error", error.message));
+      .json(ApiResponse.error("Failed to fetch building details", error.message));
   }
 });
 
@@ -2258,7 +2673,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
     console.log(`📊 Query by assignedProperties:`, JSON.stringify(buildingsQuery));
 
     const regularBuildings = await Building.find(buildingsQuery)
-      .select("buildingName buildingAddress buildingImage")
+      .select("buildingName buildingAddress buildingCity buildingState buildingPinCode buildingImage")
       .lean();
 
     // Query PG buildings assigned to this manager
@@ -2269,7 +2684,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
       ],
       ...pgSearchFilter
     })
-      .select("name buildingAddress pgImages buildingLocationImage")
+      .select("name buildingAddress buildingCity buildingState buildingPinCode pgImages buildingLocationImage")
       .lean();
 
     // Map of assigned flats per building from manager record
@@ -2406,7 +2821,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
       return {
         buildingId: b._id,
         name: `${b.buildingName} (${type})`,
-        address: b.buildingAddress || "",
+        address: `${b.buildingAddress || ""}, ${b.buildingCity || ""}, ${b.buildingState || ""} - ${b.buildingPinCode || ""}`,
         image: b.buildingImage?.[0] || b.buildingImage || "",
         totalUnits: total,
         occupiedUnits: occupied,
@@ -2438,7 +2853,7 @@ const getAssignedBuildingsForManager = asyncHandler(async (req, res) => {
       return {
         buildingId: pb._id,
         name: `${pb.name} (PG)`,
-        address: pb.buildingAddress || "",
+        address: `${pb.buildingAddress || ""}, ${pb.buildingCity || ""}, ${pb.pbbuildingState || pb.buildingState || ""} - ${pb.buildingPinCode || ""}`,
         image: pb.pgImages?.[0] || pb.buildingLocationImage || "",
         totalUnits: totalUnits,
         occupiedUnits: occupiedUnits,
@@ -3776,183 +4191,165 @@ const getAllToletFlatsForAdmin = asyncHandler(async (req, res) => {
 
 const getAllBuildingsForAdmin = asyncHandler(async (req, res) => {
   try {
-    const { search = "", page = 1, limit = 10, isOccupied } = req.query;
+    const { search = "", page = 1, limit = 10 } = req.query;
 
-    const currentPage = parseInt(page);
-    const perPage = parseInt(limit);
+    const currentPage = parseInt(page) || 1;
+    const perPage = parseInt(limit) || 10;
+    const skip = (currentPage - 1) * perPage;
     const searchTrimmed = search.trim();
 
-    let matchStage = {};
-
-    // Filter by occupied status if provided (optional)
-    // You can add more filters here if needed
+    // 1️⃣ Fetch owners matching search first (if search present)
+    let matchedOwnerIds = [];
+    if (searchTrimmed) {
+      const matchedOwners = await User.find({
+        role: "Owner",
+        $or: [
+          { fullName: { $regex: searchTrimmed, $options: "i" } },
+          { phone: { $regex: searchTrimmed, $options: "i" } },
+        ]
+      }).select("_id");
+      matchedOwnerIds = matchedOwners.map(o => o._id);
+    }
+    // 2️⃣ Build queries for regular and PG buildings
+    let regularBuildingsQuery = {};
+    let pgBuildingsQuery = {};
 
     if (searchTrimmed) {
-      matchStage.$or = [
+      const standardOr = [
         { buildingName: { $regex: searchTrimmed, $options: "i" } },
         { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
         { buildingCity: { $regex: searchTrimmed, $options: "i" } },
       ];
+      if (matchedOwnerIds.length > 0) {
+        standardOr.push({ owner: { $in: matchedOwnerIds } });
+      }
+      regularBuildingsQuery.$or = standardOr;
+      const pgOr = [
+        { name: { $regex: searchTrimmed, $options: "i" } },
+        { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
+        { buildingCity: { $regex: searchTrimmed, $options: "i" } },
+      ];
+      if (matchedOwnerIds.length > 0) {
+        pgOr.push({ owner: { $in: matchedOwnerIds } });
+      }
+      pgBuildingsQuery.$or = pgOr;
     }
 
-    const pipeline = [
-      { $match: matchStage },
+    // 3️⃣ Query Buildings (in parallel)
+    const [buildings, pgBuildings] = await Promise.all([
+      Building.find(regularBuildingsQuery)
+        .populate("owner", "fullName phone")
+        .lean(),
+      PgBuilding.find(pgBuildingsQuery)
+        .populate("owner", "fullName phone")
+        .lean()
+    ]);
 
-      // Lookup Owner
-      {
-        $lookup: {
-          from: "users",
-          localField: "owner",
-          foreignField: "_id",
-          as: "ownerData",
-        },
-      },
-      {
-        $addFields: {
-          ownerName: { $arrayElemAt: ["$ownerData.fullName", 0] },
-          ownerPhone: { $arrayElemAt: ["$ownerData.phone", 0] },
-        },
-      },
+    // 4️⃣ Fetch flats & PG rooms/beds
+    const regularBuildingIds = buildings.map(b => b._id);
+    const flats = regularBuildingIds.length > 0
+      ? await Flat.find({ building: { $in: regularBuildingIds } }).lean()
+      : [];
 
-      // Search by Owner Info as well
-      ...(searchTrimmed
-        ? [
-          {
-            $match: {
-              $or: [
-                { buildingName: { $regex: searchTrimmed, $options: "i" } },
-                { buildingAddress: { $regex: searchTrimmed, $options: "i" } },
-                { buildingCity: { $regex: searchTrimmed, $options: "i" } },
-                { ownerName: { $regex: searchTrimmed, $options: "i" } },
-                { ownerPhone: { $regex: searchTrimmed, $options: "i" } },
-              ],
-            },
-          },
-        ]
-        : []),
+    const pgBuildingIds = pgBuildings.map(pb => pb._id);
+    let pgRooms = [];
+    let pgBeds = [];
+    if (pgBuildingIds.length > 0) {
+      [pgRooms, pgBeds] = await Promise.all([
+        PgRoom.find({ pgBuilding: { $in: pgBuildingIds } }).lean(),
+        PgBed.find({ pgBuilding: { $in: pgBuildingIds } }).lean(),
+      ]);
+    }
 
-      // Lookup Flats to calculate stats dynamically (optional, depends on if saved stats are reliable)
-      {
-        $lookup: {
-          from: "flats",
-          localField: "_id",
-          foreignField: "building",
-          as: "flats",
-        },
-      },
-      {
-        $addFields: {
-          totalUnits: { $size: "$flats" },
-          occupiedUnits: {
-            $size: {
-              $filter: {
-                input: "$flats",
-                as: "flat",
-                cond: { $eq: ["$$flat.isAvailable", false] },
-              },
-            },
-          },
-          emptyUnits: {
-            $size: {
-              $filter: {
-                input: "$flats",
-                as: "flat",
-                cond: { $eq: ["$$flat.isAvailable", true] },
-              },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          occupiedPercent: {
-            $cond: {
-              if: { $gt: ["$totalUnits", 0] },
-              then: {
-                $round: [{ $multiply: [{ $divide: ["$occupiedUnits", "$totalUnits"] }, 100] }, 1],
-              },
-              else: 0,
-            },
-          },
-        },
-      },
+    // 5️⃣ Format regular buildings
+    const formattedRegularBuildings = buildings.map((building) => {
+      const buildingFlats = flats.filter(
+        (f) => String(f.building) === String(building._id)
+      );
 
-      // Project
-      {
-        $project: {
-          _id: 1,
-          buildingName: 1,
-          buildingAddress: 1,
-          buildingImage: 1,
-          ownerName: 1,
-          ownerPhone: 1,
-          totalUnits: 1,
-          occupiedUnits: 1,
-          emptyUnits: 1,
-          occupiedPercent: 1,
-          createdAt: 1,
-        },
-      },
+      const totalUnits = buildingFlats.length;
+      const occupiedUnits = buildingFlats.filter((f) => !f.isAvailable || f.tenant !== null).length;
+      const emptyUnits = totalUnits - occupiedUnits;
 
-      { $sort: { createdAt: -1 } },
-      { $skip: (currentPage - 1) * perPage },
-      { $limit: perPage },
-    ];
+      const occupiedPercent = totalUnits ? ((occupiedUnits / totalUnits) * 100).toFixed(1) : "0.0";
 
-    const buildings = await Building.aggregate(pipeline);
 
-    // Count Total
-    // Note: Use a separate aggregation for count to be accurate with search
-    const countPipeline = [
-      { $match: matchStage },
-      {
-        $lookup: {
-          from: "users",
-          localField: "owner",
-          foreignField: "_id",
-          as: "ownerData",
-        },
-      },
-      {
-        $addFields: {
-          ownerName: { $arrayElemAt: ["$ownerData.fullName", 0] },
-          ownerPhone: { $arrayElemAt: ["$ownerData.phone", 0] },
-        },
-      },
-      ...(searchTrimmed
-        ? [
-          {
-            $match: {
-              $or: [
-                { buildingName: { $regex: searchTrimmed, $options: "i" } },
-                { ownerName: { $regex: searchTrimmed, $options: "i" } },
-                // Simplified search for count
-              ],
-            },
-          },
-        ]
-        : []),
-      { $count: "total" },
-    ];
+      // Determine building type (Rent, Lease, or Rent/Lease)
+      const usageTypes = Array.from(new Set(buildingFlats.map(f => f.usageType).filter(Boolean)));
+      let type = "Rent/Lease";
+      if (usageTypes.length > 0) {
+        if (usageTypes.includes("Rent") && usageTypes.includes("Lease")) {
+          type = "Rent/Lease";
+        } else if (usageTypes.includes("Rent")) {
+          type = "Rent";
+        } else if (usageTypes.includes("Lease")) {
+          type = "Lease";
+        }
+      }
+      return {
+        buildingId: building._id,
+        name: `${building.buildingName} (${type})`,
+        address: building.buildingAddress
+          ? `${building.buildingAddress}, ${building.buildingCity || ""}, ${building.buildingState || ""} - ${building.buildingPinCode || ""}`.replace(/,\s*,/g, ",").trim()
+          : "",
+        image: building.buildingImage?.[0] || building.buildingImage || "",
+        totalUnits,
+        occupiedUnits,
+        emptyUnits,
+        occupiedPercent,
+        ownerName: building.owner?.fullName || "",
+        ownerPhone: building.owner?.phone || "",
+        type,
+        createdAt: building.createdAt,
+      };
+    });
 
-    const totalResult = await Building.aggregate(countPipeline);
-    const total = totalResult[0]?.total || 0;
+    // 6️⃣ Format PG buildings
+    const formattedPgBuildings = pgBuildings.map((pb) => {
+      const pbIdStr = pb._id.toString();
+      const rooms = pgRooms.filter((r) => r.pgBuilding && r.pgBuilding.toString() === pbIdStr);
+      const beds = pgBeds.filter((b) => b.pgBuilding && b.pgBuilding.toString() === pbIdStr);
 
-    // Transform for frontend consistency (matching BuildingRecordApi format mostly)
-    const formattedBuildings = buildings.map((b) => ({
-      buildingId: b._id,
-      name: b.buildingName,
-      address: b.buildingAddress,
-      image: b.buildingImage || "",
-      totalUnits: b.totalUnits,
-      occupiedUnits: b.occupiedUnits,
-      emptyUnits: b.emptyUnits,
-      occupiedPercent: b.occupiedPercent,
-      ownerName: b.ownerName, // Extra field helpful for admin
-    }));
+      const totalUnits = rooms.length;
+      const occupiedRoomIds = new Set(
+        beds.filter(b => b.status === "Occupied" && b.pgRoom).map(b => b.pgRoom.toString())
+      );
+      const occupiedUnits = occupiedRoomIds.size;
+      const emptyUnits = totalUnits - occupiedUnits;
+      const totalBeds = beds.length;
+      const occupiedBeds = beds.filter((b) => b.status === "Occupied").length;
+      const emptyBeds = totalBeds - occupiedBeds;
+      const occupiedPercent = totalUnits ? ((occupiedUnits / totalUnits) * 100).toFixed(1) : "0.0";
+      const occupiedBedPercent = totalBeds ? ((occupiedBeds / totalBeds) * 100).toFixed(1) : "0.0";
+      return {
+        buildingId: pb._id,
+        name: `${pb.name} (PG)`,
+        address: pb.buildingAddress
+          ? `${pb.buildingAddress}, ${pb.buildingCity || ""}, ${pb.buildingState || ""} - ${pb.buildingPinCode || ""}`.replace(/,\s*,/g, ",").trim()
+          : "",
+        image: pb.pgImages?.[0] || pb.buildingLocationImage || "",
+        totalUnits,
+        occupiedUnits,
+        emptyUnits,
+        occupiedPercent,
+        totalBeds,
+        occupiedBeds,
+        emptyBeds,
+        occupiedBedPercent,
+        ownerName: pb.owner?.fullName || "",
+        ownerPhone: pb.owner?.phone || "",
+        type: "PG",
+        createdAt: pb.createdAt,
+      };
+    });
+    // 7️⃣ Merge, Sort and Paginate
+    const combinedList = [...formattedRegularBuildings, ...formattedPgBuildings];
+    combinedList.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const total = combinedList.length;
+    const paginatedList = combinedList.slice(skip, skip + perPage);
 
     return res.status(200).json(
-      ApiResponse.success(formattedBuildings, "All buildings fetched successfully", {
+      ApiResponse.success(paginatedList, "All buildings fetched successfully", {
         page: currentPage,
         limit: perPage,
         total,
@@ -4051,16 +4448,36 @@ const repairTenantRentHistory = asyncHandler(async (req, res) => {
 });
 
 const getAdminOnlineBuildings = asyncHandler(async (req, res) => {
+  const page = parseInt(req.query.page) || 1;
+  const limit = parseInt(req.query.limit) || 10;
   const result = await pgToletService.getTenantOnlineBuildings(req.query);
-  return res.status(200).json(ApiResponse.success(result, "Online PG buildings fetched successfully."));
+  const total = result.length;
+  const paginatedResult = result.slice((page - 1) * limit, page * limit);
+  return res.status(200).json(
+    ApiResponse.success(paginatedResult, "Online PG buildings fetched successfully.", {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    })
+  );
 });
-
 const getAdminOnlineRooms = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
+  const page = parseInt(req.query.page) || 1;
+  const limit = parseInt(req.query.limit) || 10;
   const result = await pgToletService.getTenantOnlineRooms(buildingId);
-  return res.status(200).json(ApiResponse.success(result, "Online PG rooms fetched successfully."));
+  const total = result.length;
+  const paginatedResult = result.slice((page - 1) * limit, page * limit);
+  return res.status(200).json(
+    ApiResponse.success(paginatedResult, "Online PG rooms fetched successfully.", {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    })
+  );
 });
-
 const getAdminOnlineBeds = asyncHandler(async (req, res) => {
   const { roomId } = req.params;
   const result = await pgToletService.getTenantOnlineBeds(roomId);
