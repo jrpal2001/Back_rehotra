@@ -274,7 +274,7 @@ const adminDashboard = asyncHandler(async (req, res) => {
             lease: {
               occupiedPercent: totalLeaseFlats === 0 ? "0.0" : ((totalOccupiedLeaseFlats / totalLeaseFlats) * 100).toFixed(1),
               vacantPercent: totalLeaseFlats === 0 ? "0.0" : ((totalVacantLeaseFlats / totalLeaseFlats) * 100).toFixed(1),
-            }            
+            }
           },
 
           occupancyByBHK,
@@ -837,7 +837,7 @@ const getAllTenantsForAdmin = asyncHandler(async (req, res) => {
     }
 
     const lowerType = type?.toLowerCase();
-    
+
     let includeRent = false;
     let includeLease = false;
     let includePg = false;
@@ -1873,7 +1873,7 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
     const type = (req.query.type || "rent").toLowerCase();
 
     let totalAssignedBuildings = 0;
-    
+
     // For Rent/Lease
     let totalFlats = 0;
     let totalOccupiedFlats = 0;
@@ -1903,7 +1903,7 @@ const getOwnerProfile = asyncHandler(async (req, res) => {
       const pgBuildingIds = pgBuildings.map(b => b._id);
       totalAssignedBuildings = pgBuildingIds.length;
 
-       if (totalAssignedBuildings > 0) {
+      if (totalAssignedBuildings > 0) {
         const rooms = await PgRoom.find({ pgBuilding: { $in: pgBuildingIds } }).select("_id");
         totalRooms = rooms.length;
 
@@ -2134,14 +2134,16 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
             tenantEmail: firstOccupiedBed ? firstOccupiedBed.currentTenant.email : "",
             leaseEndDate: "",
             previousTenant: "",
-            beds: roomBeds.map((b) => ({
-              bedId: b._id,
-              bedCode: b.bedCode,
-              status: b.status,
-              tenantName: b.currentTenant ? b.currentTenant.fullName : "",
-              tenantPhone: b.currentTenant ? b.currentTenant.phone : "",
-              tenantEmail: b.currentTenant ? b.currentTenant.email : "",
-            })),
+            beds: roomBeds
+              .filter((b) => b.status !== "Occupied")
+              .map((b) => ({
+                bedId: b._id,
+                bedCode: b.bedCode,
+                status: b.status,
+                tenantName: b.currentTenant ? b.currentTenant.fullName : "",
+                tenantPhone: b.currentTenant ? b.currentTenant.phone : "",
+                tenantEmail: b.currentTenant ? b.currentTenant.email : "",
+              })),
             totalBeds,
             occupiedBeds,
             emptyBeds,
@@ -2241,11 +2243,11 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Building not found"));
     }
 
-     // Fetch flats (all flats for admin)
+    // Fetch flats (all flats for admin)
     const flats = await Flat.find({ building: buildingId })
       .populate("tenant", "fullName phone email leaseEndDate")
       .lean();
-      // Determine building type (Rent, Lease, or Rent/Lease)
+    // Determine building type (Rent, Lease, or Rent/Lease)
     const usageTypes = flats.map(f => f.usageType).filter(Boolean);
     const uniqueUsageTypes = [...new Set(usageTypes)];
     let type = "Rent/Lease";
@@ -2274,7 +2276,7 @@ const getBuildingDetailsForAdmin = asyncHandler(async (req, res) => {
       .sort((a, b) => a - b);
     const totalFloors = sortedFloorNos.length;
     const floorSkip = (floorPage - 1) * floorLimit;
-    const paginatedFloorNos = sortedFloorNos.slice(floorSkip, floorSkip + floorLimit);    
+    const paginatedFloorNos = sortedFloorNos.slice(floorSkip, floorSkip + floorLimit);
     const floors = {};
     const floorUnitsCount = {};
 
@@ -2444,7 +2446,7 @@ const getManagerProfileForAdmin = asyncHandler(async (req, res) => {
     const type = (req.query.type || "rent").toLowerCase();
 
     let totalAssignedBuildings = 0;
-    
+
     // For Rent/Lease
     let totalFlats = 0;
     let totalOccupiedFlats = 0;
@@ -3024,14 +3026,16 @@ const getBuildingDetailsForManagerAdmin = asyncHandler(async (req, res) => {
             leaseEndDate: "",
             previousTenant: "",
 
-            beds: roomBeds.map((b) => ({
-              bedId: b._id,
-              bedCode: b.bedCode,
-              status: b.status,
-              tenantName: b.currentTenant ? b.currentTenant.fullName : "",
-              tenantPhone: b.currentTenant ? b.currentTenant.phone : "",
-              tenantEmail: b.currentTenant ? b.currentTenant.email : "",
-            })),
+            beds: roomBeds
+              .filter((b) => b.status !== "Occupied")
+              .map((b) => ({
+                bedId: b._id,
+                bedCode: b.bedCode,
+                status: b.status,
+                tenantName: b.currentTenant ? b.currentTenant.fullName : "",
+                tenantPhone: b.currentTenant ? b.currentTenant.phone : "",
+                tenantEmail: b.currentTenant ? b.currentTenant.email : "",
+              })),
             totalBeds,
             occupiedBeds,
             emptyBeds,

@@ -810,10 +810,13 @@ const allWithDistance = asyncHandler(async (req, res) => {
         distanceKm = calculateDistance(latitude, longitude, coords.latitude, coords.longitude);
       }
 
+      const createdByMe = property.listedBy?.toString() === user._id.toString();
+
       return {
         ...property,
         type: "Building Sale",
         distanceKm,
+        createdByMe,
         // Use existing ownerName/ownerPhone fields (not a reference to Owner model)
       };
     });
@@ -839,10 +842,13 @@ const allWithDistance = asyncHandler(async (req, res) => {
         distanceKm = calculateDistance(latitude, longitude, coords.latitude, coords.longitude);
       }
 
+      const createdByMe = property.listedBy?.toString() === user._id.toString();
+
       return {
         ...property,
         type: "Land Sale",
         distanceKm,
+        createdByMe,
         // Use existing ownerName/ownerPhone fields (not a reference to Owner model)
       };
     });
