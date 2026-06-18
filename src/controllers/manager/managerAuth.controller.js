@@ -1104,9 +1104,11 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
       const isOccupied = Boolean(activeTenant);
       const rentInfo = activeTenant ? rentMap.get(activeTenant._id.toString()) : null;
 
-      const paymentMode =
-        assignment?.conditions?.paymentMode ??
-        activeTenant?.conditions?.paymentMode;
+      const paymentMode = isOccupied
+        ? (flat.usageType === "Lease"
+            ? (lease?.terms?.maintenancePaymentMode || "Postpaid")
+            : (assignment?.conditions?.paymentMode ?? activeTenant?.conditions?.paymentMode))
+        : undefined;
 
       const tenantInfo = isOccupied
         ? {
@@ -1409,9 +1411,9 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         }
       }
 
-      const paymentMode =
-    assignment?.conditions?.paymentMode ??
-    activeTenant?.conditions?.paymentMode;
+      const paymentMode = flat.usageType === "Lease"
+        ? (lease?.terms?.maintenancePaymentMode || "Postpaid")
+        : (assignment?.conditions?.paymentMode ?? activeTenant?.conditions?.paymentMode);
       return {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),

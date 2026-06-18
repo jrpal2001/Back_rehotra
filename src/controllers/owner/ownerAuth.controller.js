@@ -2403,8 +2403,9 @@ const gettotalflats = asyncHandler(async (req, res) => {
       const isOccupied = Boolean(activeTenant);
 
       const paymentMode = isOccupied
-        ? (assignment?.conditions?.paymentMode ??
-          activeTenant?.conditions?.paymentMode)
+        ? (flat.usageType === "Lease"
+            ? (lease?.terms?.maintenancePaymentMode || "Postpaid")
+            : (assignment?.conditions?.paymentMode ?? activeTenant?.conditions?.paymentMode))
         : undefined;
       // ✅ Agreement must come from THIS flat's tenant only (not shared)
       const tenantInfo = isOccupied
@@ -2683,9 +2684,9 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
         (floor) => floor.floorNumber === flat.floorNumber
       );
 
-      const paymentMode =
-        assignment?.conditions?.paymentMode ||
-        activeTenant?.conditions?.paymentMode;
+      const paymentMode = flat.usageType === "Lease"
+        ? (lease?.terms?.maintenancePaymentMode || "Postpaid")
+        : (assignment?.conditions?.paymentMode || activeTenant?.conditions?.paymentMode);
       let leaseAmountPaymentStatus = null;
       let maintenancePaymentStatus = null;
       let maintenanceIncluded = false;
