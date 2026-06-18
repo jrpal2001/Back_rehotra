@@ -1091,6 +1091,7 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         gender: effectiveTenant.gender || "",
         religion: effectiveTenant.religion || "",
         education: effectiveTenant.education || "",
+        familyDetails: effectiveTenant.familyDetails || [],
       } : null,
       currentTenant: currentTenantDetails,
       previousTenants: previousTenants,
