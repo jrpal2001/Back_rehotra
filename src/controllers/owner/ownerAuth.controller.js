@@ -249,7 +249,9 @@ const fetchOwnerDashboardRents = async (req, res, type) => {
       year: r.year,
       assignmentId: r.assignment?._id || r.assignment || "",
       assignmentStatus: lease ? lease.status : (r.assignment?.status || "Active"),
-      paymentMode: r.tenant?.conditions?.paymentMode || "Postpaid",
+      paymentMode:
+        r.assignment?.conditions?.paymentMode ||
+        r.tenant?.conditions?.paymentMode,
       isLoggedIn: Boolean(r.tenant?.refreshTokens && r.tenant.refreshTokens.length > 0)
     }
   });
@@ -2400,6 +2402,10 @@ const gettotalflats = asyncHandler(async (req, res) => {
       const activeTenant = assignment?.tenant || lease?.tenant || flat.tenant;
       const isOccupied = Boolean(activeTenant);
 
+      const paymentMode = isOccupied
+        ? (assignment?.conditions?.paymentMode ??
+          activeTenant?.conditions?.paymentMode)
+        : undefined;
       // ✅ Agreement must come from THIS flat's tenant only (not shared)
       const tenantInfo = isOccupied
         ? {
@@ -2413,7 +2419,8 @@ const gettotalflats = asyncHandler(async (req, res) => {
           assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentMap.get(activeTenant?._id?.toString())?.rentStartDate || null,
           unassignedDate: null,
           status: lease ? lease.status : (assignment?.status || "Active"),
-          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0)
+          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
+          paymentMode
         }
         : {
           tenantId: "",
@@ -2424,7 +2431,8 @@ const gettotalflats = asyncHandler(async (req, res) => {
           assignedDate: null,
           unassignedDate: null,
           status: "Inactive",
-          isLoggedIn: false
+          isLoggedIn: false,
+          paymentMode
         };
 
       const buildingInfo = flat.building
@@ -2450,6 +2458,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
           month: rentInfo.month || "",
           year: rentInfo.year || "",
           rentDueDate: rentInfo.rentDueDate ? moment(rentInfo.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : "",
+          paymentMode
         }
         : {
           totalPayable: 0,
@@ -2459,6 +2468,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
           month: "",
           year: "",
           rentDueDate: "",
+          paymentMode
         };
 
       let leaseAmountPaymentStatus = null;
@@ -2500,6 +2510,7 @@ const gettotalflats = asyncHandler(async (req, res) => {
         building: buildingInfo,
         tenant: tenantInfo,
         rent: rentDetails,
+        paymentMode,
         assignmentStatus: lease ? lease.status : (assignment?.status || (isOccupied ? "Active" : "Inactive")),
       };
     }));
@@ -2672,6 +2683,9 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
         (floor) => floor.floorNumber === flat.floorNumber
       );
 
+      const paymentMode =
+        assignment?.conditions?.paymentMode ||
+        activeTenant?.conditions?.paymentMode;
       let leaseAmountPaymentStatus = null;
       let maintenancePaymentStatus = null;
       let maintenanceIncluded = false;
@@ -2718,6 +2732,7 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
           agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || activeTenant?.conditions?.agreement || null),
           isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
+          // paymentMode
         },
         manager: {
           managerId: flat.manager?._id || "",
@@ -2727,10 +2742,12 @@ const getOccupiedflats = asyncHandler(async (req, res) => {
           dueDate: rentInfo?.rentDueDate ? moment(rentInfo.rentDueDate).utcOffset("+05:30").hour(12).minute(0).second(0).format() : "",
           amount: safe(rentInfo?.totalPayable, 0),
           paymentStatus: safe(rentInfo?.paymentStatus),
+          // paymentMode
         },
         assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentInfo?.rentStartDate || null,
         unassignedDate: null, // Occupied flats don't have unassigned date
         status: "Active",     // Always active for occupied flats
+        paymentMode,
         assignmentStatus: lease ? lease.status : (assignment?.status || "Active"),
       };
     }));

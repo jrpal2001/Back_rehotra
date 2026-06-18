@@ -219,6 +219,9 @@ const fetchManagerDashboardRents = async (req, res, type) => {
     const unassignedDate = rent.status === "Cancelled" ? rent.updatedAt : null;
     const lease = flat ? leaseMap.get(flat._id.toString()) : null;
 
+    const paymentMode =
+  rent.assignment?.conditions?.paymentMode ||
+  rent.tenant?.conditions?.paymentMode;
     return {
       flatId: flat?._id || "",
       flatNumber: safe(flat?.flatNumber),
@@ -243,6 +246,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
       tenant: {
         tenantId: rent.tenant?._id || "",
         tenantName: safe(rent.tenant?.fullName),
+        // paymentMode
       },
       rent: {
         totalPayable: rent.totalPayable || 0,
@@ -253,6 +257,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
         carryForwardBalance: rent.carryForwardBalance || 0,
         lastPaymentDate: rent.lastPaymentDate || null,
         dueDate: rent.rentDueDate || null,
+        // paymentMode
       },
       assignedDate: assignedDate,
       unassignedDate: unassignedDate,
@@ -261,6 +266,7 @@ const fetchManagerDashboardRents = async (req, res, type) => {
       receivedAmount: rent.totalPaid || 0,
       pendingAmount: rent.remainingBalance || 0,
       isPaid: rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid",
+      paymentMode,
       assignmentStatus: lease ? lease.status : (rent.assignment?.status || "Active"),
       isLoggedIn: Boolean(rent.tenant?.refreshTokens && rent.tenant.refreshTokens.length > 0)
     };
@@ -1098,6 +1104,10 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
       const isOccupied = Boolean(activeTenant);
       const rentInfo = activeTenant ? rentMap.get(activeTenant._id.toString()) : null;
 
+      const paymentMode =
+        assignment?.conditions?.paymentMode ??
+        activeTenant?.conditions?.paymentMode;
+
       const tenantInfo = isOccupied
         ? {
           tenantId: activeTenant?._id || "",
@@ -1108,7 +1118,8 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentInfo?.rentStartDate || null,
           unassignedDate: null,
           status: lease ? lease.status : (assignment?.status || "Active"),
-          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0)
+          isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
+          paymentMode
         }
         : {
           tenantId: "",
@@ -1119,7 +1130,8 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           assignedDate: null,
           unassignedDate: null,
           status: "Inactive",
-          isLoggedIn: false
+          isLoggedIn: false,
+          paymentMode
         };
 
       // ✅ Added rent details object
@@ -1134,6 +1146,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           month: safe(rentInfo.month, ""),
           year: safe(rentInfo.year, ""),
           rentDueDate: safe(rentInfo.rentDueDate, ""),
+          paymentMode
         }
         : {
           totalPayable: 0,
@@ -1145,6 +1158,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
           month: "",
           year: "",
           rentDueDate: "",
+          paymentMode
         };
 
       const buildingInfo = flat.building
@@ -1196,6 +1210,7 @@ const getManagerTotalFlats = asyncHandler(async (req, res) => {
         building: buildingInfo,
         tenant: tenantInfo,
         rent: rentDetails,  // ✅ Added rent details
+        paymentMode,
         assignmentStatus: lease ? lease.status : (assignment?.status || (isOccupied ? "Active" : "Inactive")),
       };
     }));
@@ -1394,6 +1409,9 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         }
       }
 
+      const paymentMode =
+    assignment?.conditions?.paymentMode ??
+    activeTenant?.conditions?.paymentMode;
       return {
         flatId: flat._id,
         flatNumber: safe(flat.flatNumber),
@@ -1406,7 +1424,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
         leaseAmountPaymentStatus,
         maintenancePaymentStatus,
         flatStatus: "Occupied",
-        paymentMode: assignment?.conditions?.paymentMode || safe(activeTenant?.conditions?.paymentMode, "Postpaid"), // ✅ Prepaid/Postpaid
+        paymentMode,
         ...(flat.flatType?.includes("BHK") && { layoutDetails: flat.layoutDetails || null }),
         floorNumber: safe(flat.floorNumber, 0),
         floorLabel: safe(floorMeta?.floorLabel || flat.floorLabel),
@@ -1439,6 +1457,7 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
           assignmentId: flat.usageType === "Lease" && lease ? lease._id.toString() : (assignment ? assignment._id.toString() : ""),
           agreement: flat.usageType === "Lease" && lease ? (lease.agreementDocument || null) : (assignment?.conditions?.agreement || activeTenant?.conditions?.agreement || null),
           isLoggedIn: Boolean(activeTenant?.refreshTokens && activeTenant.refreshTokens.length > 0),
+          // paymentMode
         },
         rent: {
           dueDate: safe(rentInfo?.rentDueDate),
@@ -1451,10 +1470,12 @@ const getOccupiedmanagerflats = asyncHandler(async (req, res) => {
           month: safe(rentInfo?.month),
           year: safe(rentInfo?.year, 0),
           lastPaymentDate: safe(rentInfo?.lastPaymentDate),
+          // paymentMode
         },
         assignedDate: assignment?.conditions?.rentStartDate || activeTenant?.conditions?.moveInDate || activeTenant?.leaseStart || rentInfo?.rentStartDate || null,
         unassignedDate: null, // Occupied flats don't have unassigned date
         status: "Active",
+        paymentMode,
         assignmentStatus: lease ? lease.status : (assignment?.status || "Active"),
       };
     }));

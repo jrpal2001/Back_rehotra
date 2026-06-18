@@ -231,7 +231,9 @@ const fetchDashboardLeaseMaintenance = async (req, res, type) => {
       lastPaymentDate: m.paymentDate ? moment.tz(m.paymentDate, IST).format() : null,
       month: m.month, // Short month "Jun"
       year: m.year,
-      paymentMode: m.paymentMode || "Postpaid" // Default fallback
+      // paymentMode: m.leaseAgreement?.terms?.maintenancePaymentMode || "Postpaid",
+      maintenancePaymentMode: m.leaseAgreement?.terms?.maintenancePaymentMode || "Postpaid",
+      transactionPaymentMode: m.paymentMode || null
     }
   });
 
