@@ -173,7 +173,11 @@ const findActiveCheckInByTenant = async (tenantId) => {
 };
 
 const findActiveCheckInsInBuilding = async (buildingId) => {
-  return PgCheckIn.find({ pgBuilding: buildingId, status: "Active" })
+  const query = { status: "Active" };
+  if (buildingId) {
+    query.pgBuilding = buildingId;
+  }
+  return PgCheckIn.find(query)
     .populate("tenant", "_id fullName phone email")
     .populate("pgRoom")
     .populate("pgBed");

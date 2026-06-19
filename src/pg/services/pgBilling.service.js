@@ -33,10 +33,10 @@ const generateCycleBills = async () => {
       const latestBill = bills[0]; // Ordered by rentStartDate desc
       const nextCycleStart = moment(latestBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
 
-      // 3️⃣ Verify if today is between 3 to 5 days before the next cycle start date
+      // 3️⃣ Verify if today is at most 5 days before the next cycle start date (or is in the past/overdue)
       const daysRemaining = nextCycleStart.diff(today, "days");
 
-      if (daysRemaining <= 5 && daysRemaining >= 0) {
+      if (daysRemaining <= 5) {
         // Check if we have already generated a bill for this next cycle to avoid duplicates
         const alreadyExists = await PgBill.findOne({
           pgCheckIn: checkIn._id,
@@ -363,7 +363,9 @@ const getSecurityDepositDetails = async (checkInId, user, userType) => {
   }).sort({ paymentDate: -1 });
 
   // Calculate deposit details
-  const total = checkIn.pgRoom?.securityDepositPerBed || 0;
+  const total = (checkIn.securityDepositPaid !== null && checkIn.securityDepositPaid !== undefined)
+    ? checkIn.securityDepositPaid
+    : (checkIn.pgRoom?.securityDepositPerBed || 0);
   const paid = payments.reduce((sum, p) => sum + p.amount, 0);
   const remaining = Math.max(0, total - paid);
 

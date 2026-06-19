@@ -256,15 +256,26 @@ export const updateTenancyConditions = asyncHandler(async (req, res) => {
     const roomNumber = updatedCheckIn.pgRoom ? updatedCheckIn.pgRoom.roomNumber : "";
     const bedCode = updatedCheckIn.pgBed ? updatedCheckIn.pgBed.bedCode : "";
 
+    const notificationRent = updatedCheckIn.pendingUpdates
+      ? updatedCheckIn.pendingUpdates.rentAmount
+      : updatedCheckIn.rentAmount;
+    const notificationEffectiveDate = updatedCheckIn.pendingUpdates
+      ? updatedCheckIn.pendingUpdates.effectiveDate
+      : new Date();
+
     await notifyPgTenancyConditionsUpdated(tenantId, {
       buildingName,
       roomNumber,
       bedCode,
-      rentAmount: updatedCheckIn.pendingUpdates.rentAmount,
-      effectiveDate: updatedCheckIn.pendingUpdates.effectiveDate
+      rentAmount: notificationRent,
+      effectiveDate: notificationEffectiveDate
     });
 
-    return res.status(200).json(ApiResponse.success(updatedCheckIn, "Tenancy conditions updated and scheduled successfully."));
+    const msg = req.body.immediate
+      ? "Tenancy conditions updated immediately."
+      : "Tenancy conditions updated and scheduled successfully.";
+
+    return res.status(200).json(ApiResponse.success(updatedCheckIn, msg));
   } catch (err) {
     const status = err.statusCode || 400;
     return res.status(status).json(ApiResponse.error(err.message));

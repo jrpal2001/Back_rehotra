@@ -10,6 +10,7 @@ import {
   isAdmin,
   isOwnerOrManager,
   isOwnerOrManagerOrAdmin,
+  isOwnerOrManagerOrTenantOrAdmin,
   processPgBuildingUploads,
   processPgRoomUploads
 } from "../Middlewares/pg.middleware.js";
@@ -200,7 +201,7 @@ router.post("/booking/direct-assign", isOwnerOrManager, validate(directAssignBed
 router.post("/checkout", isOwnerOrManager, validate(checkoutTenantSchema), checkoutTenant);
 router.patch("/booking/:checkInId/conditions", isOwnerOrManager, validate(updateTenancyConditionsSchema), updateTenancyConditions);
 router.get("/booking/assigned-beds", getAssignedBedsList);
-router.get("/booking/:checkInId/conditions", isOwnerOrManager, getTenancyConditions);
+router.get("/booking/:checkInId/conditions", isOwnerOrManagerOrTenantOrAdmin, getTenancyConditions);
 router.get("/booking/:checkInId/rent-details", getRentDetails);
 router.get("/booking/:checkInId/assigned-details", getAssignedDetails);
 

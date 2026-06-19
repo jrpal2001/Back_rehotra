@@ -482,7 +482,8 @@ export const updateTenancyConditionsSchema = Joi.object({
   rentAmount: Joi.number().min(0).optional().messages({
     "number.min": "Rent amount cannot be negative."
   }),
-  bedAmenities: Joi.array().items(amenitySchema).optional()
+  bedAmenities: Joi.array().items(amenitySchema).optional(),
+  immediate: Joi.boolean().optional()
 }).or("rentAmount", "bedAmenities").messages({
   "object.missing": "At least one of rentAmount or bedAmenities must be provided."
 });

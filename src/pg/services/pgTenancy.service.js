@@ -780,7 +780,7 @@ const directAssignBed = async (assignmentData) => {
  * Update tenancy conditions (rent, bed amenities) scheduled to apply starting from next cycle
  */
 const updateTenancyConditions = async (checkInId, updateData, user, userType) => {
-  const { rentAmount, bedAmenities } = updateData;
+  const { rentAmount, bedAmenities, immediate } = updateData;
 
   // 1️⃣ Validate ObjectId
   if (!mongoose.Types.ObjectId.isValid(checkInId)) {
@@ -817,30 +817,45 @@ const updateTenancyConditions = async (checkInId, updateData, user, userType) =>
     throw err;
   }
 
-  // 4️⃣ Find the latest generated bill to determine the current rent cycle
-  const bills = await pgRepository.findBillsByCheckIn(checkIn._id);
-  let nextCycleStart;
-  const tz = "Asia/Kolkata";
-
-  if (bills.length === 0) {
-    const period = calculateRentPeriod(checkIn.checkInDate, checkIn.checkInDate);
-    nextCycleStart = moment(period.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
+  if (immediate) {
+    // 4️⃣ Direct Immediate Update
+    if (rentAmount !== undefined && rentAmount !== null) {
+      checkIn.rentAmount = rentAmount;
+    }
+    if (bedAmenities !== undefined && bedAmenities !== null) {
+      const bedId = checkIn.pgBed?._id || checkIn.pgBed;
+      const bed = await pgRepository.findBedById(bedId);
+      if (bed) {
+        bed.bedAmenities = bedAmenities;
+        await pgRepository.saveDoc(bed);
+      }
+    }
+    await pgRepository.saveDoc(checkIn);
+    return checkIn;
   } else {
-    const latestBill = bills[0]; // Ordered by rentStartDate desc
-    nextCycleStart = moment(latestBill.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
+    // 5️⃣ Store pending updates for next cycle
+    const bills = await pgRepository.findBillsByCheckIn(checkIn._id);
+    let nextCycleStart;
+    const tz = "Asia/Kolkata";
+
+    if (bills.length === 0) {
+      const period = calculateRentPeriod(checkIn.checkInDate, checkIn.checkInDate);
+      nextCycleStart = moment(period.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
+    } else {
+      const latestBill = bills[0]; // Ordered by rentStartDate desc
+      nextCycleStart = moment(latestBill.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
+    }
+
+    const currentPending = checkIn.pendingUpdates || {};
+    checkIn.pendingUpdates = {
+      rentAmount: rentAmount !== undefined ? rentAmount : (currentPending.rentAmount !== undefined && currentPending.rentAmount !== null ? currentPending.rentAmount : checkIn.rentAmount),
+      bedAmenities: bedAmenities !== undefined ? bedAmenities : (currentPending.bedAmenities !== undefined && currentPending.bedAmenities !== null ? currentPending.bedAmenities : (checkIn.pgBed ? checkIn.pgBed.bedAmenities : [])),
+      effectiveDate: nextCycleStart
+    };
+
+    await pgRepository.saveDoc(checkIn);
+    return checkIn;
   }
-
-  // 5️⃣ Store pending updates
-  const currentPending = checkIn.pendingUpdates || {};
-  checkIn.pendingUpdates = {
-    rentAmount: rentAmount !== undefined ? rentAmount : (currentPending.rentAmount !== undefined && currentPending.rentAmount !== null ? currentPending.rentAmount : checkIn.rentAmount),
-    bedAmenities: bedAmenities !== undefined ? bedAmenities : (currentPending.bedAmenities !== undefined && currentPending.bedAmenities !== null ? currentPending.bedAmenities : (checkIn.pgBed ? checkIn.pgBed.bedAmenities : [])),
-    effectiveDate: nextCycleStart
-  };
-
-  await pgRepository.saveDoc(checkIn);
-
-  return checkIn;
 };
 
 /**
@@ -867,7 +882,7 @@ const getTenancyConditions = async (checkInId, user, userType) => {
     throw err;
   }
 
-  // 3️⃣ Verify authorization (Only building owner/manager/admin)
+  // 3️⃣ Verify authorization (building owner, manager, admin, or the tenant of the check-in)
   const building = checkIn.pgBuilding;
   if (!building) {
     const err = new Error("PG Building details not found for this check-in.");
@@ -876,19 +891,76 @@ const getTenancyConditions = async (checkInId, user, userType) => {
   }
   const isOwnerOfBuilding = userType === "owner" && building.owner.toString() === user._id.toString();
   const isManagerOfBuilding = userType === "manager" && building.manager && building.manager.toString() === user._id.toString();
-  if (userType !== "admin" && !isOwnerOfBuilding && !isManagerOfBuilding) {
+  const isTenantOfCheckIn = (userType === "tenant" || userType === "Tenant") && checkIn.tenant && checkIn.tenant._id.toString() === user._id.toString();
+
+  if (userType !== "admin" && !isOwnerOfBuilding && !isManagerOfBuilding && !isTenantOfCheckIn) {
     const err = new Error("You are not authorized to view conditions for this tenancy.");
     err.statusCode = 403;
     throw err;
   }
 
-  // 4️⃣ Return formatted tenancy conditions
-  return {
+  // 4️⃣ Resolve details for pending updates if they exist
+  let pendingRoomDetails = null;
+  let pendingBedDetails = null;
+
+  if (checkIn.pendingUpdates) {
+    if (checkIn.pendingUpdates.pgRoom) {
+      pendingRoomDetails = await pgRepository.findRoomById(checkIn.pendingUpdates.pgRoom);
+    }
+    if (checkIn.pendingUpdates.pgBed) {
+      pendingBedDetails = await pgRepository.findBedById(checkIn.pendingUpdates.pgBed);
+    }
+  }
+
+  // 5️⃣ Return compared conditions
+  const response = {
     checkInId: checkIn._id,
-    rentAmount: checkIn.rentAmount,
-    bedAmenities: checkIn.pgBed ? checkIn.pgBed.bedAmenities || [] : [],
-    pendingUpdates: checkIn.pendingUpdates || null
+    currentAssignment: {
+      building: checkIn.pgBuilding ? {
+        _id: checkIn.pgBuilding._id,
+        name: checkIn.pgBuilding.name,
+        buildingAddress: checkIn.pgBuilding.buildingAddress,
+        buildingCity: checkIn.pgBuilding.buildingCity
+      } : null,
+      room: checkIn.pgRoom ? {
+        _id: checkIn.pgRoom._id,
+        roomNumber: checkIn.pgRoom.roomNumber,
+        floorNo: checkIn.pgRoom.floorNo,
+        roomType: checkIn.pgRoom.roomType,
+        sharingCapacity: checkIn.pgRoom.sharingCapacity
+      } : null,
+      bed: checkIn.pgBed ? {
+        _id: checkIn.pgBed._id,
+        bedCode: checkIn.pgBed.bedCode,
+        bedAmenities: checkIn.pgBed.bedAmenities || []
+      } : null,
+      rentAmount: checkIn.rentAmount,
+      securityDepositPaid: checkIn.securityDepositPaid
+    },
+    pendingUpdates: null
   };
+
+  if (checkIn.pendingUpdates) {
+    response.pendingUpdates = {
+      room: pendingRoomDetails ? {
+        _id: pendingRoomDetails._id,
+        roomNumber: pendingRoomDetails.roomNumber,
+        floorNo: pendingRoomDetails.floorNo,
+        roomType: pendingRoomDetails.roomType,
+        sharingCapacity: pendingRoomDetails.sharingCapacity
+      } : null,
+      bed: pendingBedDetails ? {
+        _id: pendingBedDetails._id,
+        bedCode: pendingBedDetails.bedCode,
+        bedAmenities: checkIn.pendingUpdates.bedAmenities || []
+      } : null,
+      rentAmount: checkIn.pendingUpdates.rentAmount,
+      securityDepositPaid: checkIn.pendingUpdates.securityDepositPaid,
+      effectiveDate: checkIn.pendingUpdates.effectiveDate
+    };
+  }
+
+  return response;
 };
 
 /**

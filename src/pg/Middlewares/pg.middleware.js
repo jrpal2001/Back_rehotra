@@ -60,6 +60,16 @@ export const isOwnerOrManagerOrAdmin = (req, res, next) => {
   next();
 };
 
+export const isOwnerOrManagerOrTenantOrAdmin = (req, res, next) => {
+  if (!["owner", "manager", "tenant", "admin"].includes(req.userType)) {
+    return res.status(403).json({
+      success: false,
+      message: "Access Denied: Owner, Manager, Tenant, or Admin role required."
+    });
+  }
+  next();
+};
+
 export const processPgBuildingUploads = (req, res, next) => {
   // Parse JSON strings for nested fields if they come from multipart/form-data
   if (req.body.caretaker && typeof req.body.caretaker === "string") {
