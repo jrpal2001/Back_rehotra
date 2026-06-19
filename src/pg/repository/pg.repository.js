@@ -41,6 +41,10 @@ const findBuildingsByManager = async (managerId) => {
   return PgBuilding.find({ manager: managerId }).populate("totalRooms totalBeds");
 };
 
+const findBuildingsMini = async (query) => {
+  return PgBuilding.find(query).select("_id name").lean();
+};
+
 const createBuilding = async (data) => {
   const building = new PgBuilding(data);
   return building.save();
@@ -669,6 +673,7 @@ export const pgRepository = {
   findBuildingById,
   findBuildingsByOwner,
   findBuildingsByManager,
+  findBuildingsMini,
   createBuilding,
   updateBuildingById,
   deleteBuildingById,

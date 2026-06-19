@@ -46,6 +46,24 @@ export const getBuildings = asyncHandler(async (req, res) => {
   return res.status(200).json(ApiResponse.success(buildings, "Buildings retrieved successfully."));
 });
 
+export const getBuildingsMini = asyncHandler(async (req, res) => {
+  let query = {};
+  if (req.userType === "owner") {
+    query = { owner: req.user._id };
+  } else if (req.userType === "manager") {
+    query = { manager: req.user._id };
+  } else if (req.userType === "admin") {
+    if (req.query.ownerId) {
+      query = { owner: req.query.ownerId };
+    }
+  } else {
+    return res.status(403).json(ApiResponse.error("Access Denied: Owner or Manager role required."));
+  }
+
+  const buildings = await pgRepository.findBuildingsMini(query);
+  return res.status(200).json(ApiResponse.success(buildings, "Buildings list (mini) retrieved successfully."));
+});
+
 export const getRoomsByBuilding = asyncHandler(async (req, res) => {
   const rooms = await pgRepository.findRoomsInBuilding(req.params.buildingId);
   return res.status(200).json(ApiResponse.success(rooms, "Rooms retrieved successfully."));

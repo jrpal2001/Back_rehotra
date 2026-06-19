@@ -18,6 +18,7 @@ import {
   onboardBuilding,
   onboardRoom,
   getBuildings,
+  getBuildingsMini,
   getRoomsByBuilding,
   getRoomsDetailsByBuilding,
   getBuildingFloors,
@@ -152,6 +153,7 @@ router.post("/room/onboard", isOwnerOrManager, upload.any(), uploadManagerDocsTo
 router.patch("/room/:roomId", isOwnerOrManager, upload.any(), uploadManagerDocsToS3, processPgRoomUploads, validate(updateRoomSchema), updatePgRoom);
 router.get("/room/:roomId", isOwnerOrManager, getRoomDetails);
 router.get("/buildings", getBuildings);
+router.get("/buildings/mini", isOwnerOrManagerOrAdmin, getBuildingsMini);
 router.get("/dashboard", isOwnerOrManager, getPgDashboard);
 router.get("/dashboard/beds/rents/total", isOwnerOrManager, getPgDashboardTotalRents);
 router.get("/dashboard/beds/rents/received", isOwnerOrManager, getPgDashboardReceivedRents);

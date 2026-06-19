@@ -430,3 +430,28 @@ If you do not want to schedule updates for next month and want to change the ren
       }
     }
     ```
+
+---
+
+### 📁 Step 7: Get Lightweight PG Buildings List (Mini)
+Retrieve a lightweight list of owned or managed buildings containing only the name and ID of each building.
+
+*   **Role**: Owner / Manager / Admin
+*   **HTTP Method**: `GET`
+*   **URL**: `{{baseUrl}}/pg/buildings/mini`
+*   **Headers**:
+    *   `Authorization`: `Bearer {{token}}`
+*   **Expected Response (`200 OK`)**:
+    ```json
+    {
+      "success": true,
+      "message": "Buildings list (mini) retrieved successfully.",
+      "data": [
+        {
+          "_id": "6a1e977431ce07c843fd8199",
+          "name": "Greenwood coliving PG"
+        }
+      ],
+      "meta": null
+    }
+    ```
