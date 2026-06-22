@@ -1022,6 +1022,11 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       }
     }
 
+    if (payment.previousBalance !== previousBalance) {
+      payment.previousBalance = previousBalance;
+      await payment.save();
+    }
+
     // IST date formatting
     const dueDateIST = moment.tz(payment.dueDate, IST);
     const leaseStartIST = moment.tz(lease.leaseStartDate, IST);

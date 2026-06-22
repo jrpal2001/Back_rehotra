@@ -478,24 +478,43 @@ const tenantProfile = asyncHandler(async (req, res) => {
       const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
       const nowIST = moment.tz("Asia/Kolkata");
 
-      let targetMonth = nowIST.format("MMM");
-      let targetYear = nowIST.year();
+      const paymentMode = leaseDoc.terms?.maintenancePaymentMode || "Postpaid";
+
+      let monthNum = nowIST.month() + 1; // 1-12
+      let yearNum = nowIST.year();
 
       if (queryMonth) {
-        const monthNum = parseInt(queryMonth, 10);
-        if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
-          targetMonth = SHORT_MONTHS[monthNum - 1];
+        const parsedMonth = parseInt(queryMonth, 10);
+        if (!isNaN(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12) {
+          monthNum = parsedMonth;
         } else {
           const idx = SHORT_MONTHS.findIndex(m => m.toLowerCase() === queryMonth.toLowerCase());
-          if (idx !== -1) targetMonth = SHORT_MONTHS[idx];
-          else {
+          if (idx !== -1) {
+            monthNum = idx + 1;
+          } else {
             const idx2 = FULL_MONTHS.findIndex(m => m.toLowerCase() === queryMonth.toLowerCase());
-            if (idx2 !== -1) targetMonth = SHORT_MONTHS[idx2];
-            else targetMonth = queryMonth;
+            if (idx2 !== -1) {
+              monthNum = idx2 + 1;
+            }
           }
         }
       }
-      if (queryYear) targetYear = Number(queryYear);
+
+      if (queryYear) {
+        yearNum = Number(queryYear);
+      }
+
+      // 🔄 If Postpaid, shift the target billing month back by 1 month
+      if (paymentMode === "Postpaid") {
+        monthNum -= 1;
+        if (monthNum === 0) {
+          monthNum = 12;
+          yearNum -= 1;
+        }
+      }
+
+      let targetMonth = SHORT_MONTHS[monthNum - 1];
+      let targetYear = yearNum;
 
       const maintenanceIncluded = leaseDoc.terms?.maintenanceIncluded === true;
 
@@ -505,17 +524,34 @@ const tenantProfile = asyncHandler(async (req, res) => {
           leaseAgreement: leaseDoc._id,
           month: targetMonth,
           year: targetYear,
-        }).lean();
+        });
 
         // Fallback: find next pending installment
-        if (!payment) {
+        if (!payment && !queryMonth && !queryYear) {
           payment = await MaintenancePayment.findOne({
             leaseAgreement: leaseDoc._id,
             status: { $in: ["Pending", "Partially Paid", "Overdue"] },
-          }).sort({ installmentNumber: 1 }).lean();
+          }).sort({ installmentNumber: 1 });
         }
 
         if (payment) {
+          // Find previous installment for previousBalance context
+          let previousBalance = 0;
+          if (payment.installmentNumber > 1) {
+            const prevPayment = await MaintenancePayment.findOne({
+              leaseAgreement: leaseDoc._id,
+              installmentNumber: payment.installmentNumber - 1,
+            }).select("remainingBalance").lean();
+            if (prevPayment) {
+              previousBalance = prevPayment.remainingBalance || 0;
+            }
+          }
+
+          if (payment.previousBalance !== previousBalance) {
+            payment.previousBalance = previousBalance;
+            await payment.save();
+          }
+
           // Fetch expenses linked to this installment
           const installmentExpenses = await LeaseExpense.find({
             leaseAgreement: leaseDoc._id,
@@ -528,7 +564,6 @@ const tenantProfile = asyncHandler(async (req, res) => {
             paymentStatus = "Overdue";
           }
           //maintenance hide for farst month
-          const paymentMode = leaseDoc.terms?.maintenancePaymentMode || "Postpaid";
           const now = moment().tz("Asia/Kolkata").startOf('day');
           const endDateStr = moment.utc(payment.endDate).format("YYYY-MM-DD");
           const endDateIST = moment.tz(endDateStr, "YYYY-MM-DD", "Asia/Kolkata").startOf('day');
