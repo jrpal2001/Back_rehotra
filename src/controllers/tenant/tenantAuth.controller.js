@@ -82,7 +82,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(user._id)
       .populate("owner", "_id fullName phone email role profilePhoto")
       .populate("manager", "_id fullName phone email role profilePhoto")
-      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
+      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
       .populate("flat")
       .populate("securityDeposit.payments") // ✅ Populate security deposit payment transactions
       .select("-refreshToken")
@@ -102,7 +102,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       assignmentDoc = await Assignment.findOne({ _id: assignmentId, tenant: user._id })
         .populate("owner", "_id fullName phone email role profilePhoto")
         .populate("manager", "_id fullName phone email role profilePhoto")
-        .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
+        .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
         .populate("flat")
         .populate("securityDeposit.payments")
         .lean();
@@ -129,7 +129,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         leaseDoc = await LeaseAgreement.findOne({ _id: assignmentId, tenant: user._id })
           .populate("owner", "_id fullName phone email role profilePhoto")
           .populate("manager", "_id fullName phone email role profilePhoto")
-          .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats")
+          .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
           .populate("flat")
           .lean();
 
@@ -749,6 +749,8 @@ const tenantProfile = asyncHandler(async (req, res) => {
         buildingState: tenant.building.buildingState || "",
         buildingPinCode: tenant.building.buildingPinCode || "",
         buildingImage: tenant.building.buildingImage || "",
+        buildingLocation: tenant.building.buildingLocation || "",
+        buildingLocationImage: tenant.building.buildingLocationImage || "",
         totalFlats: tenant.building.totalFlats || 0,
         occupiedFlats: tenant.building.occupiedFlats || 0,
         vacantFlats: tenant.building.vacantFlats || 0,
