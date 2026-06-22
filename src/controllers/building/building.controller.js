@@ -2474,6 +2474,70 @@ const getBuildingDetailById = asyncHandler(async (req, res) => {
   }
 });
 
+const getSimplifiedBuildingsList = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json(ApiResponse.error("Unauthorized"));
+    }
+
+    const role = user.role?.toLowerCase();
+    if (role !== "owner" && role !== "manager") {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only owners or managers can access this route."));
+    }
+
+    let buildings = [];
+
+    if (role === "owner") {
+      buildings = await Building.find(
+        { owner: user._id },
+        { buildingName: 1, floors: 1 }
+      )
+        .sort({ buildingName: 1 })
+        .lean();
+    } else if (role === "manager") {
+      const manager = await Manager.findById(user._id).lean();
+      if (!manager) {
+        return res.status(404).json(ApiResponse.error("Manager not found."));
+      }
+
+      // Building IDs from manager.assignedProperties + manager.managedBuildings
+      const buildingIds = [
+        ...(manager.assignedProperties?.map((p) => p.building).filter(Boolean) || []),
+        ...(manager.managedBuildings || [])
+      ].map(id => id.toString());
+
+      // Query buildings where manager is in building.managers array OR building ID is in buildingIds list
+      buildings = await Building.find(
+        {
+          $or: [
+            { managers: user._id },
+            { _id: { $in: buildingIds } }
+          ]
+        },
+        { buildingName: 1, floors: 1 }
+      )
+        .sort({ buildingName: 1 })
+        .lean();
+    }
+
+    return res.status(200).json(
+      ApiResponse.success(
+        buildings,
+        "Buildings list fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ Error fetching simplified buildings list:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch simplified buildings list", error.message));
+  }
+});
+
 
 export const buildingController = {
   createBuilding,
@@ -2490,5 +2554,6 @@ export const buildingController = {
   getOwnerEmptyflats,
   getBuildingFloorsWithFlats,
   getBuildingDetailById,
-  getFlatsListTolet
+  getFlatsListTolet,
+  getSimplifiedBuildingsList
 };
