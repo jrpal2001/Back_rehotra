@@ -1739,7 +1739,7 @@ const gettenantsbyowner = asyncHandler(async (req, res) => {
     const searchFilter = search
       ? {
         $or: [
-          { fullName: { $regex: search, $options: "i" } },
+          // { fullName: { $regex: search, $options: "i" } },
           { religion: { $regex: search, $options: "i" } },
           { gender: { $regex: search, $options: "i" } },
           { rehotraID: { $regex: search, $options: "i" } },
