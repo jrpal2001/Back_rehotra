@@ -661,7 +661,26 @@ const getFlatById = asyncHandler(async (req, res) => {
 
     const flatObj = {
       ...flat.toObject(),
-      isLease: flat.usageType === "Lease"
+      isLease: flat.usageType === "Lease",
+      fitments: {
+        flushTank: flat.fitments?.flushTank || null,
+        washBasin: flat.fitments?.washBasin || null,
+        westernCommond: flat.fitments?.westernCommond || null,
+        angloIndianCommode: flat.fitments?.angloIndianCommode || null,
+        toiletSprayGunPlastic: flat.fitments?.toiletSprayGunPlastic || null,
+        toiletSprayGunStainlessSteel: flat.fitments?.toiletSprayGunStainlessSteel || null,
+        toiletSprayGunBrass: flat.fitments?.toiletSprayGunBrass || null,
+        plasticTap: flat.fitments?.plasticTap || null,
+        stainlessSteelTap: flat.fitments?.stainlessSteelTap || null,
+        brassTap: flat.fitments?.brassTap || null,
+        kitchenSinkPlasticTap: flat.fitments?.kitchenSinkPlasticTap || null,
+        kitchenSinkStainlessSteelTap: flat.fitments?.kitchenSinkStainlessSteelTap || null,
+        kitchenSinkBrassTap: flat.fitments?.kitchenSinkBrassTap || null,
+        showerPlastic: flat.fitments?.showerPlastic || null,
+        showerStainlessSteel: flat.fitments?.showerStainlessSteel || null,
+        showerBrass: flat.fitments?.showerBrass || null,
+        waterPumpMotor: flat.fitments?.waterPumpMotor || null,
+      }
     };
 
     return res
@@ -1113,6 +1132,25 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         religion: a.tenant?.religion || "",
         education: a.tenant?.education || "",
       })),
+      fitments: {
+        flushTank: flat.fitments?.flushTank || null,
+        washBasin: flat.fitments?.washBasin || null,
+        westernCommond: flat.fitments?.westernCommond || null,
+        angloIndianCommode: flat.fitments?.angloIndianCommode || null,
+        toiletSprayGunPlastic: flat.fitments?.toiletSprayGunPlastic || null,
+        toiletSprayGunStainlessSteel: flat.fitments?.toiletSprayGunStainlessSteel || null,
+        toiletSprayGunBrass: flat.fitments?.toiletSprayGunBrass || null,
+        plasticTap: flat.fitments?.plasticTap || null,
+        stainlessSteelTap: flat.fitments?.stainlessSteelTap || null,
+        brassTap: flat.fitments?.brassTap || null,
+        kitchenSinkPlasticTap: flat.fitments?.kitchenSinkPlasticTap || null,
+        kitchenSinkStainlessSteelTap: flat.fitments?.kitchenSinkStainlessSteelTap || null,
+        kitchenSinkBrassTap: flat.fitments?.kitchenSinkBrassTap || null,
+        showerPlastic: flat.fitments?.showerPlastic || null,
+        showerStainlessSteel: flat.fitments?.showerStainlessSteel || null,
+        showerBrass: flat.fitments?.showerBrass || null,
+        waterPumpMotor: flat.fitments?.waterPumpMotor || null,
+      },
     };
 
     return res.status(200).json(
