@@ -12,6 +12,7 @@ import { leaseRepository } from "./lease.repository.js";
 import { CLOSED_LEASE_STATUSES } from "./LeaseAgreement.model.js";
 import MaintenancePayment from "./LeasePayment.model.js";
 import LeaseExpense from "./LeaseExpense.model.js";
+import LeaseExpensePayment from "./LeaseExpensePayment.model.js";
 import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 import moment from "moment-timezone";
 import { flatRepository } from "./lease.repository.js";
@@ -957,6 +958,22 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
   const expensesTotal = currentExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
 
   // -----------------------------------------------
+  // Query expense payments if maintenanceIncluded = false
+  // -----------------------------------------------
+  let expensePayments = [];
+  if (!maintenanceIncluded) {
+    const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const monthIndex = SHORT_MONTHS.indexOf(targetMonth);
+    const startOfMonth = moment.tz([targetYear, monthIndex !== -1 ? monthIndex : 0, 1], IST).startOf("month").toDate();
+    const endOfMonth = moment.tz([targetYear, monthIndex !== -1 ? monthIndex : 0, 1], IST).endOf("month").toDate();
+
+    expensePayments = await LeaseExpensePayment.find({
+      leaseAgreement: lease._id,
+      paymentDate: { $gte: startOfMonth, $lte: endOfMonth }
+    }).lean();
+  }
+
+  // -----------------------------------------------
   // CASE A: maintenanceIncluded = true → find installment
   // -----------------------------------------------
   if (maintenanceIncluded) {
@@ -990,7 +1007,7 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
 
     if (!payment) {
       // No installments at all
-      return buildEmptyResponse(lease, currentExpenses, expensesTotal, targetMonth, targetYear);
+      return buildEmptyResponse(lease, currentExpenses, expensesTotal, targetMonth, targetYear, expensePayments);
     }
 
     // Find previous installment for previousBalance context
@@ -1092,6 +1109,18 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       // Expenses
       currentExpenses: installmentExpenses,
       nextMonthExpenses: [],
+      payments: payment.paymentDate ? [
+        {
+          paymentId: payment._id,
+          paymentDate: payment.paymentDate,
+          amount: payment.totalPaid || 0,
+          paymentMethod: payment.paymentMode || "",
+          transactionId: payment.transactionId || "",
+          remarks: payment.paymentNote || "",
+          receiptNumber: payment.receiptNumber || "",
+          createdAt: payment.updatedAt || payment.paymentDate,
+        }
+      ] : [],
 
       // Lease-specific
       isLeaseSystem: true,
@@ -1118,13 +1147,13 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
   // -----------------------------------------------
   // CASE B: maintenanceIncluded = false → expenses only
   // -----------------------------------------------
-  return buildEmptyResponse(lease, currentExpenses, expensesTotal, targetMonth, targetYear);
+  return buildEmptyResponse(lease, currentExpenses, expensesTotal, targetMonth, targetYear, expensePayments);
 };
 
 /**
  * Helper: Build a zero-charge response (no maintenance) with only expenses
  */
-const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, targetYear) => {
+const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, targetYear, expensePayments = []) => {
   const now = moment.tz(IST);
   const leaseStartIST = moment.tz(lease.leaseStartDate, IST);
   const leaseEndIST = moment.tz(lease.leaseEndDate, IST);
@@ -1174,6 +1203,17 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
 
     currentExpenses: currentExpenses,
     nextMonthExpenses: [],
+    payments: expensePayments.map(p => ({
+      paymentId: p._id,
+      paymentDate: p.paymentDate,
+      amount: p.amount,
+      paymentMethod: p.paymentMode,
+      transactionId: p.transactionId,
+      remarks: p.paymentNote,
+      receiptNumber: p.receiptNumber,
+      receivedBy: p.receivedBy,
+      createdAt: p.createdAt
+    })),
 
     isLeaseSystem: true,
     maintenanceIncluded: false,
