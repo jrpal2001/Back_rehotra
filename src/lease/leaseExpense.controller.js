@@ -83,6 +83,12 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
     parsedDate = validDate;
   }
 
+  // 🛡️ Validation: Prevent new expenses after the lease end date
+  const leaseEndDateIST = moment.tz(lease.leaseEndDate, IST).endOf("day");
+  if (parsedDate.isAfter(leaseEndDateIST)) {
+    throw new ApiError(400, "Cannot add expenses after the lease end date.");
+  }
+
   const expenseMonth = parsedDate.format("MMM");
   const expenseYear = parsedDate.year();
 
@@ -107,12 +113,30 @@ export const addLeaseExpense = asyncHandler(async (req, res) => {
 
   // If maintenanceIncluded: true → merge into the target month's MaintenancePayment
   if (lease.terms?.maintenanceIncluded) {
-    const maintenancePayment = await MaintenancePayment.findOne({
+    let maintenancePayment = await MaintenancePayment.findOne({
       leaseAgreement: lease._id,
       month: expenseMonth,
       year: expenseYear,
       status: { $nin: ["Paid", "Late Paid"] },
     });
+
+    if (!maintenancePayment) {
+      // Fallback 1: Find by date range (parsedDate is within the installment's stay period)
+      maintenancePayment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+        startDate: { $lte: parsedDate.toDate() },
+        endDate: { $gte: parsedDate.toDate() },
+        status: { $nin: ["Paid", "Late Paid"] },
+      });
+    }
+
+    if (!maintenancePayment && lease.terms?.maintenancePaymentMode === "Postpaid") {
+      // Fallback 2: For postpaid leases, if the expense is added near or on the lease end date,
+      // there might not be a corresponding installment for that month. Merge it into the last installment.
+      maintenancePayment = await MaintenancePayment.findOne({
+        leaseAgreement: lease._id,
+      }).sort({ installmentNumber: -1 });
+    }
 
     if (maintenancePayment) {
       maintenancePayment.expenses.push(expense._id);

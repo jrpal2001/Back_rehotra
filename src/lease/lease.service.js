@@ -977,6 +977,56 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
   // CASE A: maintenanceIncluded = true → find installment
   // -----------------------------------------------
   if (maintenanceIncluded) {
+    // 🩹 Self-Healing: Merge any orphaned merged expenses for this lease
+    const orphanedExpenses = await LeaseExpense.find({
+      leaseAgreement: lease._id,
+      status: "Merged",
+      linkedMaintenancePayment: null,
+    });
+
+    if (orphanedExpenses.length > 0) {
+      for (const expense of orphanedExpenses) {
+        const parsedDate = moment.tz(expense.expenseDate, IST);
+        const expMonth = parsedDate.format("MMM");
+        const expYear = parsedDate.year();
+
+        let mp = await MaintenancePayment.findOne({
+          leaseAgreement: lease._id,
+          month: expMonth,
+          year: expYear,
+        });
+
+        if (!mp) {
+          mp = await MaintenancePayment.findOne({
+            leaseAgreement: lease._id,
+            startDate: { $lte: expense.expenseDate },
+            endDate: { $gte: expense.expenseDate },
+          });
+        }
+
+        if (!mp && paymentMode === "Postpaid") {
+          mp = await MaintenancePayment.findOne({
+            leaseAgreement: lease._id,
+          }).sort({ installmentNumber: -1 });
+        }
+
+        if (mp) {
+          const alreadyLinked = mp.expenses.some(eId => String(eId) === String(expense._id));
+          if (!alreadyLinked) {
+            mp.expenses.push(expense._id);
+            mp.expensesTotal = (mp.expensesTotal || 0) + expense.amount;
+            await mp.save(); // Triggers pre-save hook to recalculate totalPayable
+
+            expense.linkedMaintenancePayment = mp._id;
+            await expense.save();
+
+            // Cascade changes to subsequent payments
+            await cascadeMaintenancePayments(mp.leaseAgreement, mp.installmentNumber + 1);
+          }
+        }
+      }
+    }
+
     let payment = null;
 
     if (paymentMode === "Postpaid" && !isTargetSpecific) {
@@ -1062,6 +1112,16 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       maintenanceAmountToShow = 0;
     }
 
+    const isLeaseExpired = now.isAfter(leaseEndIST.clone().endOf("day"));
+    let statusMessage = "Current maintenance installment.";
+    if (isLeaseExpired) {
+      if (paymentStatus === "Overdue" || remainingBalanceVal > 0) {
+        statusMessage = "Lease period has ended. Outstanding balance must be settled.";
+      } else {
+        statusMessage = "Lease period has ended. Pending owner/manager settlement.";
+      }
+    }
+
     // Build getCurrentRent-shaped response
     const cleanedFlat = cleanFlatDetails(lease.flat);
     const responseData = {
@@ -1132,8 +1192,9 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       maintenanceIncluded: true,
       maintenancePaymentMode: paymentMode,
       isRentHidden: isRentHidden,
+      isLeaseExpired: isLeaseExpired,
 
-      paymentStatusMessage: "Current maintenance installment.",
+      paymentStatusMessage: statusMessage,
 
       // Denormalized
       flatNumber: cleanedFlat?.flatNumber || null,
@@ -1163,6 +1224,12 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
   const leaseStartIST = moment.tz(lease.leaseStartDate, IST);
   const leaseEndIST = moment.tz(lease.leaseEndDate, IST);
   const cleanedFlat = cleanFlatDetails(lease.flat);
+
+  const isLeaseExpired = now.isAfter(leaseEndIST.clone().endOf("day"));
+  let statusMessage = "No maintenance charges. Showing only expenses.";
+  if (isLeaseExpired) {
+    statusMessage = "Lease period has ended. Pending owner/manager settlement.";
+  }
 
   return {
     _id: null,
@@ -1224,8 +1291,9 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
     maintenanceIncluded: false,
     maintenancePaymentMode: lease.terms?.maintenancePaymentMode || "Postpaid",
     isRentHidden: false,
+    isLeaseExpired: isLeaseExpired,
 
-    paymentStatusMessage: "No maintenance charges. Showing only expenses.",
+    paymentStatusMessage: statusMessage,
 
     flatNumber: cleanedFlat?.flatNumber || null,
     buildingName: cleanedFlat?.building?.buildingName || null,
