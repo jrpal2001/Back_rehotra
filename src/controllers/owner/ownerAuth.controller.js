@@ -541,6 +541,7 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
   const maintenanceMonthsToFetch = [
     { month: currentMoment.format("MMM"), year: currentMoment.year() },
     { month: prevMoment.format("MMM"), year: prevMoment.year() },
+    { month: prevPrevMoment.format("MMM"), year: prevPrevMoment.year() }
   ];
 
   const allLeaseMaintenance = await MaintenancePayment.find({
@@ -549,15 +550,88 @@ const getOwnerDashboard = asyncHandler(async (req, res) => {
     path: "flat",
     select: "usageType building",
     populate: { path: "building", select: "owner" }
-  }).lean();
+  })
+  .populate("leaseAgreement", "terms")
+  .lean();
+
+  // 🔄 Bulk resolve and correct previousBalance, totalPayable, remainingBalance, and status in-memory
+  const previousInstallmentQueries = allLeaseMaintenance
+    .filter(m => m.installmentNumber > 1)
+    .map(m => ({
+      leaseAgreement: m.leaseAgreement?._id || m.leaseAgreement,
+      installmentNumber: m.installmentNumber - 1
+    }));
+
+  const prevPaymentsMap = new Map();
+  if (previousInstallmentQueries.length > 0) {
+    const prevPayments = await MaintenancePayment.find({
+      $or: previousInstallmentQueries
+    }).select("leaseAgreement installmentNumber remainingBalance").lean();
+
+    prevPayments.forEach(p => {
+      const leaseIdStr = (p.leaseAgreement?._id || p.leaseAgreement).toString();
+      const key = `${leaseIdStr}-${p.installmentNumber}`;
+      prevPaymentsMap.set(key, p.remainingBalance || 0);
+    });
+  }
+
+  allLeaseMaintenance.forEach(m => {
+    if (m.installmentNumber > 1) {
+      const leaseIdStr = (m.leaseAgreement?._id || m.leaseAgreement).toString();
+      const key = `${leaseIdStr}-${m.installmentNumber - 1}`;
+      const dynamicPreviousBalance = prevPaymentsMap.get(key) || 0;
+
+      m.previousBalance = dynamicPreviousBalance;
+      const rawTotal = (m.maintenanceAmount || 0) + (m.lateFeeAmount || 0) + (m.expensesTotal || 0) + dynamicPreviousBalance - (m.discountAmount || 0);
+      m.totalPayable = Math.max(0, rawTotal);
+      m.remainingBalance = Math.max(0, m.totalPayable - (m.totalPaid || 0));
+
+      if (m.totalPayable === 0 && rawTotal <= 0) {
+        m.status = m.delayDays > 0 ? "Late Paid" : "Paid";
+      } else if (m.totalPaid >= m.totalPayable && m.totalPayable > 0) {
+        m.status = m.delayDays > 0 ? "Late Paid" : "Paid";
+      } else if (m.totalPaid > 0 && m.totalPaid < m.totalPayable) {
+        m.status = "Partially Paid";
+      } else {
+        const now = new Date();
+        if (m.dueDate && now > m.dueDate) {
+          m.status = "Overdue";
+        } else {
+          m.status = "Pending";
+        }
+      }
+    }
+  });
 
   const ownerLeaseMaintenance = allLeaseMaintenance.filter(m => m.flat?.building?.owner?.toString() === ownerId.toString());
 
   const targetMonthShortFormat = currentMoment.format("MMM");
   const lastMonthShortFormat = prevMoment.format("MMM");
 
-  const currentMonthLeases = ownerLeaseMaintenance.filter(m => m.month === targetMonthShortFormat && m.year === yearInt);
-  const lastMonthLeases = ownerLeaseMaintenance.filter(m => m.month === lastMonthShortFormat && m.year === prevMoment.year());
+  // Filter Logic Helper
+  const isForTargetMonth = (payment, dashMonth, dashYear) => {
+    const isPostpaid = payment.leaseAgreement?.terms?.maintenancePaymentMode === "Postpaid";
+
+    if (isPostpaid) {
+      // In postpaid, the installment due/collected in dashMonth is for dashMonth - 1
+      const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const dashMonthIndex = SHORT_MONTHS.indexOf(dashMonth);
+      let expectedMonthNum = dashMonthIndex + 1 - 1; // shift back by 1 month
+      let expectedYear = dashYear;
+      if (expectedMonthNum === 0) {
+        expectedMonthNum = 12;
+        expectedYear -= 1;
+      }
+      const expectedMonthShort = SHORT_MONTHS[expectedMonthNum - 1];
+      return payment.month === expectedMonthShort && payment.year === expectedYear;
+    } else {
+      // Prepaid: due/collected in target month is target month itself
+      return payment.month === dashMonth && payment.year === dashYear;
+    }
+  };
+
+  const currentMonthLeases = ownerLeaseMaintenance.filter(m => isForTargetMonth(m, targetMonthShortFormat, yearInt));
+  const lastMonthLeases = ownerLeaseMaintenance.filter(m => isForTargetMonth(m, lastMonthShortFormat, prevMoment.year()));
 
   const currentMonthTotalLeaseMaintenance = currentMonthLeases.reduce((sum, m) => sum + (m.totalPayable || 0), 0);
   const currentMonthReceivedLeaseMaintenance = currentMonthLeases.reduce((sum, m) => sum + (m.totalPaid || 0), 0);
