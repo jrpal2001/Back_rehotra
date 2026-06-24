@@ -71,16 +71,24 @@ const tenantProfile = asyncHandler(async (req, res) => {
   try {
     const user = req.user; // from verifyJWT
 
-    if (!user || user.role !== "Tenant") {
+    if (!user || !["Tenant", "Owner", "Manager"].includes(user.role)) {
       return res
         .status(403)
-        .json(ApiResponse.error("Access denied. Only tenants can view this profile."));
+        .json(ApiResponse.error("Access denied. Only tenants, owners, or managers can view this profile."));
     }
 
-    const { assignmentId } = req.params;
-    const { month: queryMonth, year: queryYear } = req.query;
+    const { assignmentId, tenantId } = req.params;
+    const { month: queryMonth, year: queryYear, tenantId: queryTenantId } = req.query;
 
-    const tenant = await Tenant.findById(user._id)
+    const targetTenantId = ["Owner", "Manager"].includes(user.role)
+      ? (tenantId || queryTenantId)
+      : user._id;
+
+    if (!targetTenantId) {
+      return res.status(400).json(ApiResponse.error("tenantId is required for owners and managers."));
+    }
+
+    const tenant = await Tenant.findById(targetTenantId)
       .populate("owner", "_id fullName phone email role profilePhoto")
       .populate("manager", "_id fullName phone email role profilePhoto")
       .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
@@ -100,7 +108,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
     // 🆕 If an assignmentId is provided, overlay the specific flat's details onto the tenant object
     if (assignmentId) {
       const Assignment = mongoose.model("Assignment");
-      assignmentDoc = await Assignment.findOne({ _id: assignmentId, tenant: user._id })
+      assignmentDoc = await Assignment.findOne({ _id: assignmentId, tenant: targetTenantId })
         .populate("owner", "_id fullName phone email role profilePhoto")
         .populate("manager", "_id fullName phone email role profilePhoto")
         .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
@@ -127,7 +135,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         tenant.tenantType = assignmentDoc.tenantType || tenant.tenantType;
       } else {
         // Not found in Assignment, maybe it's a LeaseAgreement?
-        leaseDoc = await LeaseAgreement.findOne({ _id: assignmentId, tenant: user._id })
+        leaseDoc = await LeaseAgreement.findOne({ _id: assignmentId, tenant: targetTenantId })
           .populate("owner", "_id fullName phone email role profilePhoto")
           .populate("manager", "_id fullName phone email role profilePhoto")
           .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")

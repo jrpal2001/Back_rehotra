@@ -148,6 +148,9 @@ router.delete('/manager/flat/expense/:expenseId', commonController.deleteFlatExp
 
 router.get('/tenant/profile', tenantAuthController.tenantProfile);
 router.get('/tenant/profile/:assignmentId', tenantAuthController.tenantProfile);
+router.get('/owner-manager/tenant/profile/:tenantId', tenantAuthController.tenantProfile);
+router.get('/owner-manager/tenant/profile/:tenantId/:assignmentId', tenantAuthController.tenantProfile);
+
 router.route('/tenant/profile/:id').patch(upload.any(), uploadManagerDocsToS3, tenantAuthController.tenantEditProfile).delete(tenantAuthController.tenantDeleteProfile);
 router.get("/get-tenants", ownerAuthController.gettenantsbyowner);
 
