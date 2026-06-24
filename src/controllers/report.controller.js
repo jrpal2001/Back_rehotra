@@ -14,6 +14,7 @@ import { User } from "../models/users/User.model.js";
 import Service from "../models/Services.js";
 import Flat from "../models/Flat.model.js";
 import Building from "../models/Building.model.js";
+import Assignment from "../models/Assignment.model.js";
 import Rent from "../models/rent.model.js";
 import FlatExpense from "../models/flatExpense.model.js";
 import Payment from "../models/payment.model.js";
@@ -72,10 +73,10 @@ const getbuildings = asyncHandler(async (req, res) => {
         const rentFlatIdList = rentFlatIds.map(f => f._id);
 
         // Get active tenant count for this building
-        const activeTenants = await Tenant.countDocuments({
+        const activeTenants = await Assignment.countDocuments({
           building: b._id,
           flat: { $in: rentFlatIdList },
-          isActiveTenant: true,
+          status: "Active",
         });
 
         // Get moved out tenant count from Flat.previousTenants
@@ -158,18 +159,48 @@ const getalltenants = asyncHandler(async (req, res) => {
     const rentFlatIds = await Flat.find({ building: buildingId, usageType: "Rent" }).select("_id").lean();
     const rentFlatIdList = rentFlatIds.map(f => f._id);
 
-    // 4️⃣ Fetch Active Tenants
-    const activeTenantsRaw = await Tenant.find({
+    // 4️⃣ Fetch Active Tenants via Assignments
+    const activeAssignments = await Assignment.find({
       building: buildingId,
       flat: { $in: rentFlatIdList },
-      isActiveTenant: true,
+      status: "Active",
     })
+      .populate({
+        path: "tenant",
+        select: "-refreshTokens -FcmTokens -password -__v"
+      })
       .populate("owner", "fullName phone email")
       .populate("manager", "fullName phone email")
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("flat", "flatNumber floorLabel rent securityDeposit")
-      .populate("rentHistory") // full history
+      .populate("rentHistory")
       .lean();
+
+    const activeTenantsRaw = activeAssignments.map(assignment => {
+      if (!assignment.tenant) return null;
+      return {
+        ...assignment.tenant,
+        _id: assignment.tenant._id,
+        owner: assignment.owner,
+        manager: assignment.manager,
+        building: assignment.building,
+        flat: assignment.flat,
+        rentHistory: assignment.rentHistory || [],
+        isActiveTenant: true,
+        rentAmount: assignment.rentAmount,
+        leaseStart: assignment.leaseStart,
+        leaseEnd: assignment.leaseEnd,
+        rentDueDay: assignment.rentDueDay,
+        securityDeposit: assignment.securityDeposit,
+        parking: assignment.parking,
+        totalMembers: assignment.totalMembers,
+        petsAllowed: assignment.petsAllowed,
+        foodPreference: assignment.foodPreference,
+        rentStatus: assignment.rentStatus,
+        conditions: assignment.conditions,
+        rentIncreaseHistory: assignment.rentIncreaseHistory,
+      };
+    }).filter(Boolean);
 
     // 5️⃣ Process Active Tenants (Add Due Date & Total Members)
     const Rent = mongoose.model("Rent");
@@ -293,18 +324,48 @@ const getAllBuildingsTenants = asyncHandler(async (req, res) => {
         const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
         const rentFlatIdList = rentFlatIds.map(f => f._id);
 
-        // Fetch all active tenants in this building
-        const tenants = await Tenant.find({
+        // Fetch all active tenants in this building via Assignments
+        const activeAssignments = await Assignment.find({
           building: building._id,
           flat: { $in: rentFlatIdList },
-          isActiveTenant: true,
+          status: "Active",
         })
+          .populate({
+            path: "tenant",
+            select: "-refreshTokens -FcmTokens -password -__v"
+          })
           .populate("owner", "fullName phone email")
           .populate("manager", "fullName phone email")
           .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
           .populate("flat", "flatNumber floorLabel rent securityDeposit")
           .populate("rentHistory")
           .lean();
+
+        const tenants = activeAssignments.map(assignment => {
+          if (!assignment.tenant) return null;
+          return {
+            ...assignment.tenant,
+            _id: assignment.tenant._id,
+            owner: assignment.owner,
+            manager: assignment.manager,
+            building: assignment.building,
+            flat: assignment.flat,
+            rentHistory: assignment.rentHistory || [],
+            isActiveTenant: true,
+            rentAmount: assignment.rentAmount,
+            leaseStart: assignment.leaseStart,
+            leaseEnd: assignment.leaseEnd,
+            rentDueDay: assignment.rentDueDay,
+            securityDeposit: assignment.securityDeposit,
+            parking: assignment.parking,
+            totalMembers: assignment.totalMembers,
+            petsAllowed: assignment.petsAllowed,
+            foodPreference: assignment.foodPreference,
+            rentStatus: assignment.rentStatus,
+            conditions: assignment.conditions,
+            rentIncreaseHistory: assignment.rentIncreaseHistory,
+          };
+        }).filter(Boolean);
 
         if (!tenants.length) {
           return {
@@ -349,9 +410,14 @@ const getAllBuildingsTenants = asyncHandler(async (req, res) => {
     );
 
     // 4️⃣ Fetch Unassigned Tenants (Not assigned to any building)
+    const activeTenantIds = await Assignment.find({
+      owner: user._id,
+      status: "Active",
+    }).distinct("tenant");
+
     const unassignedTenants = await Tenant.find({
       owner: user._id,
-      building: null,
+      _id: { $nin: activeTenantIds },
     })
       .populate("owner", "fullName phone email")
       .populate("manager", "fullName phone email")
@@ -484,31 +550,62 @@ const getManagerAllBuildingsTenants = asyncHandler(async (req, res) => {
     const RentModel = mongoose.model("Rent");
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
+        const assignedFlatIds = assignedFlatsByBuilding[building._id.toString()] || [];
         // Fetch rent-only flats
         const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
         const rentFlatIdList = rentFlatIds.map(f => f._id.toString());
         const filteredFlatIds = assignedFlatIds.filter(id => rentFlatIdList.includes(id.toString()));
 
-        // Build tenant query - filter by assigned flats if specified
-        const tenantQuery = {
+        // Build assignment query - filter by assigned flats if specified
+        const assignmentQuery = {
           building: building._id,
-          isActiveTenant: true,
+          status: "Active",
         };
 
         if (assignedFlatIds.length > 0) {
-          tenantQuery.flat = { $in: filteredFlatIds };
+          assignmentQuery.flat = { $in: filteredFlatIds };
         } else {
-          tenantQuery.flat = { $in: rentFlatIdList };
+          assignmentQuery.flat = { $in: rentFlatIdList };
         }
 
-        // Fetch tenants in assigned flats
-        const tenants = await Tenant.find(tenantQuery)
+        // Fetch active assignments
+        const activeAssignments = await Assignment.find(assignmentQuery)
+          .populate({
+            path: "tenant",
+            select: "-refreshTokens -FcmTokens -password -__v"
+          })
           .populate("owner", "fullName phone email")
           .populate("manager", "fullName phone email")
           .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
           .populate("flat", "flatNumber floorLabel rent securityDeposit")
           .populate("rentHistory")
           .lean();
+
+        const tenants = activeAssignments.map(assignment => {
+          if (!assignment.tenant) return null;
+          return {
+            ...assignment.tenant,
+            _id: assignment.tenant._id,
+            owner: assignment.owner,
+            manager: assignment.manager,
+            building: assignment.building,
+            flat: assignment.flat,
+            rentHistory: assignment.rentHistory || [],
+            isActiveTenant: true,
+            rentAmount: assignment.rentAmount,
+            leaseStart: assignment.leaseStart,
+            leaseEnd: assignment.leaseEnd,
+            rentDueDay: assignment.rentDueDay,
+            securityDeposit: assignment.securityDeposit,
+            parking: assignment.parking,
+            totalMembers: assignment.totalMembers,
+            petsAllowed: assignment.petsAllowed,
+            foodPreference: assignment.foodPreference,
+            rentStatus: assignment.rentStatus,
+            conditions: assignment.conditions,
+            rentIncreaseHistory: assignment.rentIncreaseHistory,
+          };
+        }).filter(Boolean);
 
         if (!tenants.length) {
           return {
@@ -613,16 +710,46 @@ const getsecurityDeposit = asyncHandler(async (req, res) => {
     const rentFlatIds = await Flat.find({ building: buildingId, usageType: "Rent" }).select("_id").lean();
     const rentFlatIdList = rentFlatIds.map(f => f._id);
 
-    // 4️⃣ Fetch tenants with active status in this building
-    const tenants = await Tenant.find({
+    // 4️⃣ Fetch tenants with active status in this building via Assignments
+    const activeAssignments = await Assignment.find({
       building: buildingId,
       flat: { $in: rentFlatIdList },
-      isActiveTenant: true,
+      status: "Active",
     })
+      .populate({
+        path: "tenant",
+        select: "-refreshTokens -FcmTokens -password -__v"
+      })
       .populate("flat", "flatNumber floorLabel securityDeposit rent")
       .populate("owner", "fullName phone")
       .populate("manager", "fullName phone")
       .lean();
+
+    const tenants = activeAssignments.map(assignment => {
+      if (!assignment.tenant) return null;
+      return {
+        ...assignment.tenant,
+        _id: assignment.tenant._id,
+        owner: assignment.owner,
+        manager: assignment.manager,
+        building: assignment.building,
+        flat: assignment.flat,
+        rentHistory: assignment.rentHistory || [],
+        isActiveTenant: true,
+        rentAmount: assignment.rentAmount,
+        leaseStart: assignment.leaseStart,
+        leaseEnd: assignment.leaseEnd,
+        rentDueDay: assignment.rentDueDay,
+        securityDeposit: assignment.securityDeposit,
+        parking: assignment.parking,
+        totalMembers: assignment.totalMembers,
+        petsAllowed: assignment.petsAllowed,
+        foodPreference: assignment.foodPreference,
+        rentStatus: assignment.rentStatus,
+        conditions: assignment.conditions,
+        rentIncreaseHistory: assignment.rentIncreaseHistory,
+      };
+    }).filter(Boolean);
 
     if (!tenants.length) {
       return res
@@ -741,16 +868,46 @@ const getAllBuildingsSecurityDeposit = asyncHandler(async (req, res) => {
         const rentFlatIds = await Flat.find({ building: building._id, usageType: "Rent" }).select("_id").lean();
         const rentFlatIdList = rentFlatIds.map(f => f._id);
 
-        // Fetch tenants with active status in this building
-        const tenants = await Tenant.find({
+        // Fetch tenants with active status in this building via Assignments
+        const activeAssignments = await Assignment.find({
           building: building._id,
           flat: { $in: rentFlatIdList },
-          isActiveTenant: true,
+          status: "Active",
         })
+          .populate({
+            path: "tenant",
+            select: "-refreshTokens -FcmTokens -password -__v"
+          })
           .populate("flat", "flatNumber floorLabel securityDeposit rent")
           .populate("owner", "fullName phone")
           .populate("manager", "fullName phone")
           .lean();
+
+        const tenants = activeAssignments.map(assignment => {
+          if (!assignment.tenant) return null;
+          return {
+            ...assignment.tenant,
+            _id: assignment.tenant._id,
+            owner: assignment.owner,
+            manager: assignment.manager,
+            building: assignment.building,
+            flat: assignment.flat,
+            rentHistory: assignment.rentHistory || [],
+            isActiveTenant: true,
+            rentAmount: assignment.rentAmount,
+            leaseStart: assignment.leaseStart,
+            leaseEnd: assignment.leaseEnd,
+            rentDueDay: assignment.rentDueDay,
+            securityDeposit: assignment.securityDeposit,
+            parking: assignment.parking,
+            totalMembers: assignment.totalMembers,
+            petsAllowed: assignment.petsAllowed,
+            foodPreference: assignment.foodPreference,
+            rentStatus: assignment.rentStatus,
+            conditions: assignment.conditions,
+            rentIncreaseHistory: assignment.rentIncreaseHistory,
+          };
+        }).filter(Boolean);
 
         if (!tenants.length) {
           return {
@@ -1453,16 +1610,45 @@ const rentdetails = asyncHandler(async (req, res) => {
       };
     });
 
-    // ✅ Fetch all active tenants in this building for security deposit details (independent of rent records)
-    const allTenants = await Tenant.find({
+    // ✅ Fetch all active tenants in this building via Assignments (independent of rent records)
+    const activeAssignmentsForDeposit = await Assignment.find({
       building: building._id,
       flat: { $in: rentFlatIdList },
-      isActiveTenant: true,
+      status: "Active",
     })
+      .populate({
+        path: "tenant",
+        select: "-refreshTokens -FcmTokens -password -__v"
+      })
       .populate("flat", "flatNumber floorLabel securityDeposit rent")
       .populate("owner", "fullName phone")
       .populate("manager", "fullName phone")
       .lean();
+
+    const allTenants = activeAssignmentsForDeposit.map(assignment => {
+      if (!assignment.tenant) return null;
+      return {
+        ...assignment.tenant,
+        _id: assignment.tenant._id,
+        owner: assignment.owner,
+        manager: assignment.manager,
+        building: assignment.building || building._id,
+        flat: assignment.flat,
+        isActiveTenant: true,
+        rentAmount: assignment.rentAmount,
+        leaseStart: assignment.leaseStart,
+        leaseEnd: assignment.leaseEnd,
+        rentDueDay: assignment.rentDueDay,
+        securityDeposit: assignment.securityDeposit,
+        parking: assignment.parking,
+        totalMembers: assignment.totalMembers,
+        petsAllowed: assignment.petsAllowed,
+        foodPreference: assignment.foodPreference,
+        rentStatus: assignment.rentStatus,
+        conditions: assignment.conditions,
+        rentIncreaseHistory: assignment.rentIncreaseHistory,
+      };
+    }).filter(Boolean);
 
     // Fetch all security deposit payments for all tenants in this building
     const allTenantIds = allTenants.map((t) => t._id);
@@ -1983,16 +2169,45 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
         const rentFlatIds = await Flat.find({ building: buildingReport.buildingId, usageType: "Rent" }).select("_id").lean();
         const rentFlatIdList = rentFlatIds.map(f => f._id);
 
-        // Fetch all active tenants in this building
-        const allTenants = await Tenant.find({
+        // Fetch all active tenants in this building via Assignments
+        const activeAssignmentsForDeposit = await Assignment.find({
           building: buildingReport.buildingId,
           flat: { $in: rentFlatIdList },
-          isActiveTenant: true,
+          status: "Active",
         })
+          .populate({
+            path: "tenant",
+            select: "-refreshTokens -FcmTokens -password -__v"
+          })
           .populate("flat", "flatNumber floorLabel securityDeposit rent")
           .populate("owner", "fullName phone")
           .populate("manager", "fullName phone")
           .lean();
+
+        const allTenants = activeAssignmentsForDeposit.map(assignment => {
+          if (!assignment.tenant) return null;
+          return {
+            ...assignment.tenant,
+            _id: assignment.tenant._id,
+            owner: assignment.owner,
+            manager: assignment.manager,
+            building: assignment.building || buildingReport.buildingId,
+            flat: assignment.flat,
+            isActiveTenant: true,
+            rentAmount: assignment.rentAmount,
+            leaseStart: assignment.leaseStart,
+            leaseEnd: assignment.leaseEnd,
+            rentDueDay: assignment.rentDueDay,
+            securityDeposit: assignment.securityDeposit,
+            parking: assignment.parking,
+            totalMembers: assignment.totalMembers,
+            petsAllowed: assignment.petsAllowed,
+            foodPreference: assignment.foodPreference,
+            rentStatus: assignment.rentStatus,
+            conditions: assignment.conditions,
+            rentIncreaseHistory: assignment.rentIncreaseHistory,
+          };
+        }).filter(Boolean);
 
         if (!allTenants.length) {
           return {
@@ -2284,9 +2499,9 @@ const managerbuildings = asyncHandler(async (req, res) => {
         const occupiedFlats = flats.filter((flat) => flat.isAvailable === false).length;
         const emptyFlats = totalFlats - occupiedFlats;
 
-        const totalTenants = await Tenant.countDocuments({
+        const totalTenants = await Assignment.countDocuments({
           building: b._id,
-          isActiveTenant: true,
+          status: "Active",
           manager: user._id,
           flat: { $in: flats.map((f) => f._id) },
         });
