@@ -2494,7 +2494,7 @@ const getSimplifiedBuildingsList = asyncHandler(async (req, res) => {
     if (role === "owner") {
       buildings = await Building.find(
         { owner: user._id },
-        { buildingName: 1, floors: 1 }
+        { buildingName: 1, floors: 1, buildingLocation: 1 }
       )
         .sort({ buildingName: 1 })
         .lean();
@@ -2518,7 +2518,7 @@ const getSimplifiedBuildingsList = asyncHandler(async (req, res) => {
             { _id: { $in: buildingIds } }
           ]
         },
-        { buildingName: 1, floors: 1 }
+        { buildingName: 1, floors: 1, buildingLocation: 1 }
       )
         .sort({ buildingName: 1 })
         .lean();
