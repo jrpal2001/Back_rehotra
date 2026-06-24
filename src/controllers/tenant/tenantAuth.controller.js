@@ -263,6 +263,62 @@ const tenantProfile = asyncHandler(async (req, res) => {
         ? currentTenancyRentRecords.sort((a, b) => new Date(b.rentStartDate) - new Date(a.rentStartDate))[0]
         : activeRents[0] || rentRecords[0];
     }
+
+    // 🛠️ SELF-HEALING: Reconcile rent's previousBalance and remainingBalance if inconsistent
+    if (latestActiveRent) {
+      const prevRentsForHealing = await Rent.find({
+        tenant: tenant._id,
+        flat: latestActiveRent.flat?._id || latestActiveRent.flat,
+        status: "Active",
+        rentStartDate: { $lt: latestActiveRent.rentStartDate },
+      }).sort({ rentStartDate: 1 });
+
+      let expectedPreviousBalance = 0;
+      if (prevRentsForHealing.length > 0) {
+        expectedPreviousBalance = prevRentsForHealing.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
+      }
+
+      const calcTotalPayable = (opts) => 
+        (opts.baseRent || 0) + (opts.previousBalance || 0) + (opts.maintenanceCharges || 0) + (opts.expenses || 0) - (opts.discountAmount || 0);
+
+      const currentTotalPayable = calcTotalPayable({
+        baseRent: latestActiveRent.baseRent || 0,
+        previousBalance: expectedPreviousBalance,
+        maintenanceCharges: latestActiveRent.maintenanceCharges || 0,
+        expenses: latestActiveRent.expenses || 0,
+        discountAmount: latestActiveRent.discountAmount || 0,
+      });
+
+      if (Math.abs((latestActiveRent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((latestActiveRent.totalPayable || 0) - currentTotalPayable) > 1) {
+        const remaining = Math.max(0, currentTotalPayable - (latestActiveRent.totalPaid || 0));
+
+        let healedStatus = latestActiveRent.paymentStatus;
+        if (remaining <= 0 && currentTotalPayable > 0) {
+          healedStatus = (latestActiveRent.lastPaymentDate && latestActiveRent.rentDueDate &&
+            latestActiveRent.lastPaymentDate > moment(latestActiveRent.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
+            ? "Late Paid" : "Paid";
+        } else if (remaining > 0 && remaining < currentTotalPayable) {
+          healedStatus = "Partially Paid";
+        } else if (remaining === currentTotalPayable) {
+          healedStatus = "Pending";
+        }
+
+        await Rent.findByIdAndUpdate(latestActiveRent._id, {
+          previousBalance: expectedPreviousBalance,
+          totalPayable: currentTotalPayable,
+          remainingBalance: remaining,
+          paymentStatus: healedStatus
+        });
+
+        // Update in-memory values for correct response mapping
+        latestActiveRent.previousBalance = expectedPreviousBalance;
+        latestActiveRent.totalPayable = currentTotalPayable;
+        latestActiveRent.remainingBalance = remaining;
+        latestActiveRent.paymentStatus = healedStatus;
+      }
+    }
+    // end of SELF-HEALING: Reconcile rent's 
+
     const currentRentStatus = latestActiveRent?.paymentStatus || tenant.rentStatus || "";
 
     // CRITICAL: Detect current assignment start based on rent records,
