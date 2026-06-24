@@ -710,6 +710,7 @@ const getLeaseAmountPayments = async ({ leaseId, page, limit }) => {
  * 📋 Get all maintenance payments for a lease
  */
 const getMaintenancePayments = async ({ leaseId, page, limit }) => {
+  await cascadeMaintenancePayments(leaseId, 1);
   return leaseRepository.findMaintenancePaymentsByLease(leaseId, page, limit);
 };
 
@@ -911,36 +912,50 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
   }
 
   const now = moment.tz(IST);
-  let targetMonth = now.format("MMM"); // Default: "May"
-  let targetYear = now.year();
-  let isTargetSpecific = false;
-
   const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+  let monthNum = now.month() + 1; // 1-12
+  let yearNum = now.year();
+  let isTargetSpecific = false;
+
   if (month) {
-    const monthNum = parseInt(month, 10);
-    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
-      targetMonth = SHORT_MONTHS[monthNum - 1];
+    const parsedMonth = parseInt(month, 10);
+    if (!isNaN(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12) {
+      monthNum = parsedMonth;
     } else {
       const idx = SHORT_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
-      if (idx !== -1) targetMonth = SHORT_MONTHS[idx];
-      else {
+      if (idx !== -1) {
+        monthNum = idx + 1;
+      } else {
         const idx2 = FULL_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
-        if (idx2 !== -1) targetMonth = SHORT_MONTHS[idx2];
-        else targetMonth = month; // fallback
+        if (idx2 !== -1) {
+          monthNum = idx2 + 1;
+        }
       }
     }
     isTargetSpecific = true;
   }
 
   if (year) {
-    targetYear = Number(year);
+    yearNum = Number(year);
     isTargetSpecific = true;
   }
 
   const maintenanceIncluded = lease.terms?.maintenanceIncluded === true;
   const paymentMode = lease.terms?.maintenancePaymentMode || "Prepaid";
+
+  // 🔄 If Postpaid, shift the target billing month back by 1 month
+  if (paymentMode === "Postpaid") {
+    monthNum -= 1;
+    if (monthNum === 0) {
+      monthNum = 12;
+      yearNum -= 1;
+    }
+  }
+
+  const targetMonth = SHORT_MONTHS[monthNum - 1];
+  const targetYear = yearNum;
 
   // -----------------------------------------------
   // Fetch current month's expenses for this lease
@@ -1075,6 +1090,7 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
     if (payment.previousBalance !== previousBalance) {
       payment.previousBalance = previousBalance;
       await payment.save();
+      await cascadeMaintenancePayments(lease._id, payment.installmentNumber + 1);
     }
 
     // IST date formatting
@@ -1309,6 +1325,9 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
 const getPaymentSummary = async ({ leaseId }) => {
   const lease = await leaseRepository.findLeaseById(leaseId);
   if (!lease) throw new ApiError(404, "Lease agreement not found.");
+
+  // Heal all maintenance payments before calculating the summary
+  await cascadeMaintenancePayments(lease._id, 1);
 
   // Lease amount summary
   const leaseAmountSummary = {
