@@ -346,11 +346,16 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
     };
 
 
+    const hasMinDistanceFilter = minDistance !== undefined && minDistance !== null && minDistance !== "";
+    const hasMaxDistanceFilter = maxDistance !== undefined && maxDistance !== null && maxDistance !== "";
+
     return res.status(200).json(
       ApiResponse.success(
         {
           userLocation: { latitude, longitude },
           searchRadius: { min: minDistanceKm, max: maxDistanceKm },
+          ...(!hasMinDistanceFilter && { defaultMinDistance: 0 }),
+          ...(!hasMaxDistanceFilter && { defaultMaxDistance: 50 }),
           totalProviders: providersWithDistance.length,
           providers: paginatedProviders,
           groupedCount: {
