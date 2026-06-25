@@ -2506,6 +2506,74 @@ const tenantMaintenanceDetails = asyncHandler(async (req, res) => {
   }
 });
 
+// 📊 GET TENANT LEASE AGREEMENT BY LEASE AGREEMENT ID
+const tenantLeaseAgreement = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType;
+    const { leaseAgreementId } = req.params;
+
+    // Only tenants can access their own agreement
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res
+        .status(403)
+        .json(ApiResponse.error("Access denied. Only tenants can view their agreement"));
+    }
+
+    if (!leaseAgreementId) {
+      return res.status(400).json(ApiResponse.error("Lease Agreement ID is required"));
+    }
+
+    const leaseAgreement = await LeaseAgreement.findById(leaseAgreementId)
+      .populate("tenant", "fullName phone rehotraID")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    if (!leaseAgreement) {
+      return res.status(404).json(ApiResponse.error("Lease Agreement not found"));
+    }
+
+    if (leaseAgreement.tenant?._id?.toString() !== user._id.toString()) {
+      return res.status(403).json(ApiResponse.error("Access denied. You do not own this lease agreement."));
+    }
+
+    const agreementUrl = leaseAgreement.agreementDocument || null;
+
+    if (!agreementUrl) {
+      return res.status(404).json(ApiResponse.error("No agreement file found for this lease agreement"));
+    }
+
+    const response = {
+      tenant: {
+        id: leaseAgreement.tenant._id,
+        name: leaseAgreement.tenant.fullName,
+        phone: leaseAgreement.tenant.phone,
+        rehotraID: leaseAgreement.tenant.rehotraID,
+      },
+      flat: leaseAgreement.flat,
+      building: leaseAgreement.building,
+      agreement: agreementUrl,
+      conditions: {
+        leaseStartDate: leaseAgreement.leaseStartDate,
+        leaseEndDate: leaseAgreement.leaseEndDate,
+        leaseAmount: leaseAgreement.leaseAmount,
+        status: leaseAgreement.status,
+      },
+    };
+
+    return res
+      .status(200)
+      .json(ApiResponse.success(response, "Lease Agreement fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching tenant lease agreement:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch lease agreement", error.message));
+  }
+});
+
 export const leaseReportController = {
   getLeaseBuildings,
   getAllLeaseTenants,
@@ -2522,5 +2590,6 @@ export const leaseReportController = {
   managerLeaseDetails,
   managerAllBuildingsLeaseDetails,
   tenantLeaseDetails,
-  tenantMaintenanceDetails
+  tenantMaintenanceDetails,
+  tenantLeaseAgreement
 };

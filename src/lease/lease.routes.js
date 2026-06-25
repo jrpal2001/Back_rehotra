@@ -252,6 +252,7 @@ router.get("/report/lease/manager/all-buildings-details", leaseReportController.
 // Tenant lease report
 router.get("/report/lease/tenant/details", leaseReportController.tenantLeaseDetails);
 router.get("/report/lease/tenant/maintenance", leaseReportController.tenantMaintenanceDetails);
+router.get("/report/lease/tenant/:leaseAgreementId", leaseReportController.tenantLeaseAgreement);
 
 // Get lease details (must be LAST among /:id routes)
 router.get("/:id", getLeaseDetails);
