@@ -13,6 +13,7 @@ import { CLOSED_LEASE_STATUSES } from "./LeaseAgreement.model.js";
 import MaintenancePayment from "./LeasePayment.model.js";
 import LeaseExpense from "./LeaseExpense.model.js";
 import LeaseExpensePayment from "./LeaseExpensePayment.model.js";
+import LeaseMaintenancePaymentRecord from "./LeaseMaintenancePaymentRecord.model.js";
 import { deleteObjectByUrl } from "../utils/Aws/deletObject.js";
 import moment from "moment-timezone";
 import { flatRepository } from "./lease.repository.js";
@@ -836,6 +837,30 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
     payment.receiptNumber = await generateReceiptNumber(lease.owner, "LMP", new Date());
   }
 
+  // Generate a unique receipt number for this specific payment transaction
+  if (lease) {
+    const recordReceiptNumber = await generateReceiptNumber(lease.owner, "LMP", new Date());
+    const roleKey = String(userType || user?.role || "").toLowerCase();
+    const receivedBy = roleKey === "owner" ? "Owner" : "Manager";
+
+    await LeaseMaintenancePaymentRecord.create({
+      tenant: payment.tenant,
+      flat: payment.flat,
+      building: lease.building,
+      owner: lease.owner,
+      manager: lease.manager,
+      leaseAgreement: payment.leaseAgreement,
+      maintenancePayment: payment._id,
+      paymentDate: new Date(),
+      amount,
+      paymentMethod: paymentMode || "Other",
+      transactionId: transactionId || null,
+      remarks: paymentNote || null,
+      receivedBy,
+      receiptNumber: recordReceiptNumber,
+    });
+  }
+
   // Status is auto-updated by the pre-save hook
   await leaseRepository.saveMaintenancePayment(payment);
 
@@ -1138,6 +1163,36 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       }
     }
 
+    const paymentRecords = await LeaseMaintenancePaymentRecord.find({
+      maintenancePayment: payment._id
+    }).lean();
+
+    let paymentList = paymentRecords.map(rec => ({
+      paymentId: rec._id,
+      paymentDate: rec.paymentDate,
+      amount: rec.amount,
+      paymentMethod: rec.paymentMethod,
+      transactionId: rec.transactionId || "",
+      remarks: rec.remarks || "",
+      receiptNumber: rec.receiptNumber || "",
+      createdAt: rec.createdAt || rec.paymentDate,
+    }));
+
+    if (paymentList.length === 0 && payment.paymentDate) {
+      paymentList = [
+        {
+          paymentId: payment._id,
+          paymentDate: payment.paymentDate,
+          amount: payment.totalPaid || 0,
+          paymentMethod: payment.paymentMode || "",
+          transactionId: payment.transactionId || "",
+          remarks: payment.paymentNote || "",
+          receiptNumber: payment.receiptNumber || "",
+          createdAt: payment.updatedAt || payment.paymentDate,
+        }
+      ];
+    }
+
     // Build getCurrentRent-shaped response
     const cleanedFlat = cleanFlatDetails(lease.flat);
     const responseData = {
@@ -1190,18 +1245,7 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       // Expenses
       currentExpenses: installmentExpenses,
       nextMonthExpenses: [],
-      payments: payment.paymentDate ? [
-        {
-          paymentId: payment._id,
-          paymentDate: payment.paymentDate,
-          amount: payment.totalPaid || 0,
-          paymentMethod: payment.paymentMode || "",
-          transactionId: payment.transactionId || "",
-          remarks: payment.paymentNote || "",
-          receiptNumber: payment.receiptNumber || "",
-          createdAt: payment.updatedAt || payment.paymentDate,
-        }
-      ] : [],
+      payments: paymentList,
 
       // Lease-specific
       isLeaseSystem: true,

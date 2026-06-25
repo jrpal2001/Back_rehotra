@@ -11,6 +11,8 @@ import { LeaseAgreement } from "./LeaseAgreement.model.js";
 import { MaintenancePayment } from "./LeasePayment.model.js";
 import { LeaseAmountPayment } from "./LeaseAmountPayment.model.js";
 import { LeaseExpense } from "./LeaseExpense.model.js";
+import LeaseMaintenancePaymentRecord from "./LeaseMaintenancePaymentRecord.model.js";
+import Rent from "../models/rent.model.js";
 
 
 // 📊 GET LEASE BUILDINGS (Owner)
@@ -985,11 +987,46 @@ const leaseDetails = asyncHandler(async (req, res) => {
       leasePaymentsByTenant[tenantId].push(p);
     });
 
+    const maintenancePaymentIds = maintenanceRecords.map(r => r._id);
+    const maintenancePaymentRecords = await LeaseMaintenancePaymentRecord.find({
+      maintenancePayment: { $in: maintenancePaymentIds }
+    }).lean();
+
+    const maintenancePaymentsByMaint = {};
+    maintenancePaymentRecords.forEach(rec => {
+      const maintId = rec.maintenancePayment.toString();
+      if (!maintenancePaymentsByMaint[maintId]) {
+        maintenancePaymentsByMaint[maintId] = [];
+      }
+      maintenancePaymentsByMaint[maintId].push({
+        paymentId: rec._id,
+        amount: rec.amount,
+        paymentDate: rec.paymentDate,
+        paymentMethod: rec.paymentMethod,
+        transactionId: rec.transactionId,
+        remarks: rec.remarks,
+        receiptNumber: rec.receiptNumber || null
+      });
+    });
+
     const leaseDetailsList = await Promise.all(
       maintenanceRecords.map(async (maint) => {
         const tenantId = maint.tenant?._id?.toString();
         const agreement = maint.leaseAgreement || {};
         const tenantLeasePayments = leasePaymentsByTenant[tenantId] || [];
+
+        let maintHistory = maintenancePaymentsByMaint[maint._id.toString()] || [];
+        if (maintHistory.length === 0 && maint.totalPaid > 0) {
+          maintHistory = [{
+            paymentId: maint._id,
+            amount: maint.totalPaid,
+            paymentDate: maint.paymentDate,
+            paymentMethod: maint.paymentMode,
+            transactionId: maint.transactionId,
+            remarks: maint.paymentNote,
+            receiptNumber: maint.receiptNumber || null
+          }];
+        }
 
         return {
           maintenancePaymentId: maint._id,
@@ -1023,15 +1060,7 @@ const leaseDetails = asyncHandler(async (req, res) => {
           remainingBalance: maint.remainingBalance || 0,
           paymentStatus: maint.status,
           dueDate: maint.dueDate || null,
-          maintenancePaymentHistory: [{
-            paymentId: maint._id,
-            amount: maint.totalPaid,
-            paymentDate: maint.paymentDate,
-            paymentMethod: maint.paymentMode,
-            transactionId: maint.transactionId,
-            remarks: maint.paymentNote,
-            receiptNumber: maint.receiptNumber || null
-          }].filter(h => h.amount > 0),
+          maintenancePaymentHistory: maintHistory,
           leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
             paymentId: p._id,
             amount: p.amount,
@@ -1186,10 +1215,45 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
           leasePaymentsByTenant[tenantId].push(p);
         });
 
+        const maintenancePaymentIds = maintenanceRecords.map(r => r._id);
+        const maintenancePaymentRecords = await LeaseMaintenancePaymentRecord.find({
+          maintenancePayment: { $in: maintenancePaymentIds }
+        }).lean();
+
+        const maintenancePaymentsByMaint = {};
+        maintenancePaymentRecords.forEach(rec => {
+          const maintId = rec.maintenancePayment.toString();
+          if (!maintenancePaymentsByMaint[maintId]) {
+            maintenancePaymentsByMaint[maintId] = [];
+          }
+          maintenancePaymentsByMaint[maintId].push({
+            paymentId: rec._id,
+            amount: rec.amount,
+            paymentDate: rec.paymentDate,
+            paymentMethod: rec.paymentMethod,
+            transactionId: rec.transactionId,
+            remarks: rec.remarks,
+            receiptNumber: rec.receiptNumber || null
+          });
+        });
+
         const leaseDetails = maintenanceRecords.map((maint) => {
           const tenantId = maint.tenant?._id?.toString();
           const agreement = maint.leaseAgreement || {};
           const tenantLeasePayments = leasePaymentsByTenant[tenantId] || [];
+
+          let maintHistory = maintenancePaymentsByMaint[maint._id.toString()] || [];
+          if (maintHistory.length === 0 && maint.totalPaid > 0) {
+            maintHistory = [{
+              paymentId: maint._id,
+              amount: maint.totalPaid,
+              paymentDate: maint.paymentDate,
+              paymentMethod: maint.paymentMode,
+              transactionId: maint.transactionId,
+              remarks: maint.paymentNote,
+              receiptNumber: maint.receiptNumber || null
+            }];
+          }
 
           return {
             maintenancePaymentId: maint._id,
@@ -1223,15 +1287,7 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
             remainingBalance: maint.remainingBalance || 0,
             paymentStatus: maint.status,
             dueDate: maint.dueDate || null,
-            maintenancePaymentHistory: [{
-              paymentId: maint._id,
-              amount: maint.totalPaid,
-              paymentDate: maint.paymentDate,
-              paymentMethod: maint.paymentMode,
-              transactionId: maint.transactionId,
-              remarks: maint.paymentNote,
-              receiptNumber: maint.receiptNumber || null
-            }].filter(h => h.amount > 0),
+            maintenancePaymentHistory: maintHistory,
             leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
               paymentId: p._id,
               amount: p.amount,
@@ -1818,10 +1874,45 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
       leasePaymentsByTenant[tenantId].push(p);
     });
 
+    const maintenancePaymentIds = maintenanceRecords.map(r => r._id);
+    const maintenancePaymentRecords = await LeaseMaintenancePaymentRecord.find({
+      maintenancePayment: { $in: maintenancePaymentIds }
+    }).lean();
+
+    const maintenancePaymentsByMaint = {};
+    maintenancePaymentRecords.forEach(rec => {
+      const maintId = rec.maintenancePayment.toString();
+      if (!maintenancePaymentsByMaint[maintId]) {
+        maintenancePaymentsByMaint[maintId] = [];
+      }
+      maintenancePaymentsByMaint[maintId].push({
+        paymentId: rec._id,
+        amount: rec.amount,
+        paymentDate: rec.paymentDate,
+        paymentMethod: rec.paymentMethod,
+        transactionId: rec.transactionId,
+        remarks: rec.remarks,
+        receiptNumber: rec.receiptNumber || null
+      });
+    });
+
     const leaseDetailsList = maintenanceRecords.map((maint) => {
       const tenantId = maint.tenant?._id?.toString();
       const agreement = maint.leaseAgreement || {};
       const tenantLeasePayments = leasePaymentsByTenant[tenantId] || [];
+
+      let maintHistory = maintenancePaymentsByMaint[maint._id.toString()] || [];
+      if (maintHistory.length === 0 && maint.totalPaid > 0) {
+        maintHistory = [{
+          paymentId: maint._id,
+          amount: maint.totalPaid,
+          paymentDate: maint.paymentDate,
+          paymentMethod: maint.paymentMode,
+          transactionId: maint.transactionId,
+          remarks: maint.paymentNote,
+          receiptNumber: maint.receiptNumber || null
+        }];
+      }
 
       return {
         maintenancePaymentId: maint._id,
@@ -1855,15 +1946,7 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
         remainingBalance: maint.remainingBalance || 0,
         paymentStatus: maint.status,
         dueDate: maint.dueDate || null,
-        maintenancePaymentHistory: [{
-          paymentId: maint._id,
-          amount: maint.totalPaid,
-          paymentDate: maint.paymentDate,
-          paymentMethod: maint.paymentMode,
-          transactionId: maint.transactionId,
-          remarks: maint.paymentNote,
-          receiptNumber: maint.receiptNumber || null
-        }].filter(h => h.amount > 0),
+        maintenancePaymentHistory: maintHistory,
         leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
           paymentId: p._id,
           amount: p.amount,
@@ -2000,10 +2083,45 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
           leasePaymentsByTenant[tenantId].push(p);
         });
 
+        const maintenancePaymentIds = maintenanceRecords.map(r => r._id);
+        const maintenancePaymentRecords = await LeaseMaintenancePaymentRecord.find({
+          maintenancePayment: { $in: maintenancePaymentIds }
+        }).lean();
+
+        const maintenancePaymentsByMaint = {};
+        maintenancePaymentRecords.forEach(rec => {
+          const maintId = rec.maintenancePayment.toString();
+          if (!maintenancePaymentsByMaint[maintId]) {
+            maintenancePaymentsByMaint[maintId] = [];
+          }
+          maintenancePaymentsByMaint[maintId].push({
+            paymentId: rec._id,
+            amount: rec.amount,
+            paymentDate: rec.paymentDate,
+            paymentMethod: rec.paymentMethod,
+            transactionId: rec.transactionId,
+            remarks: rec.remarks,
+            receiptNumber: rec.receiptNumber || null
+          });
+        });
+
         const leaseDetails = maintenanceRecords.map((maint) => {
           const tenantId = maint.tenant?._id?.toString();
           const agreement = maint.leaseAgreement || {};
           const tenantLeasePayments = leasePaymentsByTenant[tenantId] || [];
+
+          let maintHistory = maintenancePaymentsByMaint[maint._id.toString()] || [];
+          if (maintHistory.length === 0 && maint.totalPaid > 0) {
+            maintHistory = [{
+              paymentId: maint._id,
+              amount: maint.totalPaid,
+              paymentDate: maint.paymentDate,
+              paymentMethod: maint.paymentMode,
+              transactionId: maint.transactionId,
+              remarks: maint.paymentNote,
+              receiptNumber: maint.receiptNumber || null
+            }];
+          }
 
           return {
             maintenancePaymentId: maint._id,
@@ -2037,15 +2155,7 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
             remainingBalance: maint.remainingBalance || 0,
             paymentStatus: maint.status,
             dueDate: maint.dueDate || null,
-            maintenancePaymentHistory: [{
-              paymentId: maint._id,
-              amount: maint.totalPaid,
-              paymentDate: maint.paymentDate,
-              paymentMethod: maint.paymentMode,
-              transactionId: maint.transactionId,
-              remarks: maint.paymentNote,
-              receiptNumber: maint.receiptNumber || null
-            }].filter(h => h.amount > 0),
+            maintenancePaymentHistory: maintHistory,
             leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
               paymentId: p._id,
               amount: p.amount,
@@ -2143,17 +2253,26 @@ const tenantLeaseDetails = asyncHandler(async (req, res) => {
       return res.status(400).json(ApiResponse.error("Access denied. This report is for Lease flats only."));
     }
 
-    const leaseAgreement = await LeaseAgreement.findOne({ tenant: user._id, status: "Active" }).lean();
+    const leaseAgreementId = req.query.leaseAgreementId;
 
-    // Fetch maintenance payment history (installments)
-    const maintenanceHistory = await MaintenancePayment.find({ tenant: user._id })
-      .populate("flat", "flatNumber floorLabel")
-      .populate("leaseAgreement")
-      .sort({ dueDate: -1 })
-      .lean();
+    let leaseAgreementQuery = { tenant: user._id };
+    if (leaseAgreementId) {
+      leaseAgreementQuery._id = leaseAgreementId;
+    } else {
+      leaseAgreementQuery.status = "Active";
+    }
+
+    const leaseAgreement = await LeaseAgreement.findOne(leaseAgreementQuery).lean();
 
     // Fetch lease amount payments
-    const leaseAmountPayments = await LeaseAmountPayment.find({ tenant: user._id })
+    const leasePaymentsQuery = { tenant: user._id };
+    if (leaseAgreementId) {
+      leasePaymentsQuery.leaseAgreement = leaseAgreementId;
+    } else if (leaseAgreement) {
+      leasePaymentsQuery.leaseAgreement = leaseAgreement._id;
+    }
+
+    const leaseAmountPayments = await LeaseAmountPayment.find(leasePaymentsQuery)
       .populate("owner", "fullName rehotraID bankDetails.signature")
       .populate("manager", "fullName rehotraID")
       .populate("flat", "flatNumber floorLabel")
@@ -2169,13 +2288,221 @@ const tenantLeaseDetails = asyncHandler(async (req, res) => {
         building: tenant.building
       },
       leaseAgreement,
-      maintenanceHistory,
+      // maintenanceHistory,
       leaseAmountPayments
     }, "Tenant lease details fetched successfully"));
 
   } catch (error) {
     console.error("❌ Error fetching tenant lease details:", error);
     return res.status(500).json(ApiResponse.error("Failed to fetch tenant lease details", error.message));
+  }
+});
+
+// 📊 TENANT MAINTENANCE DETAILS (Tenant) - Fetch only maintenance history with month & leaseAgreementId filtering
+const tenantMaintenanceDetails = asyncHandler(async (req, res) => {
+  try {
+    const user = req.user;
+    const userType = req.userType;
+
+    if (!user || (userType !== "tenant" && user.role !== "Tenant")) {
+      return res.status(403).json(ApiResponse.error("Access denied. Only tenants can view this report"));
+    }
+
+    // Fetch the tenant with flat populated to check the usageType (Rent vs Lease)
+    const tenant = await Tenant.findById(user._id)
+      .populate("flat", "flatNumber floorLabel flatType usageType")
+      .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
+      .lean();
+
+    if (!tenant) {
+      return res.status(404).json(ApiResponse.error("Tenant not found"));
+    }
+
+    const monthFilter = req.query.month; // e.g. "January" or "1"
+    const yearFilter = req.query.year; // e.g. "2026"
+    const leaseAgreementId = req.query.leaseAgreementId; // or assignmentId for Rent
+
+    let flatUsageType = tenant.flat?.usageType || "Rent"; // Default to Rent if flat info is missing
+
+    // If tenant.flat is null/missing, check if there is an active Lease/Assignment to determine flat usageType
+    if (!tenant.flat) {
+      const activeLease = await LeaseAgreement.findOne({ tenant: user._id, status: "Active" }).select("flat").populate("flat", "usageType").lean();
+      if (activeLease && activeLease.flat) {
+        flatUsageType = activeLease.flat.usageType;
+      } else {
+        const Assignment = mongoose.model("Assignment");
+        const activeAssignment = await Assignment.findOne({ tenant: user._id, status: "Active" }).select("flat").populate("flat", "usageType").lean();
+        if (activeAssignment && activeAssignment.flat) {
+          flatUsageType = activeAssignment.flat.usageType;
+        }
+      }
+    }
+
+    let maintenanceHistory = [];
+
+    if (flatUsageType === "Lease") {
+      // --- LEASE flat: Query MaintenancePayment model ---
+      const maintenanceQuery = { tenant: user._id };
+
+      if (leaseAgreementId) {
+        maintenanceQuery.leaseAgreement = leaseAgreementId;
+      }
+
+      if (monthFilter) {
+        if (!isNaN(monthFilter)) {
+          const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+          maintenanceQuery.month = months[parseInt(monthFilter) - 1];
+        } else {
+          // Normalize capitalization (e.g. "january" -> "January")
+          const normalizedMonth = monthFilter.charAt(0).toUpperCase() + monthFilter.slice(1).toLowerCase();
+          maintenanceQuery.month = normalizedMonth;
+        }
+      }
+
+      if (yearFilter) {
+        maintenanceQuery.year = parseInt(yearFilter, 10);
+      }
+
+      const rawHistory = await MaintenancePayment.find(maintenanceQuery)
+        .populate("flat", "flatNumber floorLabel")
+        .populate({ path: "leaseAgreement", select: "-leasePayments -agreementDocument" })
+        .sort({ dueDate: -1 })
+        .lean();
+
+      // Query actual transaction records for these installments
+      const installmentIds = rawHistory.map(h => h._id);
+      const paymentRecords = await LeaseMaintenancePaymentRecord.find({
+        maintenancePayment: { $in: installmentIds }
+      }).lean();
+
+      // Group records by maintenancePayment ID
+      const recordsByInstallment = {};
+      paymentRecords.forEach(rec => {
+        const instId = rec.maintenancePayment.toString();
+        if (!recordsByInstallment[instId]) {
+          recordsByInstallment[instId] = [];
+        }
+        recordsByInstallment[instId].push({
+          paymentId: rec._id,
+          paymentDate: rec.paymentDate,
+          amount: rec.amount,
+          paymentMethod: rec.paymentMethod,
+          transactionId: rec.transactionId || "",
+          remarks: rec.remarks || "",
+          receiptNumber: rec.receiptNumber || "",
+          createdAt: rec.createdAt || rec.paymentDate,
+        });
+      });
+
+      maintenanceHistory = rawHistory.map(payment => {
+        const instId = payment._id.toString();
+        let paymentList = recordsByInstallment[instId] || [];
+
+        // Fallback for backward compatibility (if no individual record found but payment was made)
+        if (paymentList.length === 0 && payment.paymentDate) {
+          paymentList = [
+            {
+              paymentId: payment._id,
+              paymentDate: payment.paymentDate,
+              amount: payment.totalPaid || 0,
+              paymentMethod: payment.paymentMode || "",
+              transactionId: payment.transactionId || "",
+              remarks: payment.paymentNote || "",
+              receiptNumber: payment.receiptNumber || "",
+              createdAt: payment.updatedAt || payment.paymentDate,
+            }
+          ];
+        }
+
+        return {
+          ...payment,
+          leaseMaintenancePayments: paymentList
+        };
+      });
+
+    } else {
+      // --- RENT flat: Query Rent model ---
+      const rentQuery = { tenant: user._id };
+
+      // For Rent, leaseAgreementId is treated as assignmentId filter
+      if (leaseAgreementId) {
+        rentQuery.assignment = leaseAgreementId;
+      }
+
+      if (monthFilter) {
+        if (!isNaN(monthFilter)) {
+          const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+          rentQuery.month = months[parseInt(monthFilter) - 1];
+        } else {
+          const normalizedMonth = monthFilter.charAt(0).toUpperCase() + monthFilter.slice(1).toLowerCase();
+          rentQuery.month = normalizedMonth;
+        }
+      }
+
+      if (yearFilter) {
+        rentQuery.year = parseInt(yearFilter, 10);
+      }
+
+      const rentRecords = await Rent.find(rentQuery)
+        .populate("flat", "flatNumber floorLabel")
+        .populate("building", "buildingName")
+        .populate("assignment")
+        .populate("payments") // Populate payments!
+        .sort({ rentDueDate: -1 })
+        .lean();
+
+      // Map Rent records to a maintenance payments format
+      maintenanceHistory = rentRecords.map(rent => {
+        const paymentList = rent.payments ? rent.payments.map(p => ({
+          paymentId: p._id,
+          paymentDate: p.paymentDate,
+          amount: p.amount,
+          paymentMethod: p.paymentMethod || p.paymentMode || "",
+          transactionId: p.transactionId || "",
+          remarks: p.remarks || p.paymentNote || "",
+          receiptNumber: p.receiptNumber || "",
+          createdAt: p.createdAt || p.paymentDate,
+        })) : [];
+        return {
+          _id: rent._id,
+          tenant: rent.tenant,
+          flat: rent.flat,
+          building: rent.building,
+          assignment: rent.assignment,
+          dueDate: rent.rentDueDate,
+          maintenanceAmount: rent.maintenanceCharges || 0,
+          lateFeeAmount: rent.lateFeeAmount || 0,
+          expensesTotal: rent.expenses || 0,
+          previousBalance: rent.previousBalance || 0,
+          discountAmount: rent.discountAmount || 0,
+          status: rent.paymentStatus,
+          month: rent.month,
+          year: rent.year,
+          periodLabel: `${rent.month} ${rent.year}`,
+          startDate: rent.rentStartDate,
+          endDate: rent.rentEndDate,
+          paymentDate: rent.lastPaymentDate,
+          createdAt: rent.createdAt,
+          updatedAt: rent.updatedAt,
+          leaseMaintenancePayments: paymentList
+        };
+      });
+    }
+
+    return res.status(200).json(ApiResponse.success({
+      tenant: {
+        name: tenant.fullName,
+        phone: tenant.phone,
+        flat: tenant.flat,
+        building: tenant.building
+      },
+      flatUsageType,
+      maintenanceHistory
+    }, "Tenant maintenance details fetched successfully"));
+
+  } catch (error) {
+    console.error("❌ Error fetching tenant maintenance details:", error);
+    return res.status(500).json(ApiResponse.error("Failed to fetch tenant maintenance details", error.message));
   }
 });
 
@@ -2194,5 +2521,6 @@ export const leaseReportController = {
   managerLeaseDashboard,
   managerLeaseDetails,
   managerAllBuildingsLeaseDetails,
-  tenantLeaseDetails
+  tenantLeaseDetails,
+  tenantMaintenanceDetails
 };
