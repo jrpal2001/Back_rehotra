@@ -460,3 +460,127 @@ export const getExpensePaymentHistory = asyncHandler(async (req, res) => {
     )
   );
 });
+
+/**
+ * GET /lease/:id/expenses-with-payments
+ * Get both expenses list and their payment list for a lease agreement with optional filters.
+ * Supports ?month=June&year=2026&status=pending query filters.
+ */
+export const getLeaseExpensesAndPayments = asyncHandler(async (req, res) => {
+  const { id: leaseId } = req.params;
+  const { month, year, status } = req.query;
+
+  const SHORT_MONTHS = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+  const FULL_MONTHS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+
+  // Parse month: accept number (1-12) or name ("May", "Jun", "June", etc.)
+  let shortMonth = null;
+  let fullMonth = null;
+  if (month) {
+    const monthNum = parseInt(month, 10);
+    if (!isNaN(monthNum) && monthNum >= 1 && monthNum <= 12) {
+      shortMonth = SHORT_MONTHS[monthNum - 1];
+      fullMonth = FULL_MONTHS[monthNum - 1];
+    } else {
+      const idx = SHORT_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
+      if (idx !== -1) {
+        shortMonth = SHORT_MONTHS[idx];
+        fullMonth = FULL_MONTHS[idx];
+      } else {
+        const idx2 = FULL_MONTHS.findIndex(m => m.toLowerCase() === month.toLowerCase());
+        if (idx2 !== -1) {
+          shortMonth = SHORT_MONTHS[idx2];
+          fullMonth = FULL_MONTHS[idx2];
+        } else {
+          shortMonth = month;
+          fullMonth = month;
+        }
+      }
+    }
+  }
+
+  const yearNum = year ? Number(year) : null;
+
+  // 1. Build LeaseExpense query
+  let expenseFilter = { leaseAgreement: leaseId };
+  if (shortMonth && yearNum) {
+    expenseFilter.$or = [
+      { month: { $in: [shortMonth, fullMonth] }, year: yearNum },
+      { addEveryMonth: true },
+    ];
+  } else if (shortMonth) {
+    expenseFilter.$or = [
+      { month: { $in: [shortMonth, fullMonth] } },
+      { addEveryMonth: true },
+    ];
+  } else if (yearNum) {
+    expenseFilter.$or = [
+      { year: yearNum },
+      { addEveryMonth: true },
+    ];
+  }
+
+  if (status) {
+    const statusLower = status.toLowerCase();
+    if (statusLower === "clear" || statusLower === "paid") {
+      expenseFilter.status = "Paid";
+    } else if (statusLower === "pending") {
+      expenseFilter.status = { $in: ["Pending", "Partially Paid"] };
+    } else {
+      expenseFilter.status = status;
+    }
+  }
+
+  // 2. Build LeaseExpensePayment query
+  let paymentFilter = { leaseAgreement: leaseId };
+  if (shortMonth && yearNum) {
+    const monthIndex = SHORT_MONTHS.indexOf(shortMonth);
+    const startOfMonth = moment.tz([yearNum, monthIndex, 1], IST).startOf("month").toDate();
+    const endOfMonth = moment.tz([yearNum, monthIndex, 1], IST).endOf("month").toDate();
+    paymentFilter.paymentDate = { $gte: startOfMonth, $lte: endOfMonth };
+  } else if (yearNum) {
+    const yearStart = moment.tz(`${yearNum}-01-01`, IST).startOf("year").toDate();
+    const yearEnd = moment.tz(`${yearNum}-12-31`, IST).endOf("year").toDate();
+    paymentFilter.paymentDate = { $gte: yearStart, $lte: yearEnd };
+  } else if (shortMonth) {
+    const monthIndex = SHORT_MONTHS.indexOf(shortMonth) + 1;
+    paymentFilter.$expr = { $eq: [{ $month: "$paymentDate" }, monthIndex] };
+  }
+
+  // 3. Execute queries
+  const [expenses, payments] = await Promise.all([
+    LeaseExpense.find(expenseFilter).sort({ expenseDate: -1 }).lean(),
+    LeaseExpensePayment.find(paymentFilter).sort({ paymentDate: -1 }).lean(),
+  ]);
+
+  // Calculate totals
+  const totalExpenses = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+  const totalPaidExpenses = expenses.reduce((sum, e) => sum + (e.amountPaid || 0), 0);
+  const totalRemainingExpenses = expenses.reduce((sum, e) => {
+    const remaining = (e.amount || 0) - (e.amountPaid || 0);
+    return sum + Math.max(0, remaining);
+  }, 0);
+  const totalPaymentsAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        expenses,
+        payments,
+        totals: {
+          expenses: totalExpenses,
+          paid: totalPaidExpenses,
+          remaining: totalRemainingExpenses,
+          paymentsReceived: totalPaymentsAmount,
+        },
+      },
+      "Lease expenses and payments retrieved successfully."
+    )
+  );
+});

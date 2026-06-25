@@ -34,6 +34,7 @@ import {
   payStandaloneExpenses,
   deleteLeaseExpense,
   getExpensePaymentHistory,
+  getLeaseExpensesAndPayments,
 } from "./leaseExpense.controller.js";
 import { leaseDashboardController } from "./leaseDashboard.controller.js";
 import { leaseReportController } from "./leaseReport.controller.js";
@@ -156,6 +157,9 @@ router.get("/:id/expenses", getLeaseExpenses);
 
 // Get expense payment history (for reports)
 router.get("/:id/expense-payments", getExpensePaymentHistory);
+
+// Get both expenses and payments with filters
+router.get("/:id/expenses-with-payments", getLeaseExpensesAndPayments);
 
 // =============================================
 //  LEASE DASHBOARD ROUTES
