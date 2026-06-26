@@ -266,6 +266,7 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
           meters: Math.round(distance * 1000)
         },
         isWithinRange: distance <= provider.serviceRangeKm,
+        createdByMe: true,
         createdAt: provider.createdAt
       };
     });
@@ -306,6 +307,7 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
           meters: Math.round(distance * 1000)
         },
         isWithinRange: distance <= provider.serviceRangeKm,
+        createdByMe: false,
         createdAt: provider.createdAt
       };
     });
