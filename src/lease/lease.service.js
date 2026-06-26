@@ -252,13 +252,13 @@ const createLease = async ({ user, userType, body }) => {
   }
 
   // 10. Link tenant to owner's collection
-  await leaseRepository.updateOwnerTenants(lease.owner, tenantId, "add");
+  // await leaseRepository.updateOwnerTenants(lease.owner, tenantId, "add");
 
   // 11. Update Tenant Profile to active immediately
   await leaseRepository.updateTenantProfile(tenantId, {
     building: lease.building,
     flat: lease.flat,
-    owner: lease.owner,
+    // owner: lease.owner, // Keep original creator/owner as-is (do not switch)
     manager: lease.manager,
     isActiveTenant: true, // Directly active
   });
