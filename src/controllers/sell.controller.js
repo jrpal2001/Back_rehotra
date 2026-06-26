@@ -1893,9 +1893,14 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
   buildingSales.sort(byDistance);
   landSales.sort(byDistance);
 
-  // ===== COMBINED ARRAY: owner's own Building/Land Sales first (no distance filter), then others by distance =====
+  // ===== COMBINED ARRAY: owner's own Building/Land Sales first (sorted by createdAt newest first), then others by distance =====
   const myProperties = [...buildingSales, ...landSales].filter(p => p.createdByMe);
-  // No distance sort for own listings — show the full list as-is
+  // Sort owner's own listings by createdAt descending (newest first)
+  myProperties.sort((a, b) => {
+    const dateA = a.createdAt ? new Date(a.createdAt) : new Date(0);
+    const dateB = b.createdAt ? new Date(b.createdAt) : new Date(0);
+    return dateB - dateA;
+  });
 
   const otherProperties = [
     ...toletFlats,
