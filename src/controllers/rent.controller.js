@@ -523,6 +523,55 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     }
   }
 
+  // ✅ Chronological Self-Healing of the entire rent chain
+  const allRents = await Rent.find(rentQuery).sort({ rentStartDate: 1 });
+  let runningArrears = 0;
+
+  for (let i = 0; i < allRents.length; i++) {
+    let r = allRents[i];
+    let expectedPrev = runningArrears;
+
+    const calcPayable = (opts) =>
+      (opts.baseRent || 0) + (opts.previousBalance || 0) + (opts.maintenanceCharges || 0) + (opts.expenses || 0) - (opts.discountAmount || 0);
+
+    const rTotalPayable = calcPayable({
+      baseRent: r.baseRent || 0,
+      previousBalance: expectedPrev,
+      maintenanceCharges: r.maintenanceCharges || 0,
+      expenses: r.expenses || 0,
+      discountAmount: r.discountAmount || 0,
+    });
+
+    if (Math.abs((r.previousBalance || 0) - expectedPrev) > 1 || Math.abs((r.totalPayable || 0) - rTotalPayable) > 1) {
+      console.log(`🛠️ [Historical Heal] Rent ${r._id} (${r.month} ${r.year}): Correcting Prev: ${r.previousBalance} -> ${expectedPrev}, Total: ${r.totalPayable} -> ${rTotalPayable}`);
+      
+      const remaining = Math.max(0, rTotalPayable - (r.totalPaid || 0));
+      let healedStatus = r.paymentStatus;
+      if (remaining <= 0 && rTotalPayable > 0) {
+        healedStatus = (r.lastPaymentDate && r.rentDueDate &&
+          r.lastPaymentDate > moment(r.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
+          ? "Late Paid" : "Paid";
+      } else if (remaining > 0 && remaining < rTotalPayable) {
+        healedStatus = "Partially Paid";
+      } else if (remaining === rTotalPayable) {
+        healedStatus = "Pending";
+      }
+
+      r = await Rent.findByIdAndUpdate(r._id, {
+        previousBalance: expectedPrev,
+        totalPayable: rTotalPayable,
+        remainingBalance: remaining,
+        paymentStatus: healedStatus
+      }, { new: true });
+    }
+
+    if (r.carryForwardBalance > 0) {
+      runningArrears = -(r.carryForwardBalance);
+    } else {
+      runningArrears = (r.totalPayable || 0) - (r.totalPaid || 0);
+    }
+  }
+
   // ✅ FIX: Find rent by overlapping date range to prevent duplicates
   // Check if any existing rent period overlaps with the calculated period
   // Periods overlap if: (start1 <= end2) AND (start2 <= end1)
@@ -2346,7 +2395,12 @@ const getCurrentRent = async (req, res) => {
 
       let expectedPreviousBalance = 0;
       if (previousRents.length > 0) {
-        expectedPreviousBalance = previousRents.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
+        const lastPastRentForHealing = previousRents[previousRents.length - 1];
+        if (lastPastRentForHealing.carryForwardBalance > 0) {
+          expectedPreviousBalance = -(lastPastRentForHealing.carryForwardBalance);
+        } else {
+          expectedPreviousBalance = (lastPastRentForHealing.totalPayable || 0) - (lastPastRentForHealing.totalPaid || 0);
+        }
       }
 
       const currentTotalPayable = calculateTotalPayable({

@@ -284,7 +284,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
       let expectedPreviousBalance = 0;
       if (prevRentsForHealing.length > 0) {
-        expectedPreviousBalance = prevRentsForHealing.reduce((sum, r) => sum + ((r.totalPayable || 0) - (r.totalPaid || 0)), 0);
+        const lastPastRentForHealing = prevRentsForHealing[prevRentsForHealing.length - 1];
+        if (lastPastRentForHealing.carryForwardBalance > 0) {
+          expectedPreviousBalance = -(lastPastRentForHealing.carryForwardBalance);
+        } else {
+          expectedPreviousBalance = (lastPastRentForHealing.totalPayable || 0) - (lastPastRentForHealing.totalPaid || 0);
+        }
       }
 
       const calcTotalPayable = (opts) =>
@@ -617,6 +622,9 @@ const tenantProfile = asyncHandler(async (req, res) => {
       };
     }
 
+    // Determine active tenancy status based on assignmentDoc or legacy isActiveTenant
+    const isActiveTenancy = assignmentDoc ? (assignmentDoc.status === "Active") : tenant.isActiveTenant;
+
     // Structure the response
     const profileData = {
       assignmentId: req.params.assignmentId || "",
@@ -637,7 +645,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       role: tenant.role || "",
       isActive: tenant.isActive || false,
       isBlocked: tenant.isBlocked || false,
-      isActiveTenant: tenant.isActiveTenant || false,
+      isActiveTenant: isActiveTenancy,
       tenantType: tenant.tenantType || "Primary",  // Primary or Roommate
       isLease: isLeaseSystem || (tenant.flat?.usageType === "Lease"),
       usageType: tenant.flat?.usageType || (isLeaseSystem ? "Lease" : "Rent"),
@@ -759,7 +767,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       })() : {},
 
       // Rent Details - Enhanced with totalLeaseMonths and full rent history
-      rentDetails: (!tenant.isActiveTenant || isLeaseSystem) ? {
+      rentDetails: (!isActiveTenancy || isLeaseSystem) ? {
         rentAmount: 0,
         maintenanceCharges: 0,
         totalAmount: 0,
