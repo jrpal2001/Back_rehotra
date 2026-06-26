@@ -45,6 +45,21 @@ const parseMaybeJSON = (value) => {
   return value;
 };
 
+// 🧠 Helper: Convert floor number → readable floor label
+const getFloorLabel = (num) => {
+  if (num === -1) return "Basement";
+  if (num === 0) return "Ground Floor";
+  const suffix =
+    num % 10 === 1 && num !== 11
+      ? "st"
+      : num % 10 === 2 && num !== 12
+        ? "nd"
+        : num % 10 === 3 && num !== 13
+          ? "rd"
+          : "th";
+  return `${num}${suffix} Floor`;
+};
+
 
 const getFlatTypes = asyncHandler(async (req, res) => {
   try {
@@ -368,7 +383,10 @@ const updateFlat = asyncHandler(async (req, res) => {
     if (parsedBody.securityDeposit !== undefined) parsedBody.securityDeposit = Number(parsedBody.securityDeposit);
     if (parsedBody.maintenanceCharges !== undefined) parsedBody.maintenanceCharges = Number(parsedBody.maintenanceCharges);
     if (parsedBody.membersAllowed !== undefined) parsedBody.membersAllowed = Number(parsedBody.membersAllowed);
-    if (parsedBody.floorNumber !== undefined) parsedBody.floorNumber = Number(parsedBody.floorNumber);
+    if (parsedBody.floorNumber !== undefined) {
+      parsedBody.floorNumber = Number(parsedBody.floorNumber);
+      parsedBody.floorLabel = getFloorLabel(parsedBody.floorNumber);
+    }
     if (parsedBody.membersAllowed && parsedBody.membersAllowed < 1) parsedBody.membersAllowed = 1;
     if (parsedBody.rentNegotiable !== undefined) {
       parsedBody.rentNegotiable = parsedBody.rentNegotiable === 'true' || parsedBody.rentNegotiable === true;
