@@ -928,19 +928,19 @@ const assignTenant = asyncHandler(async (req, res) => {
     }
 
     // Assign tenant - handle owner transfer if different owner
-    const { Owner } = await import("../models/users/Owner.model.js");
+    // const { Owner } = await import("../models/users/Owner.model.js");
 
     // If tenant was previously owned by a different owner, remove from their array
-    if (tenant.owner && tenant.owner.toString() !== flat.owner.toString()) {
-      await Owner.findByIdAndUpdate(tenant.owner, {
-        $pull: { tenants: tenant._id }
-      });
-    }
+    // if (tenant.owner && tenant.owner.toString() !== flat.owner.toString()) {
+    //   await Owner.findByIdAndUpdate(tenant.owner, {
+    //     $pull: { tenants: tenant._id }
+    //   });
+    // }
 
     // Add to new owner's tenants array
-    await Owner.findByIdAndUpdate(flat.owner, {
-      $addToSet: { tenants: tenant._id }
-    });
+    // await Owner.findByIdAndUpdate(flat.owner, {
+    //   $addToSet: { tenants: tenant._id }
+    // });
 
     // ==============================
     // 🆕 Create Assignment Record directly as "Active" (Source of Truth)
@@ -1033,7 +1033,7 @@ const assignTenant = asyncHandler(async (req, res) => {
     // ==============================
     tenant.building = buildingId;
     tenant.flat = flatId;
-    tenant.owner = flat.owner;
+    // tenant.owner = flat.owner; // Keep original creator/owner as-is (do not switch)
     tenant.manager = flat.manager || null;
     tenant.rentAmount = finalRentAmount;
     tenant.leaseStart = conditions?.rentStartDate || new Date();
@@ -1751,7 +1751,7 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     // ✅ Update tenant deprecated fields (but NOT activation)
     tenant.building = building._id;
     tenant.flat = flatId;
-    tenant.owner = flat.owner;
+    // tenant.owner = flat.owner; // Keep original creator/owner as-is (do not switch)
     tenant.manager = flat.manager || null;
     tenant.isActiveTenant = false; // 🆕 Wait for acceptance
     tenant.tenantType = "Roommate"; 
