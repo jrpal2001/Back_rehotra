@@ -1880,13 +1880,31 @@ const getAllPropertiesForOwner = asyncHandler(async (req, res) => {
     };
   });
 
-  // ===== CREATE COMBINED ARRAY SORTED BY RECENT CREATED TIME =====
-  const all = [...toletFlats, ...buildingSales, ...landSales];
-  all.sort((a, b) => {
-    const dateA = a.createdAt ? new Date(a.createdAt) : new Date(0);
-    const dateB = b.createdAt ? new Date(b.createdAt) : new Date(0);
-    return dateB - dateA; // Sort descending (recent first)
-  });
+  // Helper to sort by distanceKm ascending (nulls last)
+  const byDistance = (a, b) => {
+    if (a.distanceKm === null && b.distanceKm === null) return 0;
+    if (a.distanceKm === null) return 1;
+    if (b.distanceKm === null) return -1;
+    return a.distanceKm - b.distanceKm;
+  };
+
+  // ===== SORT EACH ARRAY BY DISTANCE (nearest first) =====
+  toletFlats.sort(byDistance);
+  buildingSales.sort(byDistance);
+  landSales.sort(byDistance);
+
+  // ===== COMBINED ARRAY: owner's own Building/Land Sales first, then others — all by distance =====
+  const myProperties = [...buildingSales, ...landSales].filter(p => p.createdByMe);
+  myProperties.sort(byDistance);
+
+  const otherProperties = [
+    ...toletFlats,
+    ...buildingSales.filter(p => !p.createdByMe),
+    ...landSales.filter(p => !p.createdByMe),
+  ];
+  otherProperties.sort(byDistance);
+
+  const all = [...myProperties, ...otherProperties];
 
   return res.status(200).json(
     ApiResponse.success(
