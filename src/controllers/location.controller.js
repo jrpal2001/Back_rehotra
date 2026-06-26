@@ -312,8 +312,8 @@ export const getNearbyServiceProviders = asyncHandler(async (req, res) => {
       };
     });
 
-    // 3️⃣ Sort other providers by recent created time (createdAt descending)
-    otherFormatted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    // 3️⃣ Sort other providers by distance (nearest first)
+    otherFormatted.sort((a, b) => a.distance.km - b.distance.km);
 
     // Combine both: user's own providers first, then others
     const providersWithDistance = [...ownFormatted, ...otherFormatted];
