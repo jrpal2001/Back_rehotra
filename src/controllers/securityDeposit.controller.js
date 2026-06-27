@@ -116,8 +116,8 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
         const tenant = assignment.tenant;
 
         // Check permission
-        if (user.role === "Owner" && tenant.owner?.toString() !== user._id.toString()) {
-            return res.status(403).json(ApiResponse.error("Access denied. Tenant does not belong to you."));
+        if (user.role === "Owner" && assignment.owner?.toString() !== user._id.toString()) {
+            return res.status(403).json(ApiResponse.error("Access denied. Assignment does not belong to you."));
         }
 
         // Check if already fully paid
@@ -139,7 +139,7 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
         const legacyTenant = await Tenant.findById(assignment.tenant._id);
 
         // 🧾 Generate Receipt Number
-        const receiptNumber = await generateReceiptNumber(tenant.owner, "SDP", paymentDate || new Date());
+        const receiptNumber = await generateReceiptNumber(assignment.owner, "SDP", paymentDate || new Date());
 
         // Create payment record
         const payment = await SecurityDepositPayment.create({
@@ -147,7 +147,7 @@ const addSecurityDepositPayment = asyncHandler(async (req, res) => {
             flat: assignment.flat,
             assignment: assignment._id, // Add explicit ref linkage
             building: assignment.building,
-            owner: tenant.owner,
+            owner: assignment.owner,
             manager: assignment.manager,
             paymentDate: paymentDate || new Date(),
             amount,
