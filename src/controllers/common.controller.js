@@ -983,7 +983,7 @@ const assignTenant = asyncHandler(async (req, res) => {
         bike: parking?.bike || null,
         auto: parking?.auto || null,
       },
-      totalMembers: conditions?.totalMembers || 1,
+      totalMembers: incomingMembers,
       petsAllowed: conditions?.petsAllowed || false,
       foodPreference: conditions?.foodPreference || "No Preference",
       rentStatus: "Pending",
@@ -1046,7 +1046,7 @@ const assignTenant = asyncHandler(async (req, res) => {
       auto: parking?.auto || null
     };
 
-    tenant.totalMembers = conditions?.totalMembers || 1;
+    tenant.totalMembers = incomingMembers;
     tenant.petsAllowed = conditions?.petsAllowed || false;
     tenant.foodPreference = conditions?.foodPreference || "No Preference";
 
@@ -1314,7 +1314,10 @@ const updateAssignedTenant = asyncHandler(async (req, res) => {
     }
 
     // Total members handling stays primarily on the assignment but bleeds backwards
-    if (conditions?.totalMembers !== undefined) tenant.totalMembers = conditions.totalMembers;
+    if (conditions?.totalMembers !== undefined) {
+      assignment.totalMembers = Number(conditions.totalMembers);
+      tenant.totalMembers = Number(conditions.totalMembers);
+    }
     if (conditions?.petsAllowed !== undefined) tenant.petsAllowed = conditions.petsAllowed;
     if (conditions?.foodPreference !== undefined) tenant.foodPreference = conditions.foodPreference;
     if (conditions?.rentDueDay !== undefined) tenant.rentDueDay = conditions.rentDueDay;
@@ -1681,9 +1684,9 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     }
 
     // ✅ Count current active occupants via Assignments
-    const activeAssignments = await Assignment.find({ 
-      flat: flatId, 
-      status: { $in: ["Active", "Pending Acceptance"] } 
+    const activeAssignments = await Assignment.find({
+      flat: flatId,
+      status: { $in: ["Active", "Pending Acceptance"] }
     }).populate("tenant", "maritalStatus");
 
     // Ensure flat is already occupied
@@ -1754,7 +1757,7 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     // tenant.owner = flat.owner; // Keep original creator/owner as-is (do not switch)
     tenant.manager = flat.manager || null;
     tenant.isActiveTenant = false; // 🆕 Wait for acceptance
-    tenant.tenantType = "Roommate"; 
+    tenant.tenantType = "Roommate";
     await tenant.save();
 
     // ✅ Update flat vacancy based on new capacity (locks the slot)
@@ -2333,12 +2336,12 @@ const getFlatExpenses = asyncHandler(async (req, res) => {
       }
 
       if (flat.usageType === "Lease") {
-         return res.status(200).json(ApiResponse.success({
-            expenses: [],
-            targetPeriod: { label: "Lease Period", message: "Lease flats do not have rent expenses." },
-            showingNextMonth: false,
-            summary: { totalExpenses: 0, includedInRent: 0, excludedFromRent: 0, recurringCount: 0, oneTimeCount: 0, totalCount: 0, hiddenPaidExpenses: 0 }
-         }, "Lease flats do not have rent expenses."));
+        return res.status(200).json(ApiResponse.success({
+          expenses: [],
+          targetPeriod: { label: "Lease Period", message: "Lease flats do not have rent expenses." },
+          showingNextMonth: false,
+          summary: { totalExpenses: 0, includedInRent: 0, excludedFromRent: 0, recurringCount: 0, oneTimeCount: 0, totalCount: 0, hiddenPaidExpenses: 0 }
+        }, "Lease flats do not have rent expenses."));
       }
 
       if (!assignment) {
