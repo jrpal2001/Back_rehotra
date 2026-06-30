@@ -331,7 +331,12 @@ const acceptLease = async ({ leaseId, user }) => {
   }
 
   // 3. Activate tenant
-  await leaseRepository.updateTenantProfile(lease.tenant, { isActiveTenant: true });
+  await leaseRepository.updateTenantProfile(lease.tenant, {
+    building: lease.building,
+    flat: lease.flat,
+    manager: lease.manager,
+    isActiveTenant: true,
+  });
 
   // 4. Update flat confirmed occupant and sync lease details
   const flat = await leaseRepository.findFlatById(lease.flat);

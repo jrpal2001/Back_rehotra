@@ -3,6 +3,7 @@ import PgBuilding from "../model/PgBuilding.model.js";
 import { cleanMealConfig } from "../utils/pgHelper.js";
 import PgRoom from "../model/PgRoom.model.js";
 import PgBed from "../model/PgBed.model.js";
+import PgMenuTemplate from "../model/PgMenuTemplate.model.js";
 
 /**
  * Helper: Resolve building IDs owned or managed by a user
@@ -345,12 +346,41 @@ const fetchOnlineBuildings = async (excludeUser = null, includeUser = null, incl
   ];
 
   const results = await PgBuilding.aggregate(pipeline);
-  const cleanedResults = results.map(b => {
-    if (b.mealConfig) {
-      b.mealConfig = cleanMealConfig(b.mealConfig);
-    }
-    return b;
-  });
+  const cleanedResults = await Promise.all(
+    results.map(async (b) => {
+      if (b.mealConfig) {
+        b.mealConfig = cleanMealConfig(b.mealConfig);
+      }
+
+      // Fetch menu template for this building
+      const menuTemplate = await PgMenuTemplate.findOne({ pgBuilding: b._id }).lean();
+      const daysOrder = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+      const foodMenu = daysOrder.map(day => {
+        const dayMenu = {
+          dayOfWeek: day,
+          breakfast: "",
+          lunch: "",
+          snacks: "",
+          dinner: ""
+        };
+
+        if (menuTemplate && menuTemplate.menuItems) {
+          menuTemplate.menuItems.forEach(item => {
+            if (item.dayOfWeek && item.dayOfWeek.includes(day)) {
+              const mealKey = item.mealType.toLowerCase();
+              dayMenu[mealKey] = item.menuItem || "";
+            }
+          });
+        }
+        return dayMenu;
+      });
+
+      b.food = foodMenu;
+
+      return b;
+    })
+  );
 
   const total = cleanedResults.length;
 

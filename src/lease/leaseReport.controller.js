@@ -14,6 +14,20 @@ import { LeaseExpense } from "./LeaseExpense.model.js";
 import LeaseMaintenancePaymentRecord from "./LeaseMaintenancePaymentRecord.model.js";
 import Rent from "../models/rent.model.js";
 
+const monthAbbreviationMap = {
+  "January": "Jan",
+  "February": "Feb",
+  "March": "Mar",
+  "April": "Apr",
+  "May": "May",
+  "June": "Jun",
+  "July": "Jul",
+  "August": "Aug",
+  "September": "Sep",
+  "October": "Oct",
+  "November": "Nov",
+  "December": "Dec"
+};
 
 // 📊 GET LEASE BUILDINGS (Owner)
 const getLeaseBuildings = asyncHandler(async (req, res) => {
@@ -66,7 +80,7 @@ const getLeaseBuildings = asyncHandler(async (req, res) => {
         }).lean();
 
         const totalLeaseAmount = activeLeases.reduce((sum, l) => sum + (l.leaseAmount || 0), 0);
-        const totalLeaseAmountPaid = activeLeases.reduce((sum, l) => sum + (l.paidLeaseAmount || l.leaseAmountPaid || 0), 0);
+        const totalLeaseAmountPaid = activeLeases.reduce((sum, l) => sum + (l.leaseAmountPaid || l.leaseAmountPaid || 0), 0);
 
         return {
           _id: b._id,
@@ -126,47 +140,51 @@ const getAllLeaseTenants = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
-    const leaseFlatIds = await Flat.find({ building: buildingId, usageType: "Lease" }).select("_id").lean();
-    const leaseFlatIdList = leaseFlatIds.map(f => f._id);
-
-    const activeTenantsRaw = await Tenant.find({
+    const activeLeases = await LeaseAgreement.find({
       building: buildingId,
-      flat: { $in: leaseFlatIdList },
-      isActiveTenant: true,
+      status: "Active"
     })
-      .populate("owner", "fullName phone email")
-      .populate("manager", "fullName phone email")
+      .populate({
+        path: "tenant",
+        populate: [
+          { path: "owner", select: "fullName phone email" },
+          { path: "manager", select: "fullName phone email" }
+        ]
+      })
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
       .lean();
 
     const activeTenants = await Promise.all(
-      activeTenantsRaw.map(async (tenant) => {
-        const latestLease = await LeaseAgreement.findOne({ tenant: tenant._id, status: "Active" })
-          .select("leaseStartDate leaseEndDate status leaseAmount paidLeaseAmount remainingLeaseAmount")
-          .lean();
+      activeLeases
+        .filter(l => l.tenant)
+        .map(async (lease) => {
+          const tenant = lease.tenant;
+          const latestMaintenance = await MaintenancePayment.findOne({ leaseAgreement: lease._id })
+            .sort({ dueDate: -1 })
+            .select("dueDate status remainingBalance")
+            .lean();
 
-        const latestMaintenance = await MaintenancePayment.findOne({ tenant: tenant._id })
-          .sort({ dueDate: -1 })
-          .select("dueDate status remainingBalance")
-          .lean();
-
-        return {
-          ...tenant,
-          flatType: tenant.flat?.flatType || null,
-          usageType: "Lease",
-          totalMembers: 1 + (tenant.familyDetails?.length || 0),
-          leaseStartDate: latestLease?.leaseStartDate || null,
-          leaseEndDate: latestLease?.leaseEndDate || null,
-          leaseStatus: latestLease?.status || "N/A",
-          leaseAmount: latestLease?.leaseAmount || 0,
-          leaseAmountPaid: latestLease?.paidLeaseAmount || 0,
-          leaseAmountRemaining: latestLease?.remainingLeaseAmount || 0,
-          maintenanceDueDate: latestMaintenance?.dueDate || null,
-          maintenancePaymentStatus: latestMaintenance?.status || "N/A",
-          maintenanceRemainingBalance: latestMaintenance?.remainingBalance || 0
-        };
-      })
+          return {
+            ...tenant,
+            building: lease.building,
+            flat: lease.flat,
+            owner: tenant.owner || null,
+            manager: tenant.manager || null,
+            flatType: lease.flat?.flatType || null,
+            usageType: "Lease",
+            totalMembers: 1 + (tenant.familyDetails?.length || 0),
+            leaseStartDate: lease.leaseStartDate || null,
+            leaseEndDate: lease.leaseEndDate || null,
+            leaseStatus: lease.status || "N/A",
+            leaseAmount: lease.leaseAmount || 0,
+            leaseAmountPaid: lease.leaseAmountPaid || 0,
+            leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+            maintenanceDueDate: latestMaintenance?.dueDate || null,
+            maintenancePaymentStatus: latestMaintenance?.status || "N/A",
+            maintenanceRemainingBalance: latestMaintenance?.remainingBalance || 0
+          };
+        })
     );
 
     // Moved out lease tenants (history from Flats)
@@ -250,21 +268,22 @@ const getAllBuildingsLeaseTenants = asyncHandler(async (req, res) => {
 
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
-        const leaseFlatIds = await Flat.find({ building: building._id, usageType: "Lease" }).select("_id").lean();
-        const leaseFlatIdList = leaseFlatIds.map(f => f._id);
-
-        const tenants = await Tenant.find({
+        const activeLeases = await LeaseAgreement.find({
           building: building._id,
-          flat: { $in: leaseFlatIdList },
-          isActiveTenant: true,
+          status: "Active"
         })
-          .populate("owner", "fullName phone email")
-          .populate("manager", "fullName phone email")
+          .populate({
+            path: "tenant",
+            populate: [
+              { path: "owner", select: "fullName phone email" },
+              { path: "manager", select: "fullName phone email" }
+            ]
+          })
           .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
           .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
           .lean();
 
-        if (!tenants.length) {
+        if (!activeLeases.length) {
           return {
             buildingId: building._id,
             buildingName: building.buildingName,
@@ -277,32 +296,35 @@ const getAllBuildingsLeaseTenants = asyncHandler(async (req, res) => {
         }
 
         const tenantsWithLeaseData = await Promise.all(
-          tenants.map(async (tenant) => {
-            const latestLease = await LeaseAgreement.findOne({ tenant: tenant._id, status: "Active" })
-              .select("leaseStartDate leaseEndDate status leaseAmount paidLeaseAmount remainingLeaseAmount")
-              .lean();
+          activeLeases
+            .filter(l => l.tenant)
+            .map(async (lease) => {
+              const tenant = lease.tenant;
+              const latestMaintenance = await MaintenancePayment.findOne({ leaseAgreement: lease._id })
+                .sort({ dueDate: -1 })
+                .select("dueDate status remainingBalance")
+                .lean();
 
-            const latestMaintenance = await MaintenancePayment.findOne({ tenant: tenant._id })
-              .sort({ dueDate: -1 })
-              .select("dueDate status remainingBalance")
-              .lean();
-
-            return {
-              ...tenant,
-              flatType: tenant.flat?.flatType || null,
-              usageType: "Lease",
-              totalMembers: 1 + (tenant.familyDetails?.length || 0),
-              leaseStartDate: latestLease?.leaseStartDate || null,
-              leaseEndDate: latestLease?.leaseEndDate || null,
-              leaseStatus: latestLease?.status || "N/A",
-              leaseAmount: latestLease?.leaseAmount || 0,
-              leaseAmountPaid: latestLease?.paidLeaseAmount || 0,
-              leaseAmountRemaining: latestLease?.remainingLeaseAmount || 0,
-              maintenanceDueDate: latestMaintenance?.dueDate || null,
-              maintenancePaymentStatus: latestMaintenance?.status || "N/A",
-              maintenanceRemainingBalance: latestMaintenance?.remainingBalance || 0
-            };
-          })
+              return {
+                ...tenant,
+                building: lease.building,
+                flat: lease.flat,
+                owner: tenant.owner || null,
+                manager: tenant.manager || null,
+                flatType: lease.flat?.flatType || null,
+                usageType: "Lease",
+                totalMembers: 1 + (tenant.familyDetails?.length || 0),
+                leaseStartDate: lease.leaseStartDate || null,
+                leaseEndDate: lease.leaseEndDate || null,
+                leaseStatus: lease.status || "N/A",
+                leaseAmount: lease.leaseAmount || 0,
+                leaseAmountPaid: lease.leaseAmountPaid || 0,
+                leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+                maintenanceDueDate: latestMaintenance?.dueDate || null,
+                maintenancePaymentStatus: latestMaintenance?.status || "N/A",
+                maintenanceRemainingBalance: latestMaintenance?.remainingBalance || 0
+              };
+            })
         );
 
         return {
@@ -382,25 +404,29 @@ const getManagerAllBuildingsLeaseTenants = asyncHandler(async (req, res) => {
         const leaseFlatIdList = leaseFlatIds.map(f => f._id.toString());
         const filteredFlatIds = assignedFlatIds.filter(id => leaseFlatIdList.includes(id.toString()));
 
-        const tenantQuery = {
+        const leaseAgreementQuery = {
           building: building._id,
-          isActiveTenant: true,
+          status: "Active"
         };
-
         if (assignedFlatIds.length > 0) {
-          tenantQuery.flat = { $in: filteredFlatIds };
+          leaseAgreementQuery.flat = { $in: filteredFlatIds };
         } else {
-          tenantQuery.flat = { $in: leaseFlatIdList };
+          leaseAgreementQuery.flat = { $in: leaseFlatIdList };
         }
 
-        const tenants = await Tenant.find(tenantQuery)
-          .populate("owner", "fullName phone email")
-          .populate("manager", "fullName phone email")
+        const activeLeases = await LeaseAgreement.find(leaseAgreementQuery)
+          .populate({
+            path: "tenant",
+            populate: [
+              { path: "owner", select: "fullName phone email" },
+              { path: "manager", select: "fullName phone email" }
+            ]
+          })
           .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
           .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
           .lean();
 
-        if (!tenants.length) {
+        if (!activeLeases.length) {
           return {
             buildingId: building._id,
             buildingName: building.buildingName,
@@ -414,32 +440,35 @@ const getManagerAllBuildingsLeaseTenants = asyncHandler(async (req, res) => {
         }
 
         const tenantsWithLeaseData = await Promise.all(
-          tenants.map(async (tenant) => {
-            const latestLease = await LeaseAgreement.findOne({ tenant: tenant._id, status: "Active" })
-              .select("leaseStartDate leaseEndDate status leaseAmount paidLeaseAmount remainingLeaseAmount")
-              .lean();
+          activeLeases
+            .filter(l => l.tenant)
+            .map(async (lease) => {
+              const tenant = lease.tenant;
+              const latestMaintenance = await MaintenancePayment.findOne({ leaseAgreement: lease._id })
+                .sort({ dueDate: -1 })
+                .select("dueDate status remainingBalance")
+                .lean();
 
-            const latestMaintenance = await MaintenancePayment.findOne({ tenant: tenant._id })
-              .sort({ dueDate: -1 })
-              .select("dueDate status remainingBalance")
-              .lean();
-
-            return {
-              ...tenant,
-              flatType: tenant.flat?.flatType || null,
-              usageType: "Lease",
-              totalMembers: 1 + (tenant.familyDetails?.length || 0),
-              leaseStartDate: latestLease?.leaseStartDate || null,
-              leaseEndDate: latestLease?.leaseEndDate || null,
-              leaseStatus: latestLease?.status || "N/A",
-              leaseAmount: latestLease?.leaseAmount || 0,
-              leaseAmountPaid: latestLease?.paidLeaseAmount || 0,
-              leaseAmountRemaining: latestLease?.remainingLeaseAmount || 0,
-              maintenanceDueDate: latestMaintenance?.dueDate || null,
-              maintenancePaymentStatus: latestMaintenance?.status || "N/A",
-              maintenanceRemainingBalance: latestMaintenance?.remainingBalance || 0
-            };
-          })
+              return {
+                ...tenant,
+                building: lease.building,
+                flat: lease.flat,
+                owner: tenant.owner || null,
+                manager: tenant.manager || null,
+                flatType: lease.flat?.flatType || null,
+                usageType: "Lease",
+                totalMembers: 1 + (tenant.familyDetails?.length || 0),
+                leaseStartDate: lease.leaseStartDate || null,
+                leaseEndDate: lease.leaseEndDate || null,
+                leaseStatus: lease.status || "N/A",
+                leaseAmount: lease.leaseAmount || 0,
+                leaseAmountPaid: lease.leaseAmountPaid || 0,
+                leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+                maintenanceDueDate: latestMaintenance?.dueDate || null,
+                maintenancePaymentStatus: latestMaintenance?.status || "N/A",
+                maintenanceRemainingBalance: latestMaintenance?.remainingBalance || 0
+              };
+            })
         );
 
         return {
@@ -496,24 +525,25 @@ const getLeaseAmountDetails = asyncHandler(async (req, res) => {
       return res.status(403).json(ApiResponse.error("Access denied."));
     }
 
-    const leaseFlatIds = await Flat.find({ building: buildingId, usageType: "Lease" }).select("_id").lean();
-    const leaseFlatIdList = leaseFlatIds.map(f => f._id);
-
-    const tenants = await Tenant.find({
+    const activeLeases = await LeaseAgreement.find({
       building: buildingId,
-      flat: { $in: leaseFlatIdList },
-      isActiveTenant: true,
+      status: "Active"
     })
+      .populate({
+        path: "tenant",
+        populate: [
+          { path: "owner", select: "fullName phone" },
+          { path: "manager", select: "fullName phone" }
+        ]
+      })
       .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
-      .populate("owner", "fullName phone")
-      .populate("manager", "fullName phone")
       .lean();
 
-    if (!tenants.length) {
+    if (!activeLeases.length) {
       return res.status(200).json(ApiResponse.success([], "No tenants found in this building"));
     }
 
-    const tenantIds = tenants.map((t) => t._id);
+    const tenantIds = activeLeases.map((l) => l.tenant?._id).filter(Boolean);
 
     // Fetch lease amount payments
     const leasePayments = await LeaseAmountPayment.find({
@@ -544,28 +574,27 @@ const getLeaseAmountDetails = asyncHandler(async (req, res) => {
     });
 
     const leaseDetailsData = await Promise.all(
-      tenants.map(async (t) => {
-        const latestLease = await LeaseAgreement.findOne({ tenant: t._id, status: "Active" })
-          .select("leaseAmount paidLeaseAmount remainingLeaseAmount status")
-          .lean();
-
-        return {
-          tenantId: t._id,
-          name: t.fullName,
-          phone: t.phone,
-          flatNumber: t.flat?.flatNumber || null,
-          floor: t.flat?.floorLabel || null,
-          flatType: t.flat?.flatType || null,
-          usageType: "Lease",
-          totalLeaseAmount: latestLease?.leaseAmount || 0,
-          paidLeaseAmount: latestLease?.paidLeaseAmount || 0,
-          remainingLeaseAmount: latestLease?.remainingLeaseAmount || 0,
-          leasePaymentStatus: latestLease?.status || "Pending",
-          paymentHistory: paymentsByTenant[t._id.toString()] || [],
-          owner: t.owner,
-          manager: t.manager,
-        };
-      })
+      activeLeases
+        .filter(l => l.tenant)
+        .map(async (lease) => {
+          const t = lease.tenant;
+          return {
+            tenantId: t._id,
+            name: t.fullName,
+            phone: t.phone,
+            flatNumber: lease.flat?.flatNumber || null,
+            floor: lease.flat?.floorLabel || null,
+            flatType: lease.flat?.flatType || null,
+            usageType: "Lease",
+            totalLeaseAmount: lease.leaseAmount || 0,
+            leaseAmountPaid: lease.leaseAmountPaid || 0,
+            leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+            leasePaymentStatus: lease.leasePaymentStatus || "Pending",
+            paymentHistory: paymentsByTenant[t._id.toString()] || [],
+            owner: t.owner || null,
+            manager: t.manager || null,
+          };
+        })
     );
 
     return res.status(200).json(ApiResponse.success(leaseDetailsData, "Lease amount details fetched successfully"));
@@ -601,20 +630,21 @@ const getAllBuildingsLeaseAmountDetails = asyncHandler(async (req, res) => {
 
     const buildingReports = await Promise.all(
       buildings.map(async (building) => {
-        const leaseFlatIds = await Flat.find({ building: building._id, usageType: "Lease" }).select("_id").lean();
-        const leaseFlatIdList = leaseFlatIds.map(f => f._id);
-
-        const tenants = await Tenant.find({
+        const activeLeases = await LeaseAgreement.find({
           building: building._id,
-          flat: { $in: leaseFlatIdList },
-          isActiveTenant: true,
+          status: "Active"
         })
+          .populate({
+            path: "tenant",
+            populate: [
+              { path: "owner", select: "fullName phone" },
+              { path: "manager", select: "fullName phone" }
+            ]
+          })
           .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
-          .populate("owner", "fullName phone")
-          .populate("manager", "fullName phone")
           .lean();
 
-        if (!tenants.length) {
+        if (!activeLeases.length) {
           return {
             buildingId: building._id,
             buildingName: building.buildingName,
@@ -628,7 +658,7 @@ const getAllBuildingsLeaseAmountDetails = asyncHandler(async (req, res) => {
           };
         }
 
-        const tenantIds = tenants.map((t) => t._id);
+        const tenantIds = activeLeases.map((l) => l.tenant?._id).filter(Boolean);
         const leasePayments = await LeaseAmountPayment.find({
           tenant: { $in: tenantIds },
           building: building._id,
@@ -657,34 +687,33 @@ const getAllBuildingsLeaseAmountDetails = asyncHandler(async (req, res) => {
         });
 
         const tenantsData = await Promise.all(
-          tenants.map(async (t) => {
-            const latestLease = await LeaseAgreement.findOne({ tenant: t._id, status: "Active" })
-              .select("leaseAmount paidLeaseAmount remainingLeaseAmount status")
-              .lean();
-
-            return {
-              tenantId: t._id,
-              name: t.fullName,
-              phone: t.phone,
-              profilePhoto: t.profilePhoto || null,
-              flatNumber: t.flat?.flatNumber || null,
-              floor: t.flat?.floorLabel || null,
-              flatType: t.flat?.flatType || null,
-              usageType: "Lease",
-              totalLeaseAmount: latestLease?.leaseAmount || 0,
-              paidLeaseAmount: latestLease?.paidLeaseAmount || 0,
-              remainingLeaseAmount: latestLease?.remainingLeaseAmount || 0,
-              leasePaymentStatus: latestLease?.status || "Pending",
-              paymentHistory: paymentsByTenant[t._id.toString()] || [],
-              owner: t.owner,
-              manager: t.manager,
-            };
-          })
+          activeLeases
+            .filter(l => l.tenant)
+            .map(async (lease) => {
+              const t = lease.tenant;
+              return {
+                tenantId: t._id,
+                name: t.fullName,
+                phone: t.phone,
+                profilePhoto: t.profilePhoto || null,
+                flatNumber: lease.flat?.flatNumber || null,
+                floor: lease.flat?.floorLabel || null,
+                flatType: lease.flat?.flatType || null,
+                usageType: "Lease",
+                totalLeaseAmount: lease.leaseAmount || 0,
+                leaseAmountPaid: lease.leaseAmountPaid || 0,
+                leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+                leasePaymentStatus: lease.leasePaymentStatus || "Pending",
+                paymentHistory: paymentsByTenant[t._id.toString()] || [],
+                owner: t.owner || null,
+                manager: t.manager || null,
+              };
+            })
         );
 
         const buildingTotalLeaseAmount = tenantsData.reduce((sum, t) => sum + t.totalLeaseAmount, 0);
-        const buildingTotalPaid = tenantsData.reduce((sum, t) => sum + t.paidLeaseAmount, 0);
-        const buildingTotalRemaining = tenantsData.reduce((sum, t) => sum + t.remainingLeaseAmount, 0);
+        const buildingTotalPaid = tenantsData.reduce((sum, t) => sum + t.leaseAmountPaid, 0);
+        const buildingTotalRemaining = tenantsData.reduce((sum, t) => sum + t.leaseAmountRemaining, 0);
 
         return {
           buildingId: building._id,
@@ -800,7 +829,7 @@ const buildingLeaseDashboard = asyncHandler(async (req, res) => {
           flat: { $in: flats.map(f => f._id) },
           year: requestedYear
         };
-        if (!isAllMonths) maintenanceQuery.month = requestedMonth;
+        if (!isAllMonths) maintenanceQuery.month = monthAbbreviationMap[requestedMonth] || requestedMonth;
 
         const maintenanceRecords = await MaintenancePayment.find(maintenanceQuery).lean();
         const uniqueTenantIds = [...new Set(maintenanceRecords.map(r => r.tenant?.toString()).filter(Boolean))];
@@ -831,8 +860,8 @@ const buildingLeaseDashboard = asyncHandler(async (req, res) => {
         }).lean();
 
         const totalLeaseAmount = activeLeases.reduce((sum, l) => sum + (l.leaseAmount || 0), 0);
-        const totalLeaseAmountPaid = activeLeases.reduce((sum, l) => sum + (l.paidLeaseAmount || l.leaseAmountPaid || 0), 0);
-        const totalLeaseAmountRemaining = activeLeases.reduce((sum, l) => sum + (l.remainingLeaseAmount || 0), 0);
+        const totalLeaseAmountPaid = activeLeases.reduce((sum, l) => sum + (l.leaseAmountPaid || 0), 0);
+        const totalLeaseAmountRemaining = activeLeases.reduce((sum, l) => sum + (l.leaseAmountRemaining || 0), 0);
 
         return {
           buildingId: building._id,
@@ -942,7 +971,7 @@ const leaseDetails = asyncHandler(async (req, res) => {
       flat: { $in: leaseFlatIdList },
       year: requestedYear
     };
-    if (requestedMonth !== "All") maintenanceQuery.month = requestedMonth;
+    if (requestedMonth !== "All") maintenanceQuery.month = monthAbbreviationMap[requestedMonth] || requestedMonth;
     if (paymentStatus) maintenanceQuery.status = paymentStatus;
 
     const totalRecords = await MaintenancePayment.countDocuments(maintenanceQuery);
@@ -1044,9 +1073,9 @@ const leaseDetails = asyncHandler(async (req, res) => {
           flatType: maint.flat?.flatType || null,
           usageType: "Lease",
           leaseAmount: agreement.leaseAmount || maint.flat?.leaseAmount || 0,
-          leaseAmountPaid: agreement.paidLeaseAmount || 0,
-          leaseAmountRemaining: agreement.remainingLeaseAmount || 0,
-          leasePaymentStatus: agreement.status || "Pending",
+          leaseAmountPaid: agreement.leaseAmountPaid || 0,
+          leaseAmountRemaining: agreement.leaseAmountRemaining || 0,
+          leasePaymentStatus: agreement.leasePaymentStatus || "Pending",
           leaseStartDate: agreement.leaseStartDate || null,
           leaseEndDate: agreement.leaseEndDate || null,
           leaseDurationMonths: agreement.leaseDurationMonths || 0,
@@ -1060,29 +1089,20 @@ const leaseDetails = asyncHandler(async (req, res) => {
           remainingBalance: maint.remainingBalance || 0,
           paymentStatus: maint.status,
           dueDate: maint.dueDate || null,
-          maintenancePaymentHistory: maintHistory,
-          leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
-            paymentId: p._id,
-            amount: p.amount,
-            paymentDate: p.paymentDate,
-            paymentMethod: p.paymentMode,
-            transactionId: p.transactionId,
-            remarks: p.remarks,
-            receiptNumber: p.receiptNumber || null
-          }))
+          maintenancePaymentHistory: maintHistory
         };
       })
     );
 
-    const allTenants = await Tenant.find({
+    const activeLeases = await LeaseAgreement.find({
       building: building._id,
-      flat: { $in: leaseFlatIdList },
-      isActiveTenant: true,
+      status: "Active"
     })
       .populate("flat", "flatNumber floorLabel flatType leaseAmount leaseMaintenanceAmount")
+      .populate("tenant")
       .lean();
 
-    const allTenantIds = allTenants.map(t => t._id);
+    const allTenantIds = activeLeases.map(l => l.tenant?._id).filter(Boolean);
     const allLeasePayments = await LeaseAmountPayment.find({
       tenant: { $in: allTenantIds },
       building: building._id,
@@ -1096,31 +1116,33 @@ const leaseDetails = asyncHandler(async (req, res) => {
     });
 
     const leaseAmountDetails = await Promise.all(
-      allTenants.map(async (t) => {
-        const latestLease = await LeaseAgreement.findOne({ tenant: t._id, status: "Active" }).lean();
-        const payments = allPaymentsByTenant[t._id.toString()] || [];
+      activeLeases
+        .filter(l => l.tenant)
+        .map(async (lease) => {
+          const t = lease.tenant;
+          const payments = allPaymentsByTenant[t._id.toString()] || [];
 
-        return {
-          tenantId: t._id,
-          name: t.fullName,
-          phone: t.phone,
-          flatNumber: t.flat?.flatNumber || null,
-          floor: t.flat?.floorLabel || null,
-          flatType: t.flat?.flatType || null,
-          totalLeaseAmount: latestLease?.leaseAmount || 0,
-          paidLeaseAmount: latestLease?.paidLeaseAmount || 0,
-          remainingLeaseAmount: latestLease?.remainingLeaseAmount || 0,
-          leasePaymentStatus: latestLease?.status || "Pending",
-          paymentHistory: payments
-        };
-      })
+          return {
+            tenantId: t._id,
+            name: t.fullName,
+            phone: t.phone,
+            flatNumber: lease.flat?.flatNumber || null,
+            floor: lease.flat?.floorLabel || null,
+            flatType: lease.flat?.flatType || null,
+            totalLeaseAmount: lease.leaseAmount || 0,
+            leaseAmountPaid: lease.leaseAmountPaid || 0,
+            leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+            leasePaymentStatus: lease.leasePaymentStatus || "Pending",
+            paymentHistory: payments
+          };
+        })
     );
 
     const leaseAmountSummary = {
       totalTenants: leaseAmountDetails.length,
       totalLeaseAmount: leaseAmountDetails.reduce((sum, t) => sum + t.totalLeaseAmount, 0),
-      totalPaid: leaseAmountDetails.reduce((sum, t) => sum + t.paidLeaseAmount, 0),
-      totalRemaining: leaseAmountDetails.reduce((sum, t) => sum + t.remainingLeaseAmount, 0),
+      totalPaid: leaseAmountDetails.reduce((sum, t) => sum + t.leaseAmountPaid, 0),
+      totalRemaining: leaseAmountDetails.reduce((sum, t) => sum + t.leaseAmountRemaining, 0),
       details: leaseAmountDetails
     };
 
@@ -1187,7 +1209,7 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
           flat: { $in: leaseFlatIdList },
           year: requestedYear
         };
-        if (!isAllMonths) maintenanceQuery.month = requestedMonth;
+        if (!isAllMonths) maintenanceQuery.month = monthAbbreviationMap[requestedMonth] || requestedMonth;
         if (paymentStatus) maintenanceQuery.status = paymentStatus;
 
         const maintenanceRecords = await MaintenancePayment.find(maintenanceQuery)
@@ -1271,8 +1293,8 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
             flatType: maint.flat?.flatType || null,
             usageType: "Lease",
             leaseAmount: agreement.leaseAmount || maint.flat?.leaseAmount || 0,
-            leaseAmountPaid: agreement.paidLeaseAmount || 0,
-            leaseAmountRemaining: agreement.remainingLeaseAmount || 0,
+            leaseAmountPaid: agreement.leaseAmountPaid || 0,
+            leaseAmountRemaining: agreement.leaseAmountRemaining || 0,
             leasePaymentStatus: agreement.status || "Pending",
             leaseStartDate: agreement.leaseStartDate || null,
             leaseEndDate: agreement.leaseEndDate || null,
@@ -1287,16 +1309,7 @@ const allBuildingsLeaseDetails = asyncHandler(async (req, res) => {
             remainingBalance: maint.remainingBalance || 0,
             paymentStatus: maint.status,
             dueDate: maint.dueDate || null,
-            maintenancePaymentHistory: maintHistory,
-            leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
-              paymentId: p._id,
-              amount: p.amount,
-              paymentDate: p.paymentDate,
-              paymentMethod: p.paymentMode,
-              transactionId: p.transactionId,
-              remarks: p.remarks,
-              receiptNumber: p.receiptNumber || null
-            }))
+            maintenancePaymentHistory: maintHistory
           };
         });
 
@@ -1524,34 +1537,45 @@ const managerLeaseTenants = asyncHandler(async (req, res) => {
     const occupiedFlats = assignedFlats.filter(f => !f.isAvailable).length;
     const vacantFlats = totalFlats - occupiedFlats;
 
-    const tenants = await Tenant.find({
+    const activeLeases = await LeaseAgreement.find({
       flat: { $in: queryFlatIds },
       building: buildingId,
-      isActiveTenant: true,
+      status: "Active"
     })
-      .select("-refreshTokens -FcmTokens -password -__v")
-      .populate("owner", "fullName phone email rehotraID profilePhoto")
-      .populate("manager", "fullName phone email rehotraID profilePhoto")
+      .populate({
+        path: "tenant",
+        select: "-refreshTokens -FcmTokens -password -__v",
+        populate: [
+          { path: "owner", select: "fullName phone email rehotraID profilePhoto" },
+          { path: "manager", select: "fullName phone email rehotraID profilePhoto" }
+        ]
+      })
       .populate("building", "buildingName buildingCity buildingAddress propertyDirection")
       .populate("flat", "flatNumber floorLabel flatType floorNumber leaseAmount leaseMaintenanceAmount areaInSqFt membersAllowed flatImage isAvailable layoutDetails")
       .lean();
 
     const tenantsWithLeaseData = await Promise.all(
-      tenants.map(async (tenant) => {
-        const latestLease = await LeaseAgreement.findOne({ tenant: tenant._id, status: "Active" }).lean();
-        const latestMaintenance = await MaintenancePayment.findOne({ tenant: tenant._id }).sort({ dueDate: -1 }).lean();
+      activeLeases
+        .filter(l => l.tenant)
+        .map(async (lease) => {
+          const tenant = lease.tenant;
+          const latestMaintenance = await MaintenancePayment.findOne({ leaseAgreement: lease._id }).sort({ dueDate: -1 }).lean();
 
-        return {
-          ...tenant,
-          usageType: "Lease",
-          leaseStartDate: latestLease?.leaseStartDate || null,
-          leaseEndDate: latestLease?.leaseEndDate || null,
-          leaseAmountPaid: latestLease?.paidLeaseAmount || 0,
-          leaseAmountRemaining: latestLease?.remainingLeaseAmount || 0,
-          maintenanceDueDate: latestMaintenance?.dueDate || null,
-          maintenancePaymentStatus: latestMaintenance?.status || "N/A"
-        };
-      })
+          return {
+            ...tenant,
+            building: lease.building,
+            flat: lease.flat,
+            owner: tenant.owner || null,
+            manager: tenant.manager || null,
+            usageType: "Lease",
+            leaseStartDate: lease.leaseStartDate || null,
+            leaseEndDate: lease.leaseEndDate || null,
+            leaseAmountPaid: lease.leaseAmountPaid || 0,
+            leaseAmountRemaining: lease.leaseAmountRemaining || 0,
+            maintenanceDueDate: latestMaintenance?.dueDate || null,
+            maintenancePaymentStatus: latestMaintenance?.status || "N/A"
+          };
+        })
     );
 
     const buildingWithStats = {
@@ -1690,7 +1714,7 @@ const managerLeaseDashboard = asyncHandler(async (req, res) => {
           flat: flatFilter._id,
           year: requestedYear
         };
-        if (!isAllMonths) maintenanceQuery.month = requestedMonth;
+        if (!isAllMonths) maintenanceQuery.month = monthAbbreviationMap[requestedMonth] || requestedMonth;
 
         const maintenanceRecords = await MaintenancePayment.find(maintenanceQuery).lean();
         const uniqueTenantIds = [...new Set(maintenanceRecords.map(r => r.tenant?.toString()).filter(Boolean))];
@@ -1826,7 +1850,7 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
       building: building._id,
       year: requestedYear,
     };
-    if (requestedMonth !== "All") maintenanceQuery.month = requestedMonth;
+    if (requestedMonth !== "All") maintenanceQuery.month = monthAbbreviationMap[requestedMonth] || requestedMonth;
 
     if (assignedFlatObjectIds.length > 0) {
       maintenanceQuery.flat = { $in: filteredFlatObjectIds };
@@ -1930,8 +1954,8 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
         flatType: maint.flat?.flatType || null,
         usageType: "Lease",
         leaseAmount: agreement.leaseAmount || maint.flat?.leaseAmount || 0,
-        leaseAmountPaid: agreement.paidLeaseAmount || 0,
-        leaseAmountRemaining: agreement.remainingLeaseAmount || 0,
+        leaseAmountPaid: agreement.leaseAmountPaid || 0,
+        leaseAmountRemaining: agreement.leaseAmountRemaining || 0,
         leasePaymentStatus: agreement.status || "Pending",
         leaseStartDate: agreement.leaseStartDate || null,
         leaseEndDate: agreement.leaseEndDate || null,
@@ -1946,16 +1970,7 @@ const managerLeaseDetails = asyncHandler(async (req, res) => {
         remainingBalance: maint.remainingBalance || 0,
         paymentStatus: maint.status,
         dueDate: maint.dueDate || null,
-        maintenancePaymentHistory: maintHistory,
-        leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
-          paymentId: p._id,
-          amount: p.amount,
-          paymentDate: p.paymentDate,
-          paymentMethod: p.paymentMode,
-          transactionId: p.transactionId,
-          remarks: p.remarks,
-          receiptNumber: p.receiptNumber || null
-        }))
+        maintenancePaymentHistory: maintHistory
       };
     });
 
@@ -2051,7 +2066,7 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
           building: building._id,
           year: requestedYear
         };
-        if (!isAllMonths) maintenanceQuery.month = requestedMonth;
+        if (!isAllMonths) maintenanceQuery.month = monthAbbreviationMap[requestedMonth] || requestedMonth;
         if (paymentStatus) maintenanceQuery.status = paymentStatus;
 
         if (assignedFlatObjectIds.length > 0) {
@@ -2139,8 +2154,8 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
             flatType: maint.flat?.flatType || null,
             usageType: "Lease",
             leaseAmount: agreement.leaseAmount || maint.flat?.leaseAmount || 0,
-            leaseAmountPaid: agreement.paidLeaseAmount || 0,
-            leaseAmountRemaining: agreement.remainingLeaseAmount || 0,
+            leaseAmountPaid: agreement.leaseAmountPaid || 0,
+            leaseAmountRemaining: agreement.leaseAmountRemaining || 0,
             leasePaymentStatus: agreement.status || "Pending",
             leaseStartDate: agreement.leaseStartDate || null,
             leaseEndDate: agreement.leaseEndDate || null,
@@ -2155,16 +2170,7 @@ const managerAllBuildingsLeaseDetails = asyncHandler(async (req, res) => {
             remainingBalance: maint.remainingBalance || 0,
             paymentStatus: maint.status,
             dueDate: maint.dueDate || null,
-            maintenancePaymentHistory: maintHistory,
-            leaseAmountPaymentHistory: tenantLeasePayments.map(p => ({
-              paymentId: p._id,
-              amount: p.amount,
-              paymentDate: p.paymentDate,
-              paymentMethod: p.paymentMode,
-              transactionId: p.transactionId,
-              remarks: p.remarks,
-              receiptNumber: p.receiptNumber || null
-            }))
+            maintenancePaymentHistory: maintHistory
           };
         });
 
@@ -2349,14 +2355,15 @@ const tenantMaintenanceDetails = asyncHandler(async (req, res) => {
       }
 
       if (monthFilter) {
+        let normalizedMonth;
         if (!isNaN(monthFilter)) {
           const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-          maintenanceQuery.month = months[parseInt(monthFilter) - 1];
+          normalizedMonth = months[parseInt(monthFilter) - 1];
         } else {
           // Normalize capitalization (e.g. "january" -> "January")
-          const normalizedMonth = monthFilter.charAt(0).toUpperCase() + monthFilter.slice(1).toLowerCase();
-          maintenanceQuery.month = normalizedMonth;
+          normalizedMonth = monthFilter.charAt(0).toUpperCase() + monthFilter.slice(1).toLowerCase();
         }
+        maintenanceQuery.month = monthAbbreviationMap[normalizedMonth] || normalizedMonth;
       }
 
       if (yearFilter) {
