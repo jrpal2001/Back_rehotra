@@ -1947,7 +1947,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       );
     }
 
-    // Resolve assignment if assignmentId is passed
+    // Resolve assignment
     let assignment = null;
     if (assignmentId) {
       assignment = await Assignment.findById(assignmentId);
@@ -1956,6 +1956,16 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       }
       flatId = assignment.flat.toString();
       tenantId = assignment.tenant.toString();
+    } else if (flatId && tenantId) {
+      // Find active/pending assignment for this tenant & flat (supports tenants with multiple assignments)
+      assignment = await Assignment.findOne({
+        tenant: tenantId,
+        flat: flatId,
+        status: { $in: ["Active", "Pending Acceptance"] }
+      });
+      if (assignment) {
+        assignmentId = assignment._id.toString();
+      }
     }
 
     // Get flat and building details
@@ -2147,7 +2157,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       assignment: assignmentId || null,
       flat: flatId,
       tenant: tenantId,
-      owner: tenant.owner, // ✅ Added required field
+      owner: assignment?.owner || flat.owner || tenant.owner, // ✅ Fallback to assignment/flat owner if tenant.owner is null
       building: flat.building, // ✅ Added required field
       createdBy: user.role, // ✅ Fixed: Schema expects String Enum ("Owner" | "Manager")
       serviceType,
