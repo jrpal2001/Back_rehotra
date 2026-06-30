@@ -1186,14 +1186,28 @@ export const getOtherOwnersOnlineBeds = asyncHandler(async (req, res) => {
 });
 
 export const getTenantOnlineBuildings = asyncHandler(async (req, res) => {
-  const result = await pgToletService.getTenantOnlineBuildings(req.query);
-  return res.status(200).json(ApiResponse.success(result, "Online buildings fetched successfully."));
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+
+  const result = await pgToletService.getTenantOnlineBuildings({
+    ...req.query,
+    page,
+    limit
+  });
+  return res.status(200).json(
+    ApiResponse.success(result.buildings, "Online buildings fetched successfully.", result.pagination)
+  );
 });
 
 export const getTenantOnlineRooms = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
-  const result = await pgToletService.getTenantOnlineRooms(buildingId);
-  return res.status(200).json(ApiResponse.success(result, "Rooms fetched successfully."));
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+
+  const result = await pgToletService.getTenantOnlineRooms(buildingId, { page, limit });
+  return res.status(200).json(
+    ApiResponse.success(result.rooms, "Rooms fetched successfully.", result.pagination)
+  );
 });
 
 export const getTenantOnlineBeds = asyncHandler(async (req, res) => {

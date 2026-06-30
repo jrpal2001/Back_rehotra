@@ -345,18 +345,39 @@ const fetchOnlineBuildings = async (excludeUser = null, includeUser = null, incl
   ];
 
   const results = await PgBuilding.aggregate(pipeline);
-  return results.map(b => {
+  const cleanedResults = results.map(b => {
     if (b.mealConfig) {
       b.mealConfig = cleanMealConfig(b.mealConfig);
     }
     return b;
   });
+
+  const total = cleanedResults.length;
+
+  if (filters.page || filters.limit) {
+    const page = parseInt(filters.page, 10) || 1;
+    const limit = parseInt(filters.limit, 10) || 10;
+    const skip = (page - 1) * limit;
+
+    const paginatedBuildings = cleanedResults.slice(skip, skip + limit);
+    return {
+      buildings: paginatedBuildings,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit)
+      }
+    };
+  }
+
+  return cleanedResults;
 };
 
 /**
  * Unified Helper: Fetch online rooms in building that have available online beds
  */
-const fetchOnlineRooms = async (buildingId) => {
+const fetchOnlineRooms = async (buildingId, filters = {}) => {
   if (!mongoose.Types.ObjectId.isValid(buildingId)) {
     const err = new Error("Invalid Building ID format.");
     err.statusCode = 400;
@@ -384,7 +405,7 @@ const fetchOnlineRooms = async (buildingId) => {
     availableBedsMap.get(rId).push(bed);
   });
 
-  return rooms
+  const allRoomsData = rooms
     .map(room => {
       const roomBeds = availableBedsMap.get(room._id.toString()) || [];
       return {
@@ -402,6 +423,27 @@ const fetchOnlineRooms = async (buildingId) => {
       };
     })
     .filter(r => r.availableBedsCount > 0);
+
+  const total = allRoomsData.length;
+
+  if (filters.page || filters.limit) {
+    const page = parseInt(filters.page, 10) || 1;
+    const limit = parseInt(filters.limit, 10) || 10;
+    const skip = (page - 1) * limit;
+
+    const paginatedRooms = allRoomsData.slice(skip, skip + limit);
+    return {
+      rooms: paginatedRooms,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit)
+      }
+    };
+  }
+
+  return allRoomsData;
 };
 
 /**
@@ -459,8 +501,8 @@ const getTenantOnlineBuildings = async (filters = {}) => {
 /**
  * 8️⃣ Tenant: Get online rooms in building
  */
-const getTenantOnlineRooms = async (buildingId) => {
-  return fetchOnlineRooms(buildingId);
+const getTenantOnlineRooms = async (buildingId, filters = {}) => {
+  return fetchOnlineRooms(buildingId, filters);
 };
 
 /**
