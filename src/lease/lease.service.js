@@ -1238,8 +1238,8 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       leaseStartDate: lease.leaseStartDate,
       leaseEndDate: lease.leaseEndDate,
       dueDate: payment.dueDate,
-      startDate: payment.startDate || null,
-      endDate: payment.endDate || null,
+      startDate: payment.startDate ? moment.tz(payment.startDate, IST).format("YYYY-MM-DD") : null,
+      endDate: payment.endDate ? moment.tz(payment.endDate, IST).format("YYYY-MM-DD") : null,
 
       // IST formatted dates
       leaseStartDateIST: leaseStartIST.format("YYYY-MM-DD"),
