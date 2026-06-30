@@ -270,10 +270,12 @@ export const getLeaseExpenses = asyncHandler(async (req, res) => {
 export const payStandaloneExpenses = asyncHandler(async (req, res) => {
   const roleKey = String(req.userType || req.user?.role || "").toLowerCase();
   const { id: leaseId } = req.params;
-  const { amount, paymentMode, transactionId, paymentNote } = req.body;
+  const { amount, paymentMode, transactionId, paymentNote, paymentDate } = req.body;
 
   if (!amount || amount <= 0) throw new ApiError(400, "Payment amount must be greater than 0.");
   if (!paymentMode) throw new ApiError(400, "paymentMode is required.");
+
+  const finalPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
 
   // Verify lease exists and is active
   const lease = await ensureActiveLeaseAccess(leaseId, req.user, roleKey);
@@ -319,7 +321,7 @@ export const payStandaloneExpenses = asyncHandler(async (req, res) => {
     const fullyPaid = expense.amountPaid >= expense.amount;
     if (fullyPaid) {
       expense.status = "Paid";
-      expense.paidDate = new Date();
+      expense.paidDate = finalPaymentDate;
       expense.paymentMode = paymentMode;
       expense.transactionId = transactionId || null;
     } else {
@@ -344,7 +346,7 @@ export const payStandaloneExpenses = asyncHandler(async (req, res) => {
   const totalExpensesAfter = totalExpensesBefore - amount;
 
   // Generate receipt number
-  const receiptNumber = await generateReceiptNumber(lease.owner, "LEP", new Date());
+  const receiptNumber = await generateReceiptNumber(lease.owner, "LEP", finalPaymentDate);
 
   // Create the payment history record
   const paymentRecord = await LeaseExpensePayment.create({
@@ -354,7 +356,7 @@ export const payStandaloneExpenses = asyncHandler(async (req, res) => {
     owner: lease.owner,
     manager: lease.manager || null,
     amount,
-    paymentDate: new Date(),
+    paymentDate: finalPaymentDate,
     paymentMode,
     transactionId: transactionId || null,
     paymentNote: paymentNote || null,

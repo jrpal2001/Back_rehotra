@@ -638,7 +638,7 @@ const getLeasesByOwner = async ({ ownerId, status, page, limit }) => {
  */
 const recordLeaseAmountPayment = async ({ user, userType, body }) => {
   const roleKey = String(userType || user?.role || "").toLowerCase();
-  const { leaseId, amount, paymentMethod, transactionId, remarks } = body;
+  const { leaseId, amount, paymentMethod, transactionId, remarks, paymentDate } = body;
 
   if (!amount || amount <= 0) throw new ApiError(400, "Payment amount must be greater than 0.");
   if (!paymentMethod) throw new ApiError(400, "Payment method is required.");
@@ -658,8 +658,11 @@ const recordLeaseAmountPayment = async ({ user, userType, body }) => {
   const flat = await leaseRepository.findFlatById(lease.flat);
   await ensureOwnerOrManagerAccess({ flat, user, roleKey });
 
+  // Determine final payment date
+  const finalPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
+
   // Generate receipt number
-  const receiptNumber = await generateReceiptNumber(lease.owner, "LAP", new Date());
+  const receiptNumber = await generateReceiptNumber(lease.owner, "LAP", finalPaymentDate);
 
   // Create payment (pre-save hook auto-updates lease totals)
   const payment = await leaseRepository.createLeaseAmountPayment({
@@ -674,7 +677,7 @@ const recordLeaseAmountPayment = async ({ user, userType, body }) => {
     transactionId: transactionId || null,
     remarks: remarks || null,
     receivedBy: roleKey === "owner" ? "Owner" : "Manager",
-    paymentDate: new Date(),
+    paymentDate: finalPaymentDate,
     receiptNumber,
   });
 
@@ -777,18 +780,21 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
     throw new ApiError(400, "This installment has already been fully paid.");
   }
 
-  const { amount, paymentMode, transactionId, paymentNote } = body;
+  const { amount, paymentMode, transactionId, paymentNote, paymentDate } = body;
   if (!amount || amount <= 0) throw new ApiError(400, "Payment amount must be greater than 0.");
+
+  // Determine final payment date
+  const finalPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
 
   // Apply late fee if applicable and not already applied
   const lease = await leaseRepository.findLeaseById(payment.leaseAgreement);
   if (lease && lease.terms?.lateFee?.enabled && !payment.lateFeeApplied) {
-    const now = moment.tz(IST);
+    const paymentMoment = moment.tz(finalPaymentDate, IST);
     const dueDate = moment.tz(payment.dueDate, IST);
 
-    // Only apply if overdue (now is past due date) AND nothing has been paid yet
-    if (now.isAfter(dueDate) && (payment.totalPaid || 0) === 0) {
-      const delayDays = now.diff(dueDate, "days");
+    // Only apply if overdue (payment date is past due date) AND nothing has been paid yet
+    if (paymentMoment.isAfter(dueDate) && (payment.totalPaid || 0) === 0) {
+      const delayDays = paymentMoment.diff(dueDate, "days");
       let lateFeeAmount = 0;
       const frequency = lease.terms.lateFee.frequency;
 
@@ -828,18 +834,18 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
 
   // Apply the payment
   payment.totalPaid = (payment.totalPaid || 0) + amount;
-  payment.paymentDate = new Date();
+  payment.paymentDate = finalPaymentDate;
   payment.paymentMode = paymentMode || payment.paymentMode;
   payment.transactionId = transactionId || payment.transactionId;
   payment.paymentNote = paymentNote || payment.paymentNote;
 
   if (!payment.receiptNumber && lease) {
-    payment.receiptNumber = await generateReceiptNumber(lease.owner, "LMP", new Date());
+    payment.receiptNumber = await generateReceiptNumber(lease.owner, "LMP", finalPaymentDate);
   }
 
   // Generate a unique receipt number for this specific payment transaction
   if (lease) {
-    const recordReceiptNumber = await generateReceiptNumber(lease.owner, "LMP", new Date());
+    const recordReceiptNumber = await generateReceiptNumber(lease.owner, "LMP", finalPaymentDate);
     const roleKey = String(userType || user?.role || "").toLowerCase();
     const receivedBy = roleKey === "owner" ? "Owner" : "Manager";
 
@@ -851,7 +857,7 @@ const processMaintenancePayment = async ({ paymentId, user, userType, body }) =>
       manager: lease.manager,
       leaseAgreement: payment.leaseAgreement,
       maintenancePayment: payment._id,
-      paymentDate: new Date(),
+      paymentDate: finalPaymentDate,
       amount,
       paymentMethod: paymentMode || "Other",
       transactionId: transactionId || null,
