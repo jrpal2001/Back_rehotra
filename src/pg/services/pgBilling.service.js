@@ -464,6 +464,9 @@ const getCurrentPgRent = async (checkInId, user, userType) => {
   // Retrieve expenses list for that month
   const expenses = await PgExpense.find({ pgBill: bill._id });
 
+  // Retrieve payments list for that month
+  const payments = await PgPayment.find({ pgBill: bill._id }).lean();
+
   const remainingBalance = Math.max(0, bill.totalPayable - bill.totalPaid);
 
   return {
@@ -491,7 +494,8 @@ const getCurrentPgRent = async (checkInId, user, userType) => {
     isLeaveApproved,
     leaveStartDate,
     leaveEndDate,
-    expenses
+    expenses,
+    payments
   };
 };
 
