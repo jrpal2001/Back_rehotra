@@ -451,16 +451,56 @@ const getRoomReport = async (roomId, user, userType, query) => {
   const occupiedBeds = beds.filter(b => b.status === "Occupied").length;
   const emptyBeds = totalBeds - occupiedBeds;
 
-  const occupancyDetails = beds.map(b => ({
-    bedId: b._id,
-    bedCode: b.bedCode,
-    status: b.status,
-    tenant: b.currentTenant ? {
-      tenantId: b.currentTenant._id,
-      fullName: b.currentTenant.fullName,
-      phone: b.currentTenant.phone
-    } : null
-  }));
+  const occupancyDetails = await Promise.all(
+    beds.map(async (b) => {
+      let securityDepositPaid = 0;
+      let totalSecurityDeposit = room.securityDepositPerBed || 0;
+      let targetedMonthTotalPayable = 0;
+      let targetedMonthTotalPaid = 0;
+
+      if (b.currentTenant) {
+        // Find active check-in
+        const checkIn = await PgCheckIn.findOne({
+          pgBed: b._id,
+          tenant: b.currentTenant._id,
+          status: "Active"
+        }).lean();
+
+        if (checkIn) {
+          securityDepositPaid = checkIn.securityDepositPaid || 0;
+        }
+
+        // Find bill for the targeted month and year
+        if (queryYear && queryMonthName) {
+          const targetBill = await PgBill.findOne({
+            pgCheckIn: checkIn._id,
+            year: queryYear,
+            month: queryMonthName
+          }).lean();
+
+          if (targetBill) {
+            targetedMonthTotalPayable = targetBill.totalPayable || 0;
+            targetedMonthTotalPaid = targetBill.totalPaid || 0;
+          }
+        }
+      }
+
+      return {
+        bedId: b._id,
+        bedCode: b.bedCode,
+        status: b.status,
+        tenant: b.currentTenant ? {
+          tenantId: b.currentTenant._id,
+          fullName: b.currentTenant.fullName,
+          phone: b.currentTenant.phone
+        } : null,
+        totalSecurityDeposit,
+        securityDepositPaid,
+        targetedMonthTotalPayable,
+        targetedMonthTotalPaid
+      };
+    })
+  );
 
   return {
     roomId: room._id,
