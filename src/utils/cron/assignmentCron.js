@@ -347,6 +347,16 @@ export function startAssignmentCrons() {
               }
             }
             assignment.conditions.lastIncreaseDate = new Date();
+
+            // Also update flat's master maintenance charges if updated
+            if (pc.maintenanceCharges !== undefined && pc.maintenanceCharges !== null) {
+              const flat = await FlatModel.findById(assignment.flat);
+              if (flat) {
+                flat.maintenanceCharges = pc.maintenanceCharges;
+                await flat.save();
+                console.log(`📈 [Cron] Flat master maintenance charges updated to ₹${pc.maintenanceCharges}`);
+              }
+            }
           }
 
           // Apply proposed parking

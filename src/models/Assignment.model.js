@@ -95,6 +95,7 @@ const assignmentSchema = new Schema(
       leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
       lastIncreaseDate: { type: Date },
       agreement: String,
+      maintenanceCharges: { type: Number, default: 0 },
       lateFee: {
         enabled: { type: Boolean, default: false },
         frequency: { type: String, enum: ["Daily", "Weekly", "Monthly"], default: "Weekly" },
@@ -145,6 +146,7 @@ const assignmentSchema = new Schema(
         rentStartDate: { type: Date },
         leaseType: { type: String, enum: ["Until Tenant Leaves", "Fixed and Defined"] },
         agreement: String,
+        maintenanceCharges: { type: Number },
         lateFee: {
           enabled: { type: Boolean },
           frequency: { type: String, enum: ["Daily", "Weekly", "Monthly"] },

@@ -590,19 +590,23 @@ const proposeReassignment = asyncHandler(async (req, res) => {
       return isNaN(d.getTime()) ? null : d;
     };
 
-    const parsedConditions = proposedConditions ? {
-      rentIncreaseAfterMonths: proposedConditions.rentIncreaseAfterMonths !== undefined ? Number(proposedConditions.rentIncreaseAfterMonths) : undefined,
-      rentIncreaseType: proposedConditions.rentIncreaseType ? trimStr(proposedConditions.rentIncreaseType) : undefined,
-      rentIncreaseValue: proposedConditions.rentIncreaseValue !== undefined ? Number(proposedConditions.rentIncreaseValue) : undefined,
-      paymentMode: proposedConditions.paymentMode ? trimStr(proposedConditions.paymentMode) : undefined,
-      paidDateForEveryMonth: proposedConditions.paidDateForEveryMonth !== undefined ? Number(proposedConditions.paidDateForEveryMonth) : undefined,
-      securityDepositAmount: proposedConditions.securityDepositAmount !== undefined ? Number(proposedConditions.securityDepositAmount) : undefined,
-      securityDepositDate: proposedConditions.securityDepositDate !== undefined ? parseDate(proposedConditions.securityDepositDate) : undefined,
-      moveInDate: proposedConditions.moveInDate !== undefined ? parseDate(proposedConditions.moveInDate) : undefined,
-      rentStartDate: proposedConditions.rentStartDate !== undefined ? parseDate(proposedConditions.rentStartDate) : undefined,
-      leaseType: proposedConditions.leaseType ? trimStr(proposedConditions.leaseType) : undefined,
-      lastIncreaseDate: proposedConditions.lastIncreaseDate !== undefined ? parseDate(proposedConditions.lastIncreaseDate) : undefined,
-      lateFee: proposedConditions.lateFee ? {
+    const maintenanceCharges = parsedBody.maintenanceCharges !== undefined ? parsedBody.maintenanceCharges : (proposedConditions?.maintenanceCharges !== undefined ? proposedConditions.maintenanceCharges : undefined);
+    const incomingMaintenance = maintenanceCharges !== undefined ? Number(maintenanceCharges) : undefined;
+
+    const parsedConditions = (proposedConditions || incomingMaintenance !== undefined) ? {
+      rentIncreaseAfterMonths: proposedConditions?.rentIncreaseAfterMonths !== undefined ? Number(proposedConditions.rentIncreaseAfterMonths) : undefined,
+      rentIncreaseType: proposedConditions?.rentIncreaseType ? trimStr(proposedConditions.rentIncreaseType) : undefined,
+      rentIncreaseValue: proposedConditions?.rentIncreaseValue !== undefined ? Number(proposedConditions.rentIncreaseValue) : undefined,
+      paymentMode: proposedConditions?.paymentMode ? trimStr(proposedConditions.paymentMode) : undefined,
+      paidDateForEveryMonth: proposedConditions?.paidDateForEveryMonth !== undefined ? Number(proposedConditions.paidDateForEveryMonth) : undefined,
+      securityDepositAmount: proposedConditions?.securityDepositAmount !== undefined ? Number(proposedConditions.securityDepositAmount) : undefined,
+      securityDepositDate: proposedConditions?.securityDepositDate !== undefined ? parseDate(proposedConditions.securityDepositDate) : undefined,
+      moveInDate: proposedConditions?.moveInDate !== undefined ? parseDate(proposedConditions.moveInDate) : undefined,
+      rentStartDate: proposedConditions?.rentStartDate !== undefined ? parseDate(proposedConditions.rentStartDate) : undefined,
+      leaseType: proposedConditions?.leaseType ? trimStr(proposedConditions.leaseType) : undefined,
+      lastIncreaseDate: proposedConditions?.lastIncreaseDate !== undefined ? parseDate(proposedConditions.lastIncreaseDate) : undefined,
+      maintenanceCharges: incomingMaintenance,
+      lateFee: proposedConditions?.lateFee ? {
         enabled: proposedConditions.lateFee.enabled !== undefined ? parseBool(proposedConditions.lateFee.enabled) : undefined,
         frequency: proposedConditions.lateFee.frequency ? trimStr(proposedConditions.lateFee.frequency) : undefined,
         type: proposedConditions.lateFee.type ? trimStr(proposedConditions.lateFee.type) : undefined,
@@ -776,19 +780,23 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       return isNaN(d.getTime()) ? null : d;
     };
 
-    const parsedConditions = newConditions ? {
-      rentIncreaseAfterMonths: newConditions.rentIncreaseAfterMonths !== undefined ? Number(newConditions.rentIncreaseAfterMonths) : undefined,
-      rentIncreaseType: newConditions.rentIncreaseType ? trimStr(newConditions.rentIncreaseType) : undefined,
-      rentIncreaseValue: newConditions.rentIncreaseValue !== undefined ? Number(newConditions.rentIncreaseValue) : undefined,
-      paymentMode: newConditions.paymentMode ? trimStr(newConditions.paymentMode) : undefined,
-      paidDateForEveryMonth: newConditions.paidDateForEveryMonth !== undefined ? Number(newConditions.paidDateForEveryMonth) : undefined,
-      securityDepositAmount: newConditions.securityDepositAmount !== undefined ? Number(newConditions.securityDepositAmount) : undefined,
-      securityDepositDate: newConditions.securityDepositDate !== undefined ? parseDate(newConditions.securityDepositDate) : undefined,
-      moveInDate: newConditions.moveInDate !== undefined ? parseDate(newConditions.moveInDate) : undefined,
-      rentStartDate: newConditions.rentStartDate !== undefined ? parseDate(newConditions.rentStartDate) : undefined,
-      leaseType: newConditions.leaseType ? trimStr(newConditions.leaseType) : undefined,
-      lastIncreaseDate: newConditions.lastIncreaseDate !== undefined ? parseDate(newConditions.lastIncreaseDate) : undefined,
-      lateFee: newConditions.lateFee ? {
+    const maintenanceCharges = parsedBody.maintenanceCharges !== undefined ? parsedBody.maintenanceCharges : newConditions?.maintenanceCharges;
+    const incomingMaintenance = maintenanceCharges !== undefined ? Number(maintenanceCharges) : undefined;
+
+    const parsedConditions = (newConditions || incomingMaintenance !== undefined) ? {
+      rentIncreaseAfterMonths: newConditions?.rentIncreaseAfterMonths !== undefined ? Number(newConditions.rentIncreaseAfterMonths) : undefined,
+      rentIncreaseType: newConditions?.rentIncreaseType ? trimStr(newConditions.rentIncreaseType) : undefined,
+      rentIncreaseValue: newConditions?.rentIncreaseValue !== undefined ? Number(newConditions.rentIncreaseValue) : undefined,
+      paymentMode: newConditions?.paymentMode ? trimStr(newConditions.paymentMode) : undefined,
+      paidDateForEveryMonth: newConditions?.paidDateForEveryMonth !== undefined ? Number(newConditions.paidDateForEveryMonth) : undefined,
+      securityDepositAmount: newConditions?.securityDepositAmount !== undefined ? Number(newConditions.securityDepositAmount) : undefined,
+      securityDepositDate: newConditions?.securityDepositDate !== undefined ? parseDate(newConditions.securityDepositDate) : undefined,
+      moveInDate: newConditions?.moveInDate !== undefined ? parseDate(newConditions.moveInDate) : undefined,
+      rentStartDate: newConditions?.rentStartDate !== undefined ? parseDate(newConditions.rentStartDate) : undefined,
+      leaseType: newConditions?.leaseType ? trimStr(newConditions.leaseType) : undefined,
+      lastIncreaseDate: newConditions?.lastIncreaseDate !== undefined ? parseDate(newConditions.lastIncreaseDate) : undefined,
+      maintenanceCharges: incomingMaintenance,
+      lateFee: newConditions?.lateFee ? {
         enabled: newConditions.lateFee.enabled !== undefined ? parseBool(newConditions.lateFee.enabled) : undefined,
         frequency: newConditions.lateFee.frequency ? trimStr(newConditions.lateFee.frequency) : undefined,
         type: newConditions.lateFee.type ? trimStr(newConditions.lateFee.type) : undefined,
@@ -812,6 +820,7 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       leaseType: parsedConditions?.leaseType ?? assignment.conditions?.leaseType,
       lastIncreaseDate: parsedConditions?.lastIncreaseDate !== undefined ? parsedConditions.lastIncreaseDate : assignment.conditions?.lastIncreaseDate,
       agreement: deleteAgreement ? null : (agreementUrl || assignment.conditions?.agreement),
+      maintenanceCharges: parsedConditions?.maintenanceCharges ?? assignment.conditions?.maintenanceCharges ?? flat.maintenanceCharges ?? 0,
       lateFee: parsedConditions?.lateFee ? {
         enabled: parsedConditions.lateFee.enabled ?? assignment.conditions?.lateFee?.enabled ?? false,
         frequency: parsedConditions.lateFee.frequency ?? assignment.conditions?.lateFee?.frequency ?? "Weekly",
@@ -827,6 +836,10 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
     const changes = [];
     if (rentAmount !== undefined && Number(rentAmount) !== assignment.rentAmount) {
       changes.push(`Rent: ₹${assignment.rentAmount} → ₹${Number(rentAmount)}`);
+    }
+    const oldMaintenance = assignment.conditions?.maintenanceCharges ?? flat.maintenanceCharges ?? 0;
+    if (incomingMaintenance !== undefined && incomingMaintenance !== oldMaintenance) {
+      changes.push(`Maintenance: ₹${oldMaintenance} → ₹${incomingMaintenance}`);
     }
     if (parsedConditions?.rentIncreaseType && parsedConditions.rentIncreaseType !== assignment.conditions?.rentIncreaseType) {
       changes.push(`Increase type: ${parsedConditions.rentIncreaseType}`);
@@ -864,7 +877,10 @@ const proposeConditionUpdate = asyncHandler(async (req, res) => {
       proposedByRole: user.role,
       proposedAt: new Date(),
       previousSnapshot: {
-        conditions: assignment.conditions,
+        conditions: {
+          ...assignment.conditions?.toObject?.() || assignment.conditions,
+          maintenanceCharges: oldMaintenance
+        },
         parking: assignment.parking,
         stayInfo: {
           totalMembers: assignment.totalMembers,

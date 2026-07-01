@@ -1000,6 +1000,7 @@ const assignTenant = asyncHandler(async (req, res) => {
         leaseType: conditions?.leaseType || "Until Tenant Leaves",
         lastIncreaseDate: null,
         agreement: agreementUrl ?? null,
+        maintenanceCharges: finalMaintenanceCharges || 0,
         lateFee: {
           enabled: conditions?.lateFee?.enabled || false,
           frequency: conditions?.lateFee?.frequency || "Weekly",
@@ -1063,6 +1064,7 @@ const assignTenant = asyncHandler(async (req, res) => {
       leaseType: conditions?.leaseType || "Until Tenant Leaves",
       lastIncreaseDate: null,
       agreement: agreementUrl ?? null,
+      maintenanceCharges: finalMaintenanceCharges || 0,
       lateFee: {
         enabled: conditions?.lateFee?.enabled || false,
         frequency: conditions?.lateFee?.frequency || "Weekly",

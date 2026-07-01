@@ -353,7 +353,7 @@ export function startLeaseMaintenanceCron() {
       const paymentLeaseIds = [...new Set(activePayments.map((p) => String(p.leaseAgreement)))];
       const activeLeasesMap = {};
       if (paymentLeaseIds.length > 0) {
-        const leases = await LeaseAgreement.find({ _id: { $in: paymentLeaseIds } })
+        const leases = await LeaseAgreement.find({ _id: { $in: paymentLeaseIds }, status: "Active" })
           .populate("building")
           .lean();
         leases.forEach((l) => { activeLeasesMap[String(l._id)] = l; });
