@@ -2038,9 +2038,8 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       parsedExpenseDate = mDate.toDate();
     }
 
-    // Normalize expense date to start of day
-    const expenseDateNormalized = new Date(parsedExpenseDate);
-    expenseDateNormalized.setHours(0, 0, 0, 0);
+    // Normalize expense date to start of day in IST
+    const expenseDateNormalized = moment.tz(parsedExpenseDate, "Asia/Kolkata").startOf("day").toDate();
 
     // ----------------------------------------------------------------------
     // ⭐ LOGIC: AUTOMATICALLY ROLLOVER EXPENSE IF PERIOD IS PAID
@@ -2081,9 +2080,7 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       if (targetRent.paymentStatus === "Paid") {
         // ❌ This period is closed. We cannot add expense here.
         // Action: Move date to the NEXT day after this rent ends.
-        const nextPeriodStart = new Date(targetRent.rentEndDate);
-        nextPeriodStart.setDate(nextPeriodStart.getDate() + 1);
-        nextPeriodStart.setHours(0, 0, 0, 0);
+        const nextPeriodStart = moment.tz(targetRent.rentEndDate, "Asia/Kolkata").add(1, "day").startOf("day").toDate();
 
         finalExpenseDate = nextPeriodStart;
         attempts++;
@@ -2731,7 +2728,7 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
     // Track if amount, includeInRent or expenseDate changed to update rent record
     const oldAmount = expense.amount;
     const oldIncludeInRent = expense.includeInRent;
-    const oldExpenseDate = expense.expenseDate ? new Date(expense.expenseDate) : new Date();
+    const oldExpenseDate = moment.tz(expense.expenseDate || new Date(), "Asia/Kolkata").startOf("day").toDate();
 
     // Update fields
     Object.keys(updates).forEach(key => {
@@ -2745,8 +2742,7 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
     // Update rent record: subtract from rent containing old date, add to rent containing new date (same logic as add/delete)
     if (oldIncludeInRent !== expense.includeInRent || oldAmount !== expense.amount || (oldExpenseDate.getTime() !== (expense.expenseDate ? new Date(expense.expenseDate) : new Date()).getTime())) {
       const byPeriod = (date) => {
-        const d = new Date(date);
-        d.setHours(0, 0, 0, 0);
+        const d = moment.tz(date, "Asia/Kolkata").startOf("day").toDate();
         return Rent.findOne({
           tenant: expense.tenant,
           flat: expense.flat,
@@ -2764,8 +2760,7 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
         }
       }
       if (expense.includeInRent) {
-        const newDate = expense.expenseDate ? new Date(expense.expenseDate) : new Date();
-        newDate.setHours(0, 0, 0, 0);
+        const newDate = moment.tz(expense.expenseDate || new Date(), "Asia/Kolkata").startOf("day").toDate();
         const newRent = await Rent.findOne({
           tenant: expense.tenant,
           flat: expense.flat,
@@ -2828,8 +2823,7 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
     let removedAmount = 0;
 
     if (expense.includeInRent) {
-      const expenseDate = expense.expenseDate ? new Date(expense.expenseDate) : new Date();
-      expenseDate.setHours(0, 0, 0, 0);
+      const expenseDate = moment.tz(expense.expenseDate || new Date(), "Asia/Kolkata").startOf("day").toDate();
 
       const targetRent = await Rent.findOne({
         tenant: expense.tenant,
