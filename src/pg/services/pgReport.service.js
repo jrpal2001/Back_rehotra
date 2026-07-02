@@ -447,60 +447,159 @@ const getRoomReport = async (roomId, user, userType, query) => {
 
   // 5️⃣ Occupied beds in this room
   const beds = await PgBed.find({ pgRoom: roomId }).populate("currentTenant", "_id fullName phone").lean();
-  const totalBeds = beds.length;
-  const occupiedBeds = beds.filter(b => b.status === "Occupied").length;
-  const emptyBeds = totalBeds - occupiedBeds;
-
   const occupancyDetails = await Promise.all(
     beds.map(async (b) => {
-      let securityDepositPaid = 0;
       let totalSecurityDeposit = room.securityDepositPerBed || 0;
-      let targetedMonthTotalPayable = 0;
-      let targetedMonthTotalPaid = 0;
+      const stays = [];
 
+      // 1. Find all bills generated for this bed in this targeted year (and optional month)
+      if (queryYear) {
+        const billQuery = { pgBed: b._id, year: queryYear };
+        if (queryMonthName) {
+          billQuery.month = queryMonthName;
+        }
+
+        const targetBills = await PgBill.find(billQuery)
+          .populate("tenant", "_id fullName phone")
+          .lean();
+
+        for (const bill of targetBills) {
+          const checkIn = await PgCheckIn.findById(bill.pgCheckIn).lean();
+          const checkout = await PgCheckOut.findOne({ pgCheckIn: bill.pgCheckIn }).lean();
+          stays.push({
+            checkInId: bill.pgCheckIn,
+            checkInDate: checkIn ? checkIn.checkInDate : null,
+            checkOutDate: checkout ? checkout.checkOutDate : null,
+            tenant: bill.tenant ? {
+              tenantId: bill.tenant._id,
+              fullName: bill.tenant.fullName,
+              phone: bill.tenant.phone
+            } : null,
+            securityDepositPaid: checkIn ? (checkIn.securityDepositPaid || 0) : 0,
+            targetedMonthTotalPayable: bill.totalPayable || 0,
+            targetedMonthTotalPaid: bill.totalPaid || 0
+          });
+        }
+      }
+
+      // 2. Add current active tenant check-in if it is not already included in the stays
       if (b.currentTenant) {
-        // Find active check-in
-        const checkIn = await PgCheckIn.findOne({
+        const activeCheckIn = await PgCheckIn.findOne({
           pgBed: b._id,
           tenant: b.currentTenant._id,
           status: "Active"
         }).lean();
 
-        if (checkIn) {
-          securityDepositPaid = checkIn.securityDepositPaid || 0;
-        }
+        if (activeCheckIn) {
+          const alreadyAdded = stays.some(s => s.checkInId && s.checkInId.toString() === activeCheckIn._id.toString());
+          if (!alreadyAdded) {
+            let targetedMonthTotalPayable = 0;
+            let targetedMonthTotalPaid = 0;
 
-        // Find bill for the targeted month and year
-        if (queryYear && queryMonthName) {
-          const targetBill = await PgBill.findOne({
-            pgCheckIn: checkIn._id,
-            year: queryYear,
-            month: queryMonthName
-          }).lean();
+            if (queryYear) {
+              const activeBillQuery = { pgCheckIn: activeCheckIn._id, year: queryYear };
+              if (queryMonthName) {
+                activeBillQuery.month = queryMonthName;
+              }
 
-          if (targetBill) {
-            targetedMonthTotalPayable = targetBill.totalPayable || 0;
-            targetedMonthTotalPaid = targetBill.totalPaid || 0;
+              const activeBill = await PgBill.findOne(activeBillQuery).lean();
+
+              if (activeBill) {
+                targetedMonthTotalPayable = activeBill.totalPayable || 0;
+                targetedMonthTotalPaid = activeBill.totalPaid || 0;
+              }
+            }
+
+            stays.push({
+              checkInId: activeCheckIn._id,
+              checkInDate: activeCheckIn.checkInDate || null,
+              checkOutDate: null,
+              tenant: {
+                tenantId: b.currentTenant._id,
+                fullName: b.currentTenant.fullName,
+                phone: b.currentTenant.phone
+              },
+              securityDepositPaid: activeCheckIn.securityDepositPaid || 0,
+              targetedMonthTotalPayable,
+              targetedMonthTotalPaid
+            });
           }
         }
       }
 
+      // 3. Fallback: If no stays found and no month/year is specified, find the latest check-in
+      if (stays.length === 0 && !queryYear && !queryMonthName) {
+        const latestCheckIn = await PgCheckIn.findOne({ pgBed: b._id })
+          .sort({ createdAt: -1 })
+          .populate("tenant", "_id fullName phone")
+          .lean();
+
+        if (latestCheckIn) {
+          let targetedMonthTotalPayable = 0;
+          let targetedMonthTotalPaid = 0;
+
+          const latestBill = await PgBill.findOne({ pgCheckIn: latestCheckIn._id })
+            .sort({ rentStartDate: -1 })
+            .lean();
+
+          if (latestBill) {
+            targetedMonthTotalPayable = latestBill.totalPayable || 0;
+            targetedMonthTotalPaid = latestBill.totalPaid || 0;
+          }
+
+          const checkout = await PgCheckOut.findOne({ pgCheckIn: latestCheckIn._id }).lean();
+          stays.push({
+            checkInId: latestCheckIn._id,
+            checkInDate: latestCheckIn.checkInDate || null,
+            checkOutDate: checkout ? checkout.checkOutDate : null,
+            tenant: latestCheckIn.tenant ? {
+              tenantId: latestCheckIn.tenant._id,
+              fullName: latestCheckIn.tenant.fullName,
+              phone: latestCheckIn.tenant.phone
+            } : null,
+            securityDepositPaid: latestCheckIn.securityDepositPaid || 0,
+            targetedMonthTotalPayable,
+            targetedMonthTotalPaid
+          });
+        }
+      }
+
+      // Sort stays by check-in date descending (most recent first)
+      stays.sort((a, b) => new Date(b.checkInDate || 0) - new Date(a.checkInDate || 0));
+
+      const recentStay = stays[0] || null;
+      const totalSecurityDepositPaid = stays.reduce((sum, s) => sum + s.securityDepositPaid, 0);
+      const totalTargetedMonthTotalPayable = stays.reduce((sum, s) => sum + s.targetedMonthTotalPayable, 0);
+      const totalTargetedMonthTotalPaid = stays.reduce((sum, s) => sum + s.targetedMonthTotalPaid, 0);
+
       return {
         bedId: b._id,
         bedCode: b.bedCode,
-        status: b.status,
-        tenant: b.currentTenant ? {
+        status: b.status, // Actual current bed status today
+        tenant: b.currentTenant ? { // Actual current tenant today (if any)
           tenantId: b.currentTenant._id,
           fullName: b.currentTenant.fullName,
           phone: b.currentTenant.phone
         } : null,
         totalSecurityDeposit,
-        securityDepositPaid,
-        targetedMonthTotalPayable,
-        targetedMonthTotalPaid
+        securityDepositPaid: totalSecurityDepositPaid,
+        targetedMonthTotalPayable: totalTargetedMonthTotalPayable,
+        targetedMonthTotalPaid: totalTargetedMonthTotalPaid,
+        tenants: stays.map(s => ({
+          tenant: s.tenant,
+          securityDepositPaid: s.securityDepositPaid,
+          targetedMonthTotalPayable: s.targetedMonthTotalPayable,
+          targetedMonthTotalPaid: s.targetedMonthTotalPaid,
+          checkInDate: s.checkInDate ? moment(s.checkInDate).tz("Asia/Kolkata").format() : null,
+          checkOutDate: s.checkOutDate ? moment(s.checkOutDate).tz("Asia/Kolkata").format() : null
+        }))
       };
     })
   );
+
+  const totalBeds = beds.length;
+  const occupiedBeds = occupancyDetails.filter(b => b.status === "Occupied").length;
+  const emptyBeds = totalBeds - occupiedBeds;
 
   return {
     roomId: room._id,
@@ -925,11 +1024,101 @@ const getTenantSelfSettlement = async (tenantId) => {
   }));
 };
 
+/**
+ * 🛏️ PG Bed Payments Report (with pagination, year/month filtering, and aggregates)
+ */
+const getBedPaymentsReport = async (bedId, user, userType, query) => {
+  const { month, year, page = 1, limit = 10 } = query;
+  const pageNum = Math.max(1, parseInt(page, 10));
+  const limitNum = Math.max(1, parseInt(limit, 10));
+  const skip = (pageNum - 1) * limitNum;
+
+  // 1. Find all check-ins (active and completed) for this bed
+  const checkIns = await PgCheckIn.find({ pgBed: bedId }).select("_id").lean();
+  const checkInIds = checkIns.map(c => c._id);
+
+  if (checkInIds.length === 0) {
+    return {
+      payments: [],
+      totals: {
+        rent: 0,
+        securityDeposit: 0,
+        total: 0
+      },
+      pagination: {
+        total: 0,
+        page: pageNum,
+        limit: limitNum,
+        pages: 0
+      }
+    };
+  }
+
+  // 2. Build payment filter query
+  const paymentQuery = { pgCheckIn: { $in: checkInIds } };
+
+  if (year) {
+    const range = getMonthAndYearRange(month, year);
+    if (range.startDate && range.endDate) {
+      paymentQuery.paymentDate = { $gte: range.startDate, $lte: range.endDate };
+    } else {
+      const tz = "Asia/Kolkata";
+      const startOfYear = moment().tz(tz).year(parseInt(year, 10)).startOf("year").toDate();
+      const endOfYear = moment().tz(tz).year(parseInt(year, 10)).endOf("year").toDate();
+      paymentQuery.paymentDate = { $gte: startOfYear, $lte: endOfYear };
+    }
+  }
+
+  // 3. Query all matching payments to compute totals
+  const allMatchingPayments = await PgPayment.find(paymentQuery).lean();
+  
+  const totalRent = allMatchingPayments
+    .filter(p => p.paymentType === "Rent")
+    .reduce((sum, p) => sum + (p.amount || 0), 0);
+
+  const totalSecurity = allMatchingPayments
+    .filter(p => p.paymentType === "Security Deposit")
+    .reduce((sum, p) => sum + (p.amount || 0), 0);
+
+  const combinedTotal = totalRent + totalSecurity;
+
+  // 4. Query paginated payments
+  const totalCount = allMatchingPayments.length;
+  const paginatedPayments = await PgPayment.find(paymentQuery)
+    .populate("tenant", "_id fullName phone email profilePhoto")
+    .sort({ paymentDate: -1 })
+    .skip(skip)
+    .limit(limitNum)
+    .lean();
+
+  const formattedPayments = paginatedPayments.map(p => ({
+    ...p,
+    paymentDate: p.paymentDate ? moment(p.paymentDate).tz("Asia/Kolkata").format() : null,
+    createdAt: p.createdAt ? moment(p.createdAt).tz("Asia/Kolkata").format() : null
+  }));
+
+  return {
+    payments: formattedPayments,
+    totals: {
+      rent: totalRent,
+      securityDeposit: totalSecurity,
+      total: combinedTotal
+    },
+    pagination: {
+      total: totalCount,
+      page: pageNum,
+      limit: limitNum,
+      pages: Math.ceil(totalCount / limitNum)
+    }
+  };
+};
+
 export default {
   getBuildingReport,
   getRoomReport,
   getBuildingTenants,
   getSettlementReport,
   getTenantSelfReport,
-  getTenantSelfSettlement
+  getTenantSelfSettlement,
+  getBedPaymentsReport
 };

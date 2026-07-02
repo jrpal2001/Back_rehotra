@@ -132,7 +132,8 @@ import {
   getBuildingTenantsReport,
   getSettlementReport,
   getTenantSelfReport,
-  getTenantSelfSettlementReport
+  getTenantSelfSettlementReport,
+  getBedPaymentsReport
 } from "../controllers/pgReport.controller.js";
 
 const router = express.Router();
@@ -263,6 +264,7 @@ router.post("/visitor/:visitorId/check-out", isTenant, logVisitorCheckOut);
 // ==========================================
 router.get("/report/building/:buildingId", isOwnerOrManagerOrAdmin, getBuildingReport);
 router.get("/report/room/:roomId", isOwnerOrManager, getRoomReport);
+router.get("/report/bed/:bedId/payments", isOwnerOrManagerOrAdmin, getBedPaymentsReport);
 router.get("/report/building/:buildingId/tenants", isOwnerOrManager, getBuildingTenantsReport);
 router.get("/report/settlements", isOwnerOrManager, getSettlementReport);
 router.get("/report/tenant/me", isTenant, getTenantSelfReport);

@@ -139,3 +139,29 @@ export const getTenantSelfSettlementReport = asyncHandler(async (req, res) => {
     );
   }
 });
+
+/**
+ * 🛏️ PG Bed Payments Report
+ * GET /pg/report/bed/:bedId/payments
+ */
+export const getBedPaymentsReport = asyncHandler(async (req, res) => {
+  const { bedId } = req.params;
+  const { month, year, page, limit } = req.query;
+
+  try {
+    const report = await pgReportService.getBedPaymentsReport(
+      bedId,
+      req.user,
+      req.userType,
+      { month, year, page, limit }
+    );
+    return res.status(200).json(
+      ApiResponse.success(report, "Bed payments report retrieved successfully.")
+    );
+  } catch (error) {
+    const statusCode = error.statusCode || 500;
+    return res.status(statusCode).json(
+      ApiResponse.error(error.message || "Failed to retrieve bed payments report.")
+    );
+  }
+});
