@@ -388,7 +388,7 @@ function oneTimeExpenseClause(rentStartDate, rentEndDate) {
   return {
     addEveryMonth: false,
     $or: [
-      { expenseDate: { $gt: S, $lte: E } },
+      { expenseDate: { $gte: S, $lte: E } },
       { expenseDate: { $gte: nextPeriodStart, $lt: nextPeriodEnd } },
     ],
   };

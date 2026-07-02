@@ -2038,8 +2038,8 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       parsedExpenseDate = mDate.toDate();
     }
 
-    // Normalize expense date to start of day in IST
-    const expenseDateNormalized = moment.tz(parsedExpenseDate, "Asia/Kolkata").startOf("day").toDate();
+    // Use parsed expense date directly (already in IST from moment.tz parsing)
+    const expenseDateNormalized = parsedExpenseDate;
 
     // ----------------------------------------------------------------------
     // ⭐ LOGIC: AUTOMATICALLY ROLLOVER EXPENSE IF PERIOD IS PAID
@@ -2080,7 +2080,10 @@ const addFlatExpense = asyncHandler(async (req, res) => {
       if (targetRent.paymentStatus === "Paid") {
         // ❌ This period is closed. We cannot add expense here.
         // Action: Move date to the NEXT day after this rent ends.
-        const nextPeriodStart = moment.tz(targetRent.rentEndDate, "Asia/Kolkata").add(1, "day").startOf("day").toDate();
+        // const nextPeriodStart = moment.tz(targetRent.rentEndDate, "Asia/Kolkata").add(1, "day").startOf("day").toDate();
+        const nextPeriodStart = new Date(targetRent.rentEndDate);
+        nextPeriodStart.setDate(nextPeriodStart.getDate() + 1);
+        nextPeriodStart.setHours(0, 0, 0, 0);
 
         finalExpenseDate = nextPeriodStart;
         attempts++;
@@ -2733,7 +2736,25 @@ const updateFlatExpense = asyncHandler(async (req, res) => {
     // Update fields
     Object.keys(updates).forEach(key => {
       if (updates[key] !== undefined && key !== '_id') {
-        expense[key] = updates[key];
+        // Parse expenseDate as IST before saving
+        if (key === 'expenseDate' && updates[key]) {
+          let mDate;
+          const val = updates[key];
+          if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(val)) {
+            mDate = moment.tz(val, ["DD-MM-YYYY", "DD/MM/YYYY"], true, "Asia/Kolkata");
+          } else if (/^\d{4}[-/]\d{2}[-/]\d{2}$/.test(val)) {
+            mDate = moment.tz(val, ["YYYY-MM-DD", "YYYY/MM/DD"], true, "Asia/Kolkata");
+          } else {
+            mDate = moment.tz(val, "Asia/Kolkata");
+          }
+          if (mDate.isValid()) {
+            expense[key] = mDate.toDate();
+          } else {
+            expense[key] = updates[key];
+          }
+        } else {
+          expense[key] = updates[key];
+        }
       }
     });
 
@@ -2824,7 +2845,6 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
 
     if (expense.includeInRent) {
       const expenseDate = moment.tz(expense.expenseDate || new Date(), "Asia/Kolkata").startOf("day").toDate();
-
       const targetRent = await Rent.findOne({
         tenant: expense.tenant,
         flat: expense.flat,
