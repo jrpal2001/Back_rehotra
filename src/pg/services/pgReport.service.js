@@ -588,7 +588,7 @@ const getBuildingTenants = async (buildingId, user, userType, query) => {
     const activeCheckIns = await PgCheckIn.find({ pgBuilding: buildingId, status: "Active" })
       .populate({
         path: "tenant",
-        select: "_id fullName phone email profilePhoto",
+        select: "_id fullName phone email profilePhoto idProof addressProof panCard",
         match: searchMatch
       })
       .populate("pgRoom", "roomNumber floorNo roomType sharingCapacity")
@@ -634,7 +634,7 @@ const getBuildingTenants = async (buildingId, user, userType, query) => {
     const completedCheckIns = await PgCheckIn.find({ pgBuilding: buildingId, status: "Completed" })
       .populate({
         path: "tenant",
-        select: "_id fullName phone email profilePhoto",
+        select: "_id fullName phone email profilePhoto idProof addressProof panCard",
         match: searchMatch
       })
       .populate("pgRoom", "roomNumber floorNo roomType sharingCapacity")
