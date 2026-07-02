@@ -1181,7 +1181,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
             });
 
             const dynamicExpenses = rentExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
-            rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
+            rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0) - (rent.discountAmount || 0);
           });
         });
 
@@ -1510,7 +1510,7 @@ const rentdetails = asyncHandler(async (req, res) => {
 
         // Update rent with dynamic values
         rent.dynamicExpenses = dynamicExpenses;
-        rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
+        rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0) - (rent.discountAmount || 0);
         rent.dynamicRemainingBalance = rent.dynamicTotalPayable - (rent.totalPaid || 0);
         rent.hasPayments = Array.isArray(rent.payments) && rent.payments.length > 0;
         rent.hasExpenses = rentExpenses.length > 0;
@@ -1582,6 +1582,7 @@ const rentdetails = asyncHandler(async (req, res) => {
         maintenanceCharges: rent.maintenanceCharges || 0,
         // ✅ Use dynamic expense calculation
         expenses: rent.dynamicExpenses ?? rent.expenses ?? 0,
+        discountAmount: rent.discountAmount || 0,
         previousBalance: rent.previousBalance || 0, // ✅ Expose previous balance
         totalAmount: rent.dynamicTotalPayable ?? rent.totalPayable,
         totalPaid: rent.totalPaid,
@@ -2024,7 +2025,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
 
             // Update rent with dynamic values
             rent.dynamicExpenses = dynamicExpenses;
-            rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
+            rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0) - (rent.discountAmount || 0);
             rent.dynamicRemainingBalance = rent.dynamicTotalPayable - (rent.totalPaid || 0);
             rent.hasPayments = Array.isArray(rent.payments) && rent.payments.length > 0;
             rent.hasExpenses = rentExpenses.length > 0;
@@ -2117,6 +2118,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
             baseRent: rent.baseRent || rent.rentAmount || 0,
             maintenanceCharges: rent.maintenanceCharges || 0,
             expenses: rent.dynamicExpenses ?? rent.expenses ?? 0,
+            discountAmount: rent.discountAmount || 0,
             previousBalance: rent.previousBalance || 0,
             totalAmount: rent.dynamicTotalPayable ?? rent.totalPayable ?? 0,
             totalPaid: rent.totalPaid || 0,
@@ -2978,7 +2980,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
 
             // Update rent with dynamic values
             rent.dynamicExpenses = dynamicExpenses;
-            rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
+            rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0) - (rent.discountAmount || 0);
           });
         });
 
@@ -3330,7 +3332,7 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
 
         // Update rent with dynamic values
         rent.dynamicExpenses = dynamicExpenses;
-        rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0);
+        rent.dynamicTotalPayable = (rent.baseRent || 0) + (rent.maintenanceCharges || 0) + dynamicExpenses + (rent.previousBalance || 0) - (rent.discountAmount || 0);
         rent.dynamicRemainingBalance = rent.dynamicTotalPayable - (rent.totalPaid || 0);
         rent.hasPayments = Array.isArray(rent.payments) && rent.payments.length > 0;
         rent.hasExpenses = rentExpenses.length > 0;
@@ -3391,6 +3393,7 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
         baseRent: rent.baseRent,
         maintenanceCharges: rent.maintenanceCharges || 0,
         expenses: rent.dynamicExpenses ?? rent.expenses ?? 0,  // ✅ Dynamic expenses
+        discountAmount: rent.discountAmount || 0,
         totalAmount: rent.dynamicTotalPayable ?? rent.totalPayable ?? 0,  // ✅ Dynamic total
         totalPaid: rent.totalPaid || 0,
         remainingAmount: rent.dynamicRemainingBalance ?? rent.remainingBalance ?? 0,  // ✅ Dynamic remaining
@@ -4383,6 +4386,7 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
           baseRent: rent.baseRent || rent.rentAmount || 0,
           maintenanceCharges: rent.maintenanceCharges || 0,
           expenses: rent.expenses || 0,
+          discountAmount: rent.discountAmount || 0,
           totalAmount: rent.totalPayable || 0,
           totalPaid: rent.totalPaid || 0,
           remainingAmount: rent.remainingBalance || 0,
