@@ -750,12 +750,12 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
 
     // Fetch flat with relations
     const flat = await Flat.findById(flatId)
-      .populate("tenant", "_id fullName phone email address rehotraID totalMembers maritalStatus profilePhoto idProof addressProof panCard conditions leaseStart familyDetails dateOfBirth gender religion education")
+      .populate("tenant", "_id fullName phone email address workAddress rehotraID totalMembers maritalStatus profilePhoto idProof addressProof panCard conditions leaseStart familyDetails dateOfBirth gender religion education")
       .populate("owner", "_id fullName phone email")
       .populate("manager", "_id fullName phone email")
       .populate({
         path: "previousTenants.tenant",
-        select: "fullName phone totalMembers rehotraID idProof profilePhoto email address dateOfBirth gender religion education",
+        select: "fullName phone totalMembers rehotraID idProof profilePhoto email address workAddress dateOfBirth gender religion education",
       })
       .lean();
 

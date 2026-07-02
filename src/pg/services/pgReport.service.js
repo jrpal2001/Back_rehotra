@@ -1034,16 +1034,16 @@ const getBedPaymentsReport = async (bedId, user, userType, query) => {
   const skip = (pageNum - 1) * limitNum;
 
   // 1. Find all check-ins (active and completed) for this bed
-  const checkIns = await PgCheckIn.find({ pgBed: bedId }).select("_id").lean();
+  const checkIns = await PgCheckIn.find({ pgBed: bedId }).populate("pgRoom", "securityDepositPerBed").lean();
   const checkInIds = checkIns.map(c => c._id);
 
   if (checkInIds.length === 0) {
     return {
       payments: [],
       totals: {
-        rent: 0,
-        securityDeposit: 0,
-        total: 0
+        rent: { payable: 0, paid: 0, remaining: 0 },
+        securityDeposit: { payable: 0, paid: 0, remaining: 0 },
+        combined: { payable: 0, paid: 0, remaining: 0 }
       },
       pagination: {
         total: 0,
@@ -1056,33 +1056,79 @@ const getBedPaymentsReport = async (bedId, user, userType, query) => {
 
   // 2. Build payment filter query
   const paymentQuery = { pgCheckIn: { $in: checkInIds } };
+  let startDate = null;
+  let endDate = null;
+  let queryMonthName = null;
 
   if (year) {
     const range = getMonthAndYearRange(month, year);
+    startDate = range.startDate;
+    endDate = range.endDate;
+    queryMonthName = range.queryMonthName;
     if (range.startDate && range.endDate) {
       paymentQuery.paymentDate = { $gte: range.startDate, $lte: range.endDate };
     } else {
       const tz = "Asia/Kolkata";
-      const startOfYear = moment().tz(tz).year(parseInt(year, 10)).startOf("year").toDate();
-      const endOfYear = moment().tz(tz).year(parseInt(year, 10)).endOf("year").toDate();
-      paymentQuery.paymentDate = { $gte: startOfYear, $lte: endOfYear };
+      startDate = moment().tz(tz).year(parseInt(year, 10)).startOf("year").toDate();
+      endDate = moment().tz(tz).year(parseInt(year, 10)).endOf("year").toDate();
+      paymentQuery.paymentDate = { $gte: startDate, $lte: endDate };
     }
   }
 
   // 3. Query all matching payments to compute totals
   const allMatchingPayments = await PgPayment.find(paymentQuery).lean();
   
-  const totalRent = allMatchingPayments
+  const rentPaid = allMatchingPayments
     .filter(p => p.paymentType === "Rent")
     .reduce((sum, p) => sum + (p.amount || 0), 0);
 
-  const totalSecurity = allMatchingPayments
+  const securityPaid = allMatchingPayments
     .filter(p => p.paymentType === "Security Deposit")
     .reduce((sum, p) => sum + (p.amount || 0), 0);
 
-  const combinedTotal = totalRent + totalSecurity;
+  const combinedPaid = rentPaid + securityPaid;
 
-  // 4. Query paginated payments
+  // 4. Calculate expected/payable totals
+  let rentPayable = 0;
+  let securityPayable = 0;
+
+  // Rent payable from bills matching queried period
+  const billQuery = { pgBed: bedId };
+  if (year) {
+    billQuery.year = parseInt(year, 10);
+    if (queryMonthName) {
+      billQuery.month = queryMonthName;
+    }
+  }
+  const matchingBills = await PgBill.find(billQuery).lean();
+  rentPayable = matchingBills.reduce((sum, b) => sum + (b.totalPayable || 0), 0);
+
+  // Security deposit payable from check-ins matching queried period
+  for (const c of checkIns) {
+    let isWithinPeriod = true;
+    if (year) {
+      const cid = new Date(c.checkInDate);
+      if (queryMonthName && startDate && endDate) {
+        isWithinPeriod = cid >= startDate && cid <= endDate;
+      } else {
+        isWithinPeriod = cid.getFullYear() === parseInt(year, 10);
+      }
+    }
+
+    if (isWithinPeriod) {
+      const expectedDep = (c.securityDepositPaid !== null && c.securityDepositPaid !== undefined)
+        ? c.securityDepositPaid
+        : (c.pgRoom?.securityDepositPerBed || 0);
+      securityPayable += expectedDep;
+    }
+  }
+
+  const combinedPayable = rentPayable + securityPayable;
+  const rentRemaining = Math.max(0, rentPayable - rentPaid);
+  const securityRemaining = Math.max(0, securityPayable - securityPaid);
+  const combinedRemaining = rentRemaining + securityRemaining;
+
+  // 5. Query paginated payments
   const totalCount = allMatchingPayments.length;
   const paginatedPayments = await PgPayment.find(paymentQuery)
     .populate("tenant", "_id fullName phone email profilePhoto")
@@ -1100,9 +1146,21 @@ const getBedPaymentsReport = async (bedId, user, userType, query) => {
   return {
     payments: formattedPayments,
     totals: {
-      rent: totalRent,
-      securityDeposit: totalSecurity,
-      total: combinedTotal
+      rent: {
+        payable: rentPayable,
+        paid: rentPaid,
+        remaining: rentRemaining
+      },
+      securityDeposit: {
+        payable: securityPayable,
+        paid: securityPaid,
+        remaining: securityRemaining
+      },
+      combined: {
+        payable: combinedPayable,
+        paid: combinedPaid,
+        remaining: combinedRemaining
+      }
     },
     pagination: {
       total: totalCount,
