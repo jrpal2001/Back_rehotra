@@ -531,38 +531,21 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     let r = allRents[i];
     let expectedPrev = runningArrears;
 
-    const calcPayable = (opts) =>
-      (opts.baseRent || 0) + (opts.previousBalance || 0) + (opts.maintenanceCharges || 0) + (opts.expenses || 0) - (opts.discountAmount || 0);
-
-    const rTotalPayable = calcPayable({
+    const rTotalPayable = calculateTotalPayable({
       baseRent: r.baseRent || 0,
       previousBalance: expectedPrev,
       maintenanceCharges: r.maintenanceCharges || 0,
       expenses: r.expenses || 0,
       discountAmount: r.discountAmount || 0,
+      lateFeeAmount: r.lateFeeAmount || 0,
     });
 
-    if (Math.abs((r.previousBalance || 0) - expectedPrev) > 1 || Math.abs((r.totalPayable || 0) - rTotalPayable) > 1) {
-      console.log(`🛠️ [Historical Heal] Rent ${r._id} (${r.month} ${r.year}): Correcting Prev: ${r.previousBalance} -> ${expectedPrev}, Total: ${r.totalPayable} -> ${rTotalPayable}`);
+    if (Math.abs((r.previousBalance || 0) - expectedPrev) > 0.1 || Math.abs((r.totalPayable || 0) - rTotalPayable) > 0.1) {
+      console.log(`🛠️ [Historical Heal] Rent ${r._id} (${r.month} ${r.year}): Correcting Prev: ${r.previousBalance} -> ${expectedPrev}`);
       
-      const remaining = Math.max(0, rTotalPayable - (r.totalPaid || 0));
-      let healedStatus = r.paymentStatus;
-      if (remaining <= 0 && rTotalPayable > 0) {
-        healedStatus = (r.lastPaymentDate && r.rentDueDate &&
-          r.lastPaymentDate > moment(r.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
-          ? "Late Paid" : "Paid";
-      } else if (remaining > 0 && remaining < rTotalPayable) {
-        healedStatus = "Partially Paid";
-      } else if (remaining === rTotalPayable) {
-        healedStatus = "Pending";
-      }
-
-      r = await Rent.findByIdAndUpdate(r._id, {
-        previousBalance: expectedPrev,
-        totalPayable: rTotalPayable,
-        remainingBalance: remaining,
-        paymentStatus: healedStatus
-      }, { new: true });
+      r.previousBalance = expectedPrev;
+      r.markModified("previousBalance");
+      await r.save();
     }
 
     if (r.carryForwardBalance > 0) {
@@ -841,7 +824,9 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
             const oldRentVal = rent.baseRent;
             console.log(`📈 Correction (Self-Heal): Rent ${rent._id} (Month +${monthsFromStart.toFixed(1)}) should be ${targetRent} (was ${oldRentVal}). Updating.`);
 
-            rent = await Rent.findByIdAndUpdate(rent._id, { baseRent: targetRent }, { new: true });
+            rent.baseRent = targetRent;
+            rent.markModified("baseRent");
+            await rent.save();
             isRentIncreased = true;
 
             // 📱 Notify Owner, Manager, Tenant about rent increase
@@ -893,27 +878,16 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
       maintenanceCharges: rent.maintenanceCharges || 0,
       expenses: rent.expenses || 0,
       discountAmount: rent.discountAmount || 0,
+      lateFeeAmount: rent.lateFeeAmount || 0,
     });
 
     // If there is a mismatch (allowing small floating point diffs), update it
-    if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 1) {
-      console.log(`🛠️ Self-Healing Rent ${rent._id}: Correcting Balance. Prev: ${rent.previousBalance} -> ${expectedPreviousBalance}, Total: ${rent.totalPayable} -> ${currentTotalPayable}`);
+    if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 0.1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 0.1) {
+      console.log(`🛠️ Self-Healing Rent ${rent._id}: Correcting Balance. Prev: ${rent.previousBalance} -> ${expectedPreviousBalance}`);
 
-      const remaining = Math.max(0, currentTotalPayable - (rent.totalPaid || 0));
-
-      rent = await Rent.findByIdAndUpdate(rent._id, {
-        previousBalance: expectedPreviousBalance,
-        totalPayable: currentTotalPayable,
-        remainingBalance: remaining,
-        // Update status: check Late Paid for fully paid rents
-        ...(remaining <= 0 && {
-          paymentStatus: (rent.lastPaymentDate && rent.rentDueDate &&
-            rent.lastPaymentDate > moment(rent.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
-            ? "Late Paid" : "Paid"
-        }),
-        ...(remaining > 0 && remaining < currentTotalPayable && { paymentStatus: "Partially Paid" }),
-        ...(remaining === currentTotalPayable && { paymentStatus: "Pending" })
-      }, { new: true });
+      rent.previousBalance = expectedPreviousBalance;
+      rent.markModified("previousBalance");
+      await rent.save();
     }
 
     return rent;
@@ -1155,12 +1129,12 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     }
 
     // If there is a mismatch (allowing small floating point diffs), update it
-    if (Math.abs((existingRentCheck.previousBalance || 0) - expectedPreviousBalance) > 1) {
+    if (Math.abs((existingRentCheck.previousBalance || 0) - expectedPreviousBalance) > 0.1) {
       console.log(`🛠️ Self-Healing Existing Rent ${existingRentCheck._id}: Correcting Balance. Prev: ${existingRentCheck.previousBalance} -> ${expectedPreviousBalance}`);
 
-      existingRentCheck = await Rent.findByIdAndUpdate(existingRentCheck._id, {
-        previousBalance: expectedPreviousBalance,
-      }, { new: true });
+      existingRentCheck.previousBalance = expectedPreviousBalance;
+      existingRentCheck.markModified("previousBalance");
+      await existingRentCheck.save();
     }
 
     return existingRentCheck;
@@ -1978,6 +1952,7 @@ const applyDiscount = async (req, res) => {
       maintenanceCharges: rent.maintenanceCharges || 0,
       expenses: rent.expenses || 0,
       discountAmount: parsedDiscount,
+      lateFeeAmount: rent.lateFeeAmount || 0,
     });
     rent.remainingBalance = Math.max(0, rent.totalPayable - (rent.totalPaid || 0));
 
@@ -2409,13 +2384,14 @@ const getCurrentRent = async (req, res) => {
         maintenanceCharges: rent.maintenanceCharges || 0,
         expenses: rent.expenses || 0,
         discountAmount: rent.discountAmount || 0,
+        lateFeeAmount: rent.lateFeeAmount || 0,
       });
 
       console.log(`🔍 Self-Healing Check: Rent ${rent._id}, PrevDB: ${rent.previousBalance}, Expected: ${expectedPreviousBalance}, Diff: ${Math.abs((rent.previousBalance || 0) - expectedPreviousBalance)}`);
 
       // If there is a mismatch (allowing small floating point diffs), update it
       let needsUpdate = false;
-      if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 1) {
+      if (Math.abs((rent.previousBalance || 0) - expectedPreviousBalance) > 0.1 || Math.abs((rent.totalPayable || 0) - currentTotalPayable) > 0.1) {
         needsUpdate = true;
         console.log(`🛠️ Balance Mismatch Detected`);
       }
@@ -2459,28 +2435,9 @@ const getCurrentRent = async (req, res) => {
       }
 
       if (needsUpdate) {
-        const newTotalPayable = calculateTotalPayable({
-          baseRent: rent.baseRent || 0,
-          previousBalance: expectedPreviousBalance,
-          maintenanceCharges: rent.maintenanceCharges || 0,
-          expenses: rent.expenses || 0,
-          discountAmount: rent.discountAmount || 0,
-        });
-        const remaining = Math.max(0, newTotalPayable - (rent.totalPaid || 0));
-
-        rent = await Rent.findByIdAndUpdate(rent._id, {
-          baseRent: rent.baseRent,
-          previousBalance: expectedPreviousBalance,
-          totalPayable: newTotalPayable,
-          remainingBalance: remaining,
-          ...(remaining <= 0 && {
-            paymentStatus: (rent.lastPaymentDate && rent.rentDueDate &&
-              rent.lastPaymentDate > moment(rent.rentDueDate).tz("Asia/Kolkata").endOf("day").toDate())
-              ? "Late Paid" : "Paid"
-          }),
-          ...(remaining > 0 && remaining < newTotalPayable && { paymentStatus: "Partially Paid" }),
-          ...(remaining === newTotalPayable && { paymentStatus: "Pending" })
-        }, { new: true });
+        rent.previousBalance = expectedPreviousBalance;
+        rent.markModified("previousBalance");
+        await rent.save();
       }
     }
 
@@ -2683,6 +2640,7 @@ const getCurrentRent = async (req, res) => {
       maintenanceCharges: maintenanceToCheck,
       expenses: rentData.expenses || 0,
       discountAmount: rentData.discountAmount || 0,
+      lateFeeAmount: rentData.lateFeeAmount || 0,
     });
     const finalRemainingBalance = Math.max(0, finalTotalPayable - (rentData.totalPaid || 0));
 
@@ -2733,6 +2691,7 @@ const getCurrentRent = async (req, res) => {
               maintenanceCharges: 0,
               expenses: dynamicCurrentExpenses,
               discountAmount: rentData.discountAmount || 0,
+              lateFeeAmount: rentData.lateFeeAmount || 0,
             });
             rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
           }
@@ -2748,6 +2707,7 @@ const getCurrentRent = async (req, res) => {
               maintenanceCharges: 0,
               expenses: dynamicCurrentExpenses,
               discountAmount: rentData.discountAmount || 0,
+              lateFeeAmount: rentData.lateFeeAmount || 0,
             });
             rentData.remainingBalance = Math.max(0, rentData.totalPayable - (rentData.totalPaid || 0));
           }

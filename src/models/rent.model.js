@@ -102,12 +102,12 @@ rentSchema.pre("save", function (next) {
   try {
     // 💰 NEW LOGIC: Support credits (negative raw totals)
     const rawTotal = 
-      this.baseRent +
-      (this.previousBalance || 0) +
-      (this.maintenanceCharges || 0) +
-      (this.expenses || 0) +
-      (this.lateFeeAmount || 0) -
-      (this.discountAmount || 0);
+      Number(this.baseRent || 0) +
+      Number(this.previousBalance || 0) +
+      Number(this.maintenanceCharges || 0) +
+      Number(this.expenses || 0) +
+      Number(this.lateFeeAmount || 0) -
+      Number(this.discountAmount || 0);
 
     if (rawTotal <= 0) {
       // 💸 Credit situation: overpayment from previous months covers all current charges
@@ -124,7 +124,7 @@ rentSchema.pre("save", function (next) {
       // 📈 Normal situation: charges exceed or match credits
       this.carryForwardBalance = 0;
       this.totalPayable = rawTotal;
-      this.remainingBalance = Math.max(0, this.totalPayable - (this.totalPaid || 0));
+      this.remainingBalance = Math.max(0, this.totalPayable - Number(this.totalPaid || 0));
       this.paidByAdvance = false; // Not covered by advance
 
       // Update payment status
