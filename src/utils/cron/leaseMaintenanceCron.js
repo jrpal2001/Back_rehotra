@@ -7,6 +7,7 @@ import {
   notifyAgreementRenewal,
   notifyLeaseMaintenanceReminder,
 } from "../../services/notification.service.js";
+import { leaseService } from "../../lease/lease.service.js";
 
 const IST = "Asia/Kolkata";
 
@@ -86,6 +87,7 @@ export function startLeaseMaintenanceCron() {
                   payment.lateFeeApplied = true; // 🔒 Never re-apply for Monthly
                   payment.status = "Overdue";
                   await payment.save();
+                  await leaseService.cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
                   lateFeeCount++;
                 }
               } else if (payment.status !== "Overdue") {
@@ -111,6 +113,7 @@ export function startLeaseMaintenanceCron() {
                 payment.delayDays = delayDays;
                 payment.status = "Overdue";
                 await payment.save();
+                await leaseService.cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
                 lateFeeCount++;
               }
             }
@@ -138,6 +141,7 @@ export function startLeaseMaintenanceCron() {
                 payment.delayDays = delayDays;
                 payment.status = "Overdue";
                 await payment.save();
+                await leaseService.cascadeMaintenancePayments(payment.leaseAgreement, payment.installmentNumber + 1);
                 lateFeeCount++;
               }
             }
@@ -196,6 +200,7 @@ export function startLeaseMaintenanceCron() {
         // Stamp previous balance — pre-save hook will recalculate totalPayable
         currPayment.previousBalance = prevPayment.remainingBalance;
         await currPayment.save();
+        await leaseService.cascadeMaintenancePayments(currPayment.leaseAgreement, currPayment.installmentNumber + 1);
         carryForwardCount++;
         console.log(`💳 [Cron] Carry-forward ₹${prevPayment.remainingBalance} from ${prevPayment.periodLabel} → ${currentMonth} ${currentYear} (Lease: ${lease._id})`);
       }
