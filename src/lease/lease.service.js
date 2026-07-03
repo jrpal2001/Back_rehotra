@@ -1225,7 +1225,7 @@ const getCurrentMaintenance = async ({ leaseId, month, year }) => {
       totalPayable: totalPayableVal,
       totalPaid: payment.totalPaid || 0,
       remainingBalance: remainingBalanceVal,
-      totalPayablewithlease: totalPayableVal + (lease.leaseAmount || 0),
+      totalPayablewithlease: totalPayableVal + (lease.leaseAmountRemaining || 0),
       remainingBalancewithlease: remainingBalanceVal + (lease.leaseAmountRemaining || 0),
       leaseAmountRemaining: lease.leaseAmountRemaining || 0,
       //maintenance hide for farst month
@@ -1322,7 +1322,7 @@ const buildEmptyResponse = (lease, currentExpenses, expensesTotal, targetMonth, 
     totalPayable: expensesTotal,
     totalPaid: 0,
     remainingBalance: expensesTotal,
-    totalPayablewithlease: expensesTotal + (lease.leaseAmount || 0),
+    totalPayablewithlease: expensesTotal + (lease.leaseAmountRemaining || 0),
     remainingBalancewithlease: expensesTotal + (lease.leaseAmountRemaining || 0),
     leaseAmountRemaining: lease.leaseAmountRemaining || 0,
 
