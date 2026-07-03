@@ -1068,14 +1068,18 @@ const getRentDetails = async (checkInId, user, userType) => {
 
   // Verify access: owner, manager, admin, or associated tenant
   let hasAccess = false;
-  if (userType === "owner") {
-    hasAccess = checkIn.pgBuilding.owner.toString() === user._id.toString();
-  } else if (userType === "manager") {
-    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager.toString() === user._id.toString();
-  } else if (userType === "admin") {
+  const normalizedUserType = String(userType || "").toLowerCase();
+  
+  if (normalizedUserType === "owner") {
+    const ownerId = checkIn.pgBuilding?.owner?._id || checkIn.pgBuilding?.owner;
+    hasAccess = ownerId && ownerId.toString() === user._id.toString();
+  } else if (normalizedUserType === "manager") {
+    const managerId = checkIn.pgBuilding?.manager?._id || checkIn.pgBuilding?.manager;
+    hasAccess = managerId && managerId.toString() === user._id.toString();
+  } else if (normalizedUserType === "admin") {
     hasAccess = true;
-  } else if (userType === "tenant" || userType === "Tenant") {
-    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  } else if (normalizedUserType === "tenant") {
+    hasAccess = checkIn.tenant?._id?.toString() === user._id.toString() || checkIn.tenant?.toString() === user._id.toString();
   }
 
   if (!hasAccess) {
@@ -1220,14 +1224,18 @@ const getAssignedDetails = async (checkInId, user, userType) => {
 
   // Verify access: owner, manager, admin, or associated tenant
   let hasAccess = false;
-  if (userType === "owner") {
-    hasAccess = checkIn.pgBuilding.owner._id.toString() === user._id.toString();
-  } else if (userType === "manager") {
-    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager._id.toString() === user._id.toString();
-  } else if (userType === "admin") {
+  const normalizedUserType = String(userType || "").toLowerCase();
+
+  if (normalizedUserType === "owner") {
+    const ownerId = checkIn.pgBuilding?.owner?._id || checkIn.pgBuilding?.owner;
+    hasAccess = ownerId && ownerId.toString() === user._id.toString();
+  } else if (normalizedUserType === "manager") {
+    const managerId = checkIn.pgBuilding?.manager?._id || checkIn.pgBuilding?.manager;
+    hasAccess = managerId && managerId.toString() === user._id.toString();
+  } else if (normalizedUserType === "admin") {
     hasAccess = true;
-  } else if (userType === "tenant" || userType === "Tenant") {
-    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  } else if (normalizedUserType === "tenant") {
+    hasAccess = checkIn.tenant?._id?.toString() === user._id.toString() || checkIn.tenant?.toString() === user._id.toString();
   }
 
   if (!hasAccess) {
