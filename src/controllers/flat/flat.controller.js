@@ -382,12 +382,14 @@ const updateFlat = asyncHandler(async (req, res) => {
     if (parsedBody.rent !== undefined) parsedBody.rent = Number(parsedBody.rent);
     if (parsedBody.securityDeposit !== undefined) parsedBody.securityDeposit = Number(parsedBody.securityDeposit);
     if (parsedBody.maintenanceCharges !== undefined) parsedBody.maintenanceCharges = Number(parsedBody.maintenanceCharges);
-    if (parsedBody.membersAllowed !== undefined) parsedBody.membersAllowed = Number(parsedBody.membersAllowed);
+    if (parsedBody.membersAllowed !== undefined) {
+      const numMembers = Number(parsedBody.membersAllowed);
+      parsedBody.membersAllowed = (isNaN(numMembers) || numMembers < 1) ? 1 : numMembers;
+    }
     if (parsedBody.floorNumber !== undefined) {
       parsedBody.floorNumber = Number(parsedBody.floorNumber);
       parsedBody.floorLabel = getFloorLabel(parsedBody.floorNumber);
     }
-    if (parsedBody.membersAllowed && parsedBody.membersAllowed < 1) parsedBody.membersAllowed = 1;
     if (parsedBody.rentNegotiable !== undefined) {
       parsedBody.rentNegotiable = parsedBody.rentNegotiable === 'true' || parsedBody.rentNegotiable === true;
     }

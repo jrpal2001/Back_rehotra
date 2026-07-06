@@ -310,6 +310,13 @@ flatSchema.index({ building: 1, floorNumber: 1, flatNumber: 1 }, { unique: true 
 // 🧩 Pre-save hooks
 //
 flatSchema.pre("save", function (next) {
+  // Ensure membersAllowed is always a positive integer >= 1
+  if (this.membersAllowed === undefined || this.membersAllowed === null || isNaN(this.membersAllowed) || this.membersAllowed < 1) {
+    this.membersAllowed = 1;
+  } else {
+    this.membersAllowed = Math.floor(Number(this.membersAllowed));
+  }
+
   // Auto-generate readable floor label
   this.floorLabel = getFloorLabel(this.floorNumber);
 

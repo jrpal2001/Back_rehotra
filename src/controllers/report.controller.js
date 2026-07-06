@@ -226,7 +226,7 @@ const getalltenants = asyncHandler(async (req, res) => {
       .select("flatNumber floorLabel previousTenants")
       .populate({
         path: "previousTenants.tenant",
-        select: "fullName phone email profilePhoto rehotraID familyDetails",
+        select: "fullName phone email profilePhoto rehotraID familyDetails idProof addressProof panCard",
       })
       .lean();
 
@@ -242,6 +242,9 @@ const getalltenants = asyncHandler(async (req, res) => {
               email: pt.tenant.email,
               profilePhoto: pt.tenant.profilePhoto,
               rehotraID: pt.tenant.rehotraID,
+              idProof: pt.tenant.idProof || null,
+              addressProof: pt.tenant.addressProof || null,
+              panCard: pt.tenant.panCard || null,
               flat: {
                 flatNumber: flat.flatNumber,
                 floorLabel: flat.floorLabel,

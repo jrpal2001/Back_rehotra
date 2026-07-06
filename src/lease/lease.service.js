@@ -280,7 +280,8 @@ const createLease = async ({ user, userType, body }) => {
     flat.petsAllowed = terms.petsAllowed;
   }
   if (terms?.totalMembers !== undefined) {
-    flat.membersAllowed = Number(terms.totalMembers);
+    const numMembers = Number(terms.totalMembers);
+    flat.membersAllowed = (isNaN(numMembers) || numMembers < 1) ? 1 : numMembers;
   }
   await flat.save();
 
@@ -355,7 +356,8 @@ const acceptLease = async ({ leaseId, user }) => {
       flat.petsAllowed = lease.terms.petsAllowed;
     }
     if (lease.terms?.totalMembers !== undefined) {
-      flat.membersAllowed = Number(lease.terms.totalMembers);
+      const numMembers = Number(lease.terms.totalMembers);
+      flat.membersAllowed = (isNaN(numMembers) || numMembers < 1) ? 1 : numMembers;
     }
     await flat.save();
   }
@@ -537,7 +539,8 @@ const updateLeaseTerms = async ({ leaseId, user, userType, body }) => {
       flat.petsAllowed = lease.terms.petsAllowed;
     }
     if (lease.terms?.totalMembers !== undefined) {
-      flat.membersAllowed = Number(lease.terms.totalMembers);
+      const numMembers = Number(lease.terms.totalMembers);
+      flat.membersAllowed = (isNaN(numMembers) || numMembers < 1) ? 1 : numMembers;
     }
     await flat.save();
   }

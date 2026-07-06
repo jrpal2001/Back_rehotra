@@ -91,7 +91,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
     const tenant = await Tenant.findById(targetTenantId)
       .populate("owner", "_id fullName phone email role profilePhoto")
       .populate("manager", "_id fullName phone email role profilePhoto")
-      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
+      .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage phoneNumber buildingOwnerName")
       .populate("flat")
       .populate("securityDeposit.payments") // ✅ Populate security deposit payment transactions
       .select("-refreshToken")
@@ -111,7 +111,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
       assignmentDoc = await Assignment.findOne({ _id: assignmentId, tenant: targetTenantId })
         .populate("owner", "_id fullName phone email role profilePhoto")
         .populate("manager", "_id fullName phone email role profilePhoto")
-        .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
+        .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage phoneNumber buildingOwnerName")
         .populate("flat")
         .populate("securityDeposit.payments")
         .lean();
@@ -138,7 +138,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
         leaseDoc = await LeaseAgreement.findOne({ _id: assignmentId, tenant: targetTenantId })
           .populate("owner", "_id fullName phone email role profilePhoto")
           .populate("manager", "_id fullName phone email role profilePhoto")
-          .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage")
+          .populate("building", "_id buildingName buildingCity buildingAddress buildingState buildingPinCode buildingImage amenities propertyDirection totalFlats occupiedFlats vacantFlats buildingLocation buildingLocationImage phoneNumber buildingOwnerName")
           .populate("flat")
           .lean();
 
@@ -186,7 +186,7 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     const rentRecords = await Rent.find(rentQuery)
       .populate("flat", "flatNumber floorLabel flatType")
-      .populate("building", "buildingName buildingAddress")
+      .populate("building", "buildingName buildingAddress phoneNumber buildingOwnerName")
       .populate("owner", "fullName phone email")
       .populate("manager", "fullName phone email")
       .populate("payments", "paymentDate amount paymentMethod transactionId receivedBy carryForwardAmount remarks createdAt")
@@ -504,6 +504,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
             buildingId: rent.building._id || "",
             buildingName: rent.building.buildingName || "",
             buildingAddress: rent.building.buildingAddress || "",
+            buildingOwner: [
+              {
+                buildingOwnerName: rent.building.buildingOwnerName || "",
+                phoneNumber: rent.building.phoneNumber || "",
+              }
+            ],
           } : null,
           owner: rent.owner ? {
             ownerId: rent.owner._id || "",
@@ -702,6 +708,12 @@ const tenantProfile = asyncHandler(async (req, res) => {
         occupiedFlats: tenant.building.occupiedFlats || 0,
         vacantFlats: tenant.building.vacantFlats || 0,
         amenities: tenant.building.amenities || {},
+        buildingOwner: [
+          {
+            buildingOwnerName: tenant.building.buildingOwnerName || "",
+            phoneNumber: tenant.building.phoneNumber || "",
+          }
+        ],
       } : {},
 
       // Flat Info - Complete with all details (using sanitize helper)
