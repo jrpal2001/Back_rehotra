@@ -24,6 +24,7 @@ coverage/
 # System files
 .DS_Store
 Thumbs.db
+test-db-backup
 
 # IDE files
 .vscode/
@@ -39,4 +40,4 @@ out/
 *.swo
 
 # Documentation
-LOCATION_AND_NEARBY_SERVICES_GUIDE.md
+LOCATION_AND_NEARBY_SERVICES_GUIDE.mdtest-db-backup/

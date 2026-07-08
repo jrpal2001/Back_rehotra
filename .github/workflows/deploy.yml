@@ -1,4 +1,4 @@
-name: Deploy to EC2
+name: Deploy Rehotra Backend
 
 on:
   push:
@@ -10,34 +10,42 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Deploy to EC2 via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ubuntu
-          key: ${{ secrets.EC2_SSH_KEY }}
+          key: ${{ secrets.EC2_KEY }}
+          port: 22
           script: |
             set -e
 
-            echo "🚀 Starting deployment..."
+            echo "🚀 Starting Deployment..."
 
-            cd /home/ubuntu/phase-2-rehotra
+            cd /home/ubuntu/Rehotra-Backend
 
-            echo "📥 Pulling latest code"
+            echo "📥 Fetching latest code from GitHub"
             git fetch origin
+
+            echo "🔄 Resetting to latest main branch"
             git reset --hard origin/main
+
+            echo "🧹 Cleaning untracked files"
             git clean -fd
 
-            echo "🔐 Writing .env file"
+            echo "🔐 Creating .env file"
             printf "%s\n" "${{ secrets.ENV_FILE }}" > .env
 
             echo "📦 Installing dependencies"
             npm install --production
 
-            echo "♻️ Restarting server"
-            pm2 restart rehotra-second-phase-backend --update-env || pm2 start server.js --name rehotra-second-phase-backend
+            echo "♻️ Restarting backend with PM2"
+            pm2 restart rehotra-backend || pm2 start server.js --name rehotra-backend
 
-            echo "💾 Saving PM2"
+            echo "💾 Saving PM2 process list"
             pm2 save
 
-            echo "✅ Deployment completed"
+            echo "✅ Deployment completed successfully!"
