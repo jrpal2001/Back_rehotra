@@ -21,6 +21,9 @@ import Payment from "../models/payment.model.js";
 import SecurityDepositPayment from "../models/securityDepositPayment.model.js";
 import { BuildingSale } from "../models/PropertySale.model.js";
 import { LandSell } from "../models/landsell.model.js";
+import Settlement from "../models/Settlement.model.js";
+import LeaseSettlement from "../lease/LeaseSettlement.model.js";
+
 
 const calculateTotalPayable = ({
   baseRent = 0,
@@ -5186,22 +5189,44 @@ const getFlatSettlementHistory = asyncHandler(async (req, res) => {
        query.tenantId = user._id;
     }
 
-    // Fetch settlements with pagination
-    const Settlement = mongoose.model("Settlement");
+    // Fetch settlements from both models
+    const SettlementModel = mongoose.model("Settlement");
+    const LeaseSettlementModel = mongoose.model("LeaseSettlement");
     
-    const totalCount = await Settlement.countDocuments(query);
-    
-    const settlements = await Settlement.find(query)
-      .populate("tenantId", "fullName phone rehotraID profilePhoto")
-      .populate("assignmentId", "status conditions")
-      .populate("createdBy", "fullName phone role")
-      .populate("reviewedByAdmin", "fullName role")
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    const [rentSettlements, leaseSettlements] = await Promise.all([
+      SettlementModel.find(query)
+        .populate("tenantId", "fullName phone rehotraID profilePhoto")
+        .populate("assignmentId", "status conditions")
+        .populate("createdBy", "fullName phone role")
+        .populate("reviewedByAdmin", "fullName role")
+        .lean(),
+      LeaseSettlementModel.find(query)
+        .populate("tenantId", "fullName phone rehotraID profilePhoto")
+        .populate("leaseAgreementId", "leaseAmount leaseStartDate leaseEndDate")
+        .populate("createdBy", "fullName phone role")
+        .populate("reviewedByAdmin", "fullName role")
+        .lean()
+    ]);
 
-    if (!settlements || settlements.length === 0) {
+    const rentSettlementsWithType = rentSettlements.map(s => ({
+      ...s,
+      type: "rent"
+    }));
+
+    const leaseSettlementsWithType = leaseSettlements.map(s => ({
+      ...s,
+      type: "lease"
+    }));
+
+    const allSettlements = [...rentSettlementsWithType, ...leaseSettlementsWithType];
+
+    // Sort by createdAt desc
+    allSettlements.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+    const totalCount = allSettlements.length;
+    const paginatedSettlements = allSettlements.slice(skip, skip + limit);
+
+    if (!paginatedSettlements || paginatedSettlements.length === 0) {
       return res.status(404).json(ApiResponse.error("No settlements found for this flat"));
     }
 
@@ -5213,26 +5238,33 @@ const getFlatSettlementHistory = asyncHandler(async (req, res) => {
         floorLabel: flat.floorLabel,
         building: flat.building?.buildingName,
       },
-      settlements: settlements.map(s => ({
-        id: s._id,
-        assignmentId: s.assignmentId?._id,
-        tenant: s.tenantId,
-        status: s.status,
-        securityDepositAmount: s.assignmentId?.conditions?.securityDepositAmount || 0,
-        paidSecurityDepositAmount: s.advanceAmount,
-        totalDeductions: s.totalDeductions,
-        finalAmount: s.finalAmount,
-        deductions: s.deductions,
-        timeline: {
-          createdAt: s.createdAt,
-          resolvedAt: s.resolvedAt
-        },
-        settlementContext: {
-          createdByRole: s.createdByRole,
-          resolutionSource: s.resolutionSource,
-          tenantResponseAction: s.tenantResponseAction
-        }
-      }))
+      settlements: paginatedSettlements.map(s => {
+        const isLease = s.type === "lease";
+        return {
+          id: s._id,
+          type: s.type, // "lease" or "rent"
+          assignmentId: isLease ? null : s.assignmentId?._id,
+          leaseAgreementId: isLease ? s.leaseAgreementId?._id : null,
+          tenant: s.tenantId,
+          status: s.status,
+          securityDepositAmount: isLease 
+            ? s.leaseAgreementId?.leaseAmount || 0 
+            : s.assignmentId?.conditions?.securityDepositAmount || 0,
+          paidSecurityDepositAmount: isLease ? s.leaseAmountPaid : s.advanceAmount,
+          totalDeductions: s.totalDeductions,
+          finalAmount: s.finalAmount,
+          deductions: s.deductions,
+          timeline: {
+            createdAt: s.createdAt,
+            resolvedAt: s.resolvedAt
+          },
+          settlementContext: {
+            createdByRole: s.createdByRole,
+            resolutionSource: s.resolutionSource,
+            tenantResponseAction: s.tenantResponseAction
+          }
+        };
+      })
     };
 
     const pagination = {
