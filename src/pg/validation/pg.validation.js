@@ -10,7 +10,8 @@ const amenitySchema = Joi.object({
   name: Joi.string().required().trim().messages({
     "any.required": "Amenity name is required."
   }),
-  count: Joi.number().integer().min(0).allow(null).optional()
+  count: Joi.number().integer().min(0).allow(null).optional(),
+  type: Joi.string().valid("single", "common").optional()
 });
 
 const mealTimeSchema = Joi.object({
@@ -247,12 +248,7 @@ export const changeRoomSchema = Joi.object({
   reason: Joi.string().trim().allow("").optional(),
   rentAmount: Joi.number().min(0).optional(),
   securityDepositPaid: Joi.number().min(0).optional(),
-  bedAmenities: Joi.array().items(
-    Joi.object({
-      name: Joi.string().required(),
-      count: Joi.number().integer().min(1).allow(null).optional()
-    })
-  ).optional()
+  bedAmenities: Joi.array().items(amenitySchema).optional()
 });
 
 export const applyScheduledRoomChangeSchema = Joi.object({

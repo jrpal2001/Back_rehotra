@@ -30,7 +30,8 @@ const pgCheckInSchema = new Schema({
     securityDepositPaid: { type: Number, default: null },
     bedAmenities: [{
       name: { type: String, required: true },
-      count: { type: Number, default: null }
+      count: { type: Number, default: null },
+      type: { type: String, enum: ["single", "common"], default: "single" }
     }],
     effectiveDate: { type: Date, default: null }
   }

@@ -3,7 +3,8 @@ const { Schema } = mongoose;
 
 const amenitySchema = new Schema({
   name: { type: String, required: true, trim: true },
-  count: { type: Number, default: null }
+  count: { type: Number, default: null },
+  type: { type: String, enum: ["single", "common"], default: "single" }
 }, { _id: false });
 
 const pgBedSchema = new Schema({
