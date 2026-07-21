@@ -735,7 +735,7 @@ const getRoomDetails = async (roomId, user, userType) => {
 
   // 5️⃣ Fetch active tenants (status: "Active")
   const activeCheckIns = await PgCheckIn.find({ pgRoom: roomId, status: "Active" })
-    .populate("tenant", "_id fullName phone email rehotraID")
+    .populate("tenant", "_id fullName phone email rehotraID profilePhoto")
     .populate("pgBed", "_id bedCode status");
 
   const activeTenants = activeCheckIns.map(c => {
@@ -745,6 +745,7 @@ const getRoomDetails = async (roomId, user, userType) => {
       tenantName: c.tenant ? c.tenant.fullName : "Unknown",
       phone: c.tenant ? c.tenant.phone : "Unknown",
       email: c.tenant ? c.tenant.email : "",
+      profilePhoto: c.tenant ? c.tenant.profilePhoto || null : null,
       bedCode: c.pgBed ? c.pgBed.bedCode : "N/A",
       bedId: c.pgBed ? c.pgBed._id : null,
       moveInDate: c.checkInDate,
@@ -757,7 +758,7 @@ const getRoomDetails = async (roomId, user, userType) => {
 
   // 6️⃣ Fetch past tenants (status: "Completed")
   const completedCheckIns = await PgCheckIn.find({ pgRoom: roomId, status: "Completed" })
-    .populate("tenant", "_id fullName phone email rehotraID")
+    .populate("tenant", "_id fullName phone email rehotraID profilePhoto")
     .populate("pgBed", "_id bedCode status")
     .sort({ updatedAt: -1 });
 
@@ -777,6 +778,7 @@ const getRoomDetails = async (roomId, user, userType) => {
       tenantName: c.tenant ? c.tenant.fullName : "Unknown",
       phone: c.tenant ? c.tenant.phone : "Unknown",
       email: c.tenant ? c.tenant.email : "",
+      profilePhoto: c.tenant ? c.tenant.profilePhoto || null : null,
       bedCode: c.pgBed ? c.pgBed.bedCode : "N/A",
       moveInDate: c.checkInDate,
       checkOutDate: co ? co.checkOutDate : c.expectedCheckOutDate,

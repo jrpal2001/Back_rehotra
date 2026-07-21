@@ -851,23 +851,48 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
         .limit(limit)
         .lean();
 
-      // Get rent info for each flat with tenant
+      // Get rent, lease, and assignment info for each flat with tenant
       const flatIds = flats.filter(f => f.tenant).map(f => f._id);
-      const rentRecords = await Rent.find({
-        flat: { $in: flatIds },
-      }).sort({ createdAt: -1 }).lean();
+      const LeaseAgreementModel = mongoose.model("LeaseAgreement");
+      const AssignmentModel = mongoose.model("Assignment");
 
-      // Create rent lookup map
+      const [rentRecords, leaseRecords, assignmentRecords] = await Promise.all([
+        Rent.find({ flat: { $in: flatIds } }).sort({ createdAt: -1 }).lean(),
+        LeaseAgreementModel.find({ flat: { $in: flatIds }, status: { $in: ["Active", "Pending Acceptance"] } }).sort({ createdAt: -1 }).lean(),
+        AssignmentModel.find({ flat: { $in: flatIds }, status: "Active" }).sort({ createdAt: -1 }).lean(),
+      ]);
+
+      // Create lookup maps
       const rentMap = new Map();
       rentRecords.forEach(rent => {
-        const flatId = rent.flat.toString();
-        if (!rentMap.has(flatId)) {
+        const flatId = rent.flat?.toString();
+        if (flatId && !rentMap.has(flatId)) {
           rentMap.set(flatId, rent);
         }
       });
 
+      const leaseMap = new Map();
+      leaseRecords.forEach(lease => {
+        const flatId = lease.flat?.toString();
+        if (flatId && !leaseMap.has(flatId)) {
+          leaseMap.set(flatId, lease);
+        }
+      });
+
+      const assignmentMap = new Map();
+      assignmentRecords.forEach(assignment => {
+        const flatId = assignment.flat?.toString();
+        if (flatId && !assignmentMap.has(flatId)) {
+          assignmentMap.set(flatId, assignment);
+        }
+      });
+
       const formattedFlats = flats.map(flat => {
-        const rentInfo = rentMap.get(flat._id.toString());
+        const flatIdStr = flat._id.toString();
+        const rentInfo = rentMap.get(flatIdStr);
+        const lease = leaseMap.get(flatIdStr);
+        const assignment = assignmentMap.get(flatIdStr);
+        const isLease = flat.usageType === "Lease";
         const lastPreviousTenant = flat.previousTenants?.length > 0
           ? flat.previousTenants[flat.previousTenants.length - 1]
           : null;
@@ -877,15 +902,29 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           flatNumber: flat.flatNumber,
           flatType: flat.flatType,
           floorLabel: flat.floorLabel,
-          rent: flat.rent,
+          rent: flat.rent || 0,
           leaseAmount: flat.leaseAmount || 0,
           leaseMaintenanceAmount: flat.leaseMaintenanceAmount || 0,
           usageType: flat.usageType || "Rent",
-          isLease: flat.usageType === "Lease",
+          isLease,
           isAvailable: flat.isAvailable,
           hasVacancy: flat.hasVacancy,
           flatImage: flat.flatImage || [],
-          // Rent & Payment info
+          assignmentId: lease ? lease._id : (assignment ? assignment._id : null),
+          assignmentStatus: lease ? lease.status : (assignment ? assignment.status : "Active"),
+          // Lease Info for Lease flats
+          leaseInfo: (isLease && lease) ? {
+            leaseAgreementId: lease._id,
+            leaseAmount: lease.leaseAmount || flat.leaseAmount || 0,
+            leaseAmountPaid: lease.leaseAmountPaid || 0,
+            leaseAmountRemaining: Math.max(0, (lease.leaseAmount || flat.leaseAmount || 0) - (lease.leaseAmountPaid || 0)),
+            leaseMaintenanceAmount: lease.leaseMaintenanceAmount || flat.leaseMaintenanceAmount || 0,
+            maintenancePaymentMode: lease.terms?.maintenancePaymentMode || null,
+            status: lease.status || "Pending",
+            leaseStartDate: lease.leaseStartDate || null,
+            leaseEndDate: lease.leaseEndDate || null,
+          } : null,
+          // Rent & Payment info for Rent flats
           rentInfo: rentInfo ? {
             dueDate: rentInfo.rentDueDate || null,
             paymentStatus: rentInfo.paymentStatus || "Pending",
@@ -959,23 +998,48 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
         .limit(limit)
         .lean();
 
-      // Get rent info for each tenant
+      // Get rent, lease, and assignment info for each tenant
       const tenantIds = tenants.map(t => t._id);
-      const rentRecords = await Rent.find({
-        tenant: { $in: tenantIds },
-      }).sort({ createdAt: -1 }).lean();
+      const LeaseAgreementModel = mongoose.model("LeaseAgreement");
+      const AssignmentModel = mongoose.model("Assignment");
 
-      // Create rent lookup map by tenant
+      const [rentRecords, leaseRecords, assignmentRecords] = await Promise.all([
+        Rent.find({ tenant: { $in: tenantIds } }).sort({ createdAt: -1 }).lean(),
+        LeaseAgreementModel.find({ tenant: { $in: tenantIds }, status: { $in: ["Active", "Pending Acceptance"] } }).sort({ createdAt: -1 }).lean(),
+        AssignmentModel.find({ tenant: { $in: tenantIds }, status: "Active" }).sort({ createdAt: -1 }).lean(),
+      ]);
+
+      // Create lookup maps by tenant ID
       const rentMap = new Map();
       rentRecords.forEach(rent => {
-        const tenantId = rent.tenant.toString();
-        if (!rentMap.has(tenantId)) {
+        const tenantId = rent.tenant?.toString();
+        if (tenantId && !rentMap.has(tenantId)) {
           rentMap.set(tenantId, rent);
         }
       });
 
+      const leaseMap = new Map();
+      leaseRecords.forEach(lease => {
+        const tenantId = lease.tenant?.toString();
+        if (tenantId && !leaseMap.has(tenantId)) {
+          leaseMap.set(tenantId, lease);
+        }
+      });
+
+      const assignmentMap = new Map();
+      assignmentRecords.forEach(assignment => {
+        const tenantId = assignment.tenant?.toString();
+        if (tenantId && !assignmentMap.has(tenantId)) {
+          assignmentMap.set(tenantId, assignment);
+        }
+      });
+
       const formattedTenants = tenants.map(tenant => {
-        const rentInfo = rentMap.get(tenant._id.toString());
+        const tenantIdStr = tenant._id.toString();
+        const rentInfo = rentMap.get(tenantIdStr);
+        const lease = leaseMap.get(tenantIdStr);
+        const assignment = assignmentMap.get(tenantIdStr);
+        const isLease = tenant.flat?.usageType === "Lease";
 
         return {
           tenantId: tenant._id,
@@ -984,14 +1048,32 @@ const getBuildingbyowner = asyncHandler(async (req, res) => {
           rehotraID: tenant.rehotraID,
           profilePhoto: tenant.profilePhoto,
           maritalStatus: tenant.maritalStatus,
-          rentAmount: tenant.rentAmount,
-          // Rent & Payment info
+          rentAmount: assignment?.rentAmount || tenant.rentAmount || tenant.flat?.rent || 0,
+          assignmentId: lease ? lease._id : (assignment ? assignment._id : null),
+          assignmentStatus: lease ? lease.status : (assignment ? assignment.status : "Active"),
+          isLease,
+          usageType: tenant.flat?.usageType || "Rent",
+          // Lease Info for Lease Tenants
+          leaseInfo: (isLease && lease) ? {
+            leaseAgreementId: lease._id,
+            leaseAmount: lease.leaseAmount || tenant.flat?.leaseAmount || 0,
+            leaseAmountPaid: lease.leaseAmountPaid || 0,
+            leaseAmountRemaining: Math.max(0, (lease.leaseAmount || tenant.flat?.leaseAmount || 0) - (lease.leaseAmountPaid || 0)),
+            leaseMaintenanceAmount: lease.leaseMaintenanceAmount || tenant.flat?.leaseMaintenanceAmount || 0,
+            maintenancePaymentMode: lease.terms?.maintenancePaymentMode || null,
+            status: lease.status || "Pending",
+            leaseStartDate: lease.leaseStartDate || null,
+            leaseEndDate: lease.leaseEndDate || null,
+          } : null,
+          // Rent & Payment info for Rent Tenants
           rentInfo: rentInfo ? {
             dueDate: rentInfo.rentDueDate || null,
             paymentStatus: rentInfo.paymentStatus || "Pending",
             totalPayable: rentInfo.totalPayable || 0,
             totalPaid: rentInfo.totalPaid || 0,
             remainingBalance: rentInfo.remainingBalance || 0,
+            rentStartDate: rentInfo.rentStartDate || null,
+            rentEndDate: rentInfo.rentEndDate || null,
           } : null,
           flat: tenant.flat ? {
             flatId: tenant.flat._id,
