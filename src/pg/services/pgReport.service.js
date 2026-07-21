@@ -971,71 +971,110 @@ const getSettlementReport = async (user, userType, query) => {
 };
 
 /**
- * Get tenant personal financial summary by accessToken.
+ * Get tenant personal financial summary by accessToken with optional checkInId, month, and year filters.
  */
-const getTenantSelfReport = async (tenantId) => {
-  // 1️⃣ Find active check-in
-  const activeCheckIn = await PgCheckIn.findOne({ tenant: tenantId, status: "Active" })
+const getTenantSelfReport = async (tenantId, query = {}) => {
+  const { pgCheckInId, checkInId, month, year } = query;
+  const selectedCheckInId = (pgCheckInId || checkInId || "").toString().trim() || null;
+
+  // 1️⃣ Fetch all check-in stays for this tenant
+  const allCheckIns = await PgCheckIn.find({ tenant: tenantId })
     .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
     .populate("pgRoom", "_id roomNumber floorNo roomType sharingCapacity")
     .populate("pgBed", "_id bedCode")
+    .sort({ createdAt: -1 })
     .lean();
 
-  const allPayments = await PgPayment.find({ tenant: tenantId })
-    .populate("pgBill", "month year")
-    .sort({ paymentDate: -1 })
-    .lean();
+  const formattedStays = allCheckIns.map(c => ({
+    checkInId: c._id,
+    status: c.status,
+    checkInDate: c.checkInDate,
+    expectedCheckOutDate: c.expectedCheckOutDate,
+    rentAmount: c.rentAmount,
+    rentDueDay: c.rentDueDay,
+    securityDepositPaid: c.securityDepositPaid,
+    addOns: c.addOns,
+    building: c.pgBuilding,
+    room: c.pgRoom,
+    bed: c.pgBed
+  }));
 
-  if (!activeCheckIn) {
-    // Check if there are any completed ones to show historical bills or just return empty structure
-    const bills = await PgBill.find({ tenant: tenantId })
-      .populate("pgBuilding", "_id name buildingAddress buildingCity")
-      .populate("pgRoom", "_id roomNumber")
-      .sort({ createdAt: -1 })
-      .lean();
+  const activeStays = formattedStays.filter(s => s.status === "Active");
 
-    return {
-      hasActiveStay: false,
-      summary: {
-        totalPayable: bills.reduce((sum, b) => sum + b.totalPayable, 0),
-        totalPaid: bills.reduce((sum, b) => sum + b.totalPaid, 0),
-        totalPending: Math.max(0, bills.reduce((sum, b) => sum + (b.totalPayable - b.totalPaid), 0)),
-        totalDiscountReceived: bills.reduce((sum, b) => sum + b.discountAmount, 0),
-        securityDepositPaid: 0
-      },
-      billingHistory: bills,
-      payments: allPayments
-    };
+  // Validate selectedCheckInId if supplied
+  if (selectedCheckInId) {
+    if (!mongoose.Types.ObjectId.isValid(selectedCheckInId)) {
+      const err = new Error("Invalid pgCheckInId format.");
+      err.statusCode = 400;
+      throw err;
+    }
+    const exists = formattedStays.some(s => s.checkInId.toString() === selectedCheckInId);
+    if (!exists) {
+      const err = new Error("Check-in record not found for this tenant.");
+      err.statusCode = 404;
+      throw err;
+    }
   }
 
-  // 2️⃣ Query all bills for active stay (or total bills for this tenant)
-  const bills = await PgBill.find({ tenant: tenantId })
+  // Determine stayDetails to highlight
+  const currentStay = selectedCheckInId
+    ? formattedStays.find(s => s.checkInId.toString() === selectedCheckInId) || null
+    : (activeStays.length > 0 ? activeStays[0] : (formattedStays.length > 0 ? formattedStays[0] : null));
+
+  // 2️⃣ Date range filter
+  const { startDate, endDate, queryYear, queryMonthName } = getMonthAndYearRange(month, year);
+
+  // 3️⃣ Query Bills
+  const billQuery = { tenant: tenantId };
+  if (selectedCheckInId) {
+    billQuery.pgCheckIn = selectedCheckInId;
+  }
+  if (queryYear) {
+    billQuery.year = queryYear;
+    if (queryMonthName) {
+      billQuery.month = queryMonthName;
+    }
+  }
+
+  const bills = await PgBill.find(billQuery)
     .populate("pgBuilding", "_id name buildingAddress buildingCity")
     .populate("pgRoom", "_id roomNumber")
     .sort({ rentStartDate: -1 })
     .lean();
 
-  const totalPayable = bills.reduce((sum, b) => sum + b.totalPayable, 0);
-  const totalPaid = bills.reduce((sum, b) => sum + b.totalPaid, 0);
+  // 4️⃣ Query Payments
+  const paymentQuery = { tenant: tenantId };
+  if (selectedCheckInId) {
+    paymentQuery.pgCheckIn = selectedCheckInId;
+  }
+  if (startDate && endDate) {
+    paymentQuery.paymentDate = { $gte: startDate, $lte: endDate };
+  }
+
+  const allPayments = await PgPayment.find(paymentQuery)
+    .populate("pgBill", "month year")
+    .sort({ paymentDate: -1 })
+    .lean();
+
+  // 5️⃣ Financial totals
+  const totalPayable = bills.reduce((sum, b) => sum + (b.totalPayable || 0), 0);
+  const totalPaid = bills.reduce((sum, b) => sum + (b.totalPaid || 0), 0);
   const totalPending = Math.max(0, totalPayable - totalPaid);
-  const totalDiscountReceived = bills.reduce((sum, b) => sum + b.discountAmount, 0);
+  const totalDiscountReceived = bills.reduce((sum, b) => sum + (b.discountAmount || 0), 0);
 
   const securityDepositPaid = allPayments
-    .filter(p => p.pgCheckIn.toString() === activeCheckIn._id.toString() && p.paymentType === "Security Deposit")
-    .reduce((sum, p) => sum + p.amount, 0);
+    .filter(p => p.paymentType === "Security Deposit")
+    .reduce((sum, p) => sum + (p.amount || 0), 0);
 
   return {
-    hasActiveStay: true,
-    stayDetails: {
-      checkInId: activeCheckIn._id,
-      checkInDate: activeCheckIn.checkInDate,
-      rentAmount: activeCheckIn.rentAmount,
-      rentDueDay: activeCheckIn.rentDueDay,
-      addOns: activeCheckIn.addOns,
-      building: activeCheckIn.pgBuilding,
-      room: activeCheckIn.pgRoom,
-      bed: activeCheckIn.pgBed
+    hasActiveStay: activeStays.length > 0,
+    period: {
+      month: queryMonthName || "All Time",
+      year: queryYear || "All Time"
     },
+    selectedCheckInId: selectedCheckInId || null,
+    stayDetails: currentStay,
+    stays: formattedStays,
     summary: {
       totalPayable,
       totalPaid,

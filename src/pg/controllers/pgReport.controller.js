@@ -110,7 +110,7 @@ export const getSettlementReport = asyncHandler(async (req, res) => {
  */
 export const getTenantSelfReport = asyncHandler(async (req, res) => {
   try {
-    const report = await pgReportService.getTenantSelfReport(req.user._id);
+    const report = await pgReportService.getTenantSelfReport(req.user._id, req.query);
     return res.status(200).json(
       ApiResponse.success(report, "Personal stay and financial report retrieved successfully.")
     );
