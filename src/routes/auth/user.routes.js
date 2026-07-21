@@ -283,6 +283,7 @@ router.get("/report/tenant/agreement/assignment/:assignmentId", reportController
 router.get("/report/settlement/assignment/:assignmentId", reportController.getSettlementReportByAssignment); // NEW: Settlement report by assignment
 router.get("/report/settlement/flat/:flatId", reportController.getFlatSettlementHistory); // NEW: Flat settlement history
 router.get("/report/settlement/building/:buildingId", reportController.getBuildingSettlementHistory); // NEW: Building settlement history
+router.get("/report/payments-history/:id", reportController.getPaymentHistoryById); // NEW: Payment history by Assignment / PG / Lease ID
 
 
 

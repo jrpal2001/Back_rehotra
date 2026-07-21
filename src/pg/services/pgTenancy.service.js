@@ -1093,6 +1093,9 @@ const getRentDetails = async (checkInId, user, userType) => {
   const PgExpense = mongoose.model("PgExpense");
   const PgLeaveRequest = mongoose.model("PgLeaveRequest");
 
+  // Helper to format date into IST ISO string (+05:30)
+  const toIST = (date) => (date ? moment(date).tz("Asia/Kolkata").toISOString(true) : null);
+
   // 1. Get Rent/Bill details
   const today = new Date();
   let bill = await PgBill.findOne({
@@ -1109,9 +1112,9 @@ const getRentDetails = async (checkInId, user, userType) => {
     billId: bill._id,
     month: bill.month,
     year: bill.year,
-    rentStartDate: bill.rentStartDate,
-    rentEndDate: bill.rentEndDate,
-    dueDate: bill.dueDate,
+    rentStartDate: toIST(bill.rentStartDate),
+    rentEndDate: toIST(bill.rentEndDate),
+    dueDate: toIST(bill.dueDate),
     baseRent: bill.baseRent,
     foodCharges: bill.foodCharges,
     electricityCharges: bill.electricityCharges,
