@@ -154,6 +154,9 @@ const getBuildingReport = async (buildingId, user, userType, query) => {
   let totalDiscounts = 0;
   let totalPayable = 0;
   let totalPaid = 0;
+  let paidBillsCount = 0;
+  let notPaidBillsCount = 0;
+  const tenantBillsMap = {};
 
   bills.forEach(b => {
     expectedRent += b.baseRent || 0;
@@ -164,6 +167,29 @@ const getBuildingReport = async (buildingId, user, userType, query) => {
     totalDiscounts += b.discountAmount || 0;
     totalPayable += b.totalPayable || 0;
     totalPaid += b.totalPaid || 0;
+
+    if (b.status === "Paid") {
+      paidBillsCount++;
+    } else {
+      notPaidBillsCount++;
+    }
+
+    const tKey = b.pgCheckIn ? b.pgCheckIn.toString() : null;
+    if (tKey) {
+      if (!tenantBillsMap[tKey]) tenantBillsMap[tKey] = [];
+      tenantBillsMap[tKey].push(b.status === "Paid");
+    }
+  });
+
+  let paidTenantsCount = 0;
+  let notPaidTenantsCount = 0;
+  Object.values(tenantBillsMap).forEach(statuses => {
+    const isFullyPaid = statuses.every(isPaid => isPaid === true);
+    if (isFullyPaid) {
+      paidTenantsCount++;
+    } else {
+      notPaidTenantsCount++;
+    }
   });
 
   const totalPending = Math.max(0, totalPayable - totalPaid);
@@ -232,6 +258,9 @@ const getBuildingReport = async (buildingId, user, userType, query) => {
     let bDiscounts = 0;
     let bPayable = 0;
     let bPaid = 0;
+    let bPaidBillsCount = 0;
+    let bNotPaidBillsCount = 0;
+    const bTenantBillsMap = {};
 
     bBills.forEach(b => {
       bExpRent += b.baseRent || 0;
@@ -242,6 +271,29 @@ const getBuildingReport = async (buildingId, user, userType, query) => {
       bDiscounts += b.discountAmount || 0;
       bPayable += b.totalPayable || 0;
       bPaid += b.totalPaid || 0;
+
+      if (b.status === "Paid") {
+        bPaidBillsCount++;
+      } else {
+        bNotPaidBillsCount++;
+      }
+
+      const tKey = b.pgCheckIn ? b.pgCheckIn.toString() : null;
+      if (tKey) {
+        if (!bTenantBillsMap[tKey]) bTenantBillsMap[tKey] = [];
+        bTenantBillsMap[tKey].push(b.status === "Paid");
+      }
+    });
+
+    let bPaidTenantsCount = 0;
+    let bNotPaidTenantsCount = 0;
+    Object.values(bTenantBillsMap).forEach(statuses => {
+      const isFullyPaid = statuses.every(isPaid => isPaid === true);
+      if (isFullyPaid) {
+        bPaidTenantsCount++;
+      } else {
+        bNotPaidTenantsCount++;
+      }
     });
 
     const bPending = Math.max(0, bPayable - bPaid);
@@ -291,6 +343,10 @@ const getBuildingReport = async (buildingId, user, userType, query) => {
         totalPayable: bPayable,
         totalPaid: bPaid,
         totalPending: bPending,
+        paidBillsCount: bPaidBillsCount,
+        notPaidBillsCount: bNotPaidBillsCount,
+        paidTenantsCount: bPaidTenantsCount,
+        notPaidTenantsCount: bNotPaidTenantsCount,
         securityDepositReceived: bSDReceived,
         securityDepositRefunded: bSDRefunded,
         expensesPaid: bExpPaid,
@@ -326,6 +382,10 @@ const getBuildingReport = async (buildingId, user, userType, query) => {
         totalPayable,
         totalPaid,
         totalPending,
+        paidBillsCount,
+        notPaidBillsCount,
+        paidTenantsCount,
+        notPaidTenantsCount,
         securityDepositReceived,
         securityDepositRefunded,
         expensesPaid,

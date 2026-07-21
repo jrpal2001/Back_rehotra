@@ -821,6 +821,36 @@ const updateTenancyConditions = async (checkInId, updateData, user, userType) =>
     // 4️⃣ Direct Immediate Update
     if (rentAmount !== undefined && rentAmount !== null) {
       checkIn.rentAmount = rentAmount;
+
+      // Update active bill baseRent and totalPayable if present
+      const PgBill = mongoose.model("PgBill");
+      const today = new Date();
+      let activeBill = await PgBill.findOne({
+        pgCheckIn: checkIn._id,
+        rentStartDate: { $lte: today },
+        rentEndDate: { $gte: today }
+      });
+      if (!activeBill) {
+        activeBill = await PgBill.findOne({ pgCheckIn: checkIn._id }).sort({ rentStartDate: -1 });
+      }
+
+      if (activeBill) {
+        activeBill.baseRent = rentAmount;
+        activeBill.totalPayable = Math.max(0, activeBill.baseRent + activeBill.foodCharges +
+          activeBill.electricityCharges + activeBill.otherCharges +
+          activeBill.expenseCharges + activeBill.previousBalance -
+          activeBill.discountAmount);
+
+        if (activeBill.totalPaid >= activeBill.totalPayable) {
+          activeBill.status = "Paid";
+        } else if (activeBill.totalPaid > 0) {
+          activeBill.status = "Partially Paid";
+        } else {
+          activeBill.status = "Pending";
+        }
+
+        await pgRepository.saveDoc(activeBill);
+      }
     }
     if (bedAmenities !== undefined && bedAmenities !== null) {
       const bedId = checkIn.pgBed?._id || checkIn.pgBed;
