@@ -2214,13 +2214,38 @@ const addFlatExpense = asyncHandler(async (req, res) => {
         } else {
           prevRemaining = (rentToUpdate.totalPayable || 0) - (rentToUpdate.totalPaid || 0);
         }
-
         for (const futureRent of subsequentRents) {
+          // Recalculate expenses for this future rent period
+          const futureExpensesQuery = {
+            flat: flatId,
+            tenant: tenantId,
+            includeInRent: true,
+            $or: [
+              { addEveryMonth: true },
+              {
+                expenseDate: {
+                  $gte: new Date(futureRent.rentStartDate),
+                  $lte: new Date(futureRent.rentEndDate)
+                }
+              }
+            ]
+          };
+          if (assignmentId) {
+            futureExpensesQuery.assignment = assignmentId;
+          }
+          const futureExpensesList = await FlatExpense.find(futureExpensesQuery).lean();
+          const futureExpenseTotal = futureExpensesList.reduce((sum, exp) => sum + (exp.amount || 0), 0);
+
           const oldPreviousBalance = futureRent.previousBalance || 0;
-          if (Math.abs(oldPreviousBalance - prevRemaining) > 0.01) {
+          const oldExpenses = futureRent.expenses || 0;
+
+          if (Math.abs(oldPreviousBalance - prevRemaining) > 0.01 || Math.abs(oldExpenses - futureExpenseTotal) > 0.01) {
             futureRent.previousBalance = prevRemaining;
+            futureRent.expenses = futureExpenseTotal;
+            futureRent.markModified("previousBalance");
+            futureRent.markModified("expenses");
             await futureRent.save();
-            console.log(`🔄 Cascaded rent ${futureRent._id} (${futureRent.month} ${futureRent.year}): previousBalance ${oldPreviousBalance} → ${prevRemaining}`);
+            console.log(`🔄 Cascaded rent ${futureRent._id} (${futureRent.month} ${futureRent.year}): previousBalance ${oldPreviousBalance} → ${prevRemaining}, expenses ${oldExpenses} → ${futureExpenseTotal}`);
           }
 
           if (futureRent.carryForwardBalance > 0) {
