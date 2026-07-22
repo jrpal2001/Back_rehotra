@@ -3859,13 +3859,13 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       monthlyBreakdown = validMonths.map((month) => {
         // ✅ Use sortedRents which has dynamic expenses calculated
         // ✅ FILTER BY REPORT MONTH (Calculated earlier)
-        const monthRents = sortedRents.filter((r) => r.reportMonth === month);
+        const monthRents = sortedRents.filter((r) => r.reportMonth === month || r.month === month);
 
         // For payments, we still check rent.reportMonth if available, or just fallback
         const monthPayments = formattedPayments.filter((p) => {
           // We need to check the REPORT MONTH of the rent associated with this payment
           const rentForPayment = rentRecords.find(r => r._id.toString() === p.rent?._id?.toString());
-          return rentForPayment?.reportMonth === month;
+          return rentForPayment?.reportMonth === month || rentForPayment?.month === month;
         });
 
         const monthExpenses = formattedExpenses.filter((e) => {
@@ -4841,10 +4841,10 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
     let monthlyBreakdown = null;
     if (!requestedMonth) {
       monthlyBreakdown = validMonths.map((month) => {
-        const monthRents = sortedRents.filter((r) => r.reportMonth === month);
+        const monthRents = sortedRents.filter((r) => r.reportMonth === month || r.month === month);
         const monthPayments = formattedPayments.filter((p) => {
           const rentForPayment = rentRecords.find(r => r._id.toString() === p.rent?._id?.toString());
-          return rentForPayment?.reportMonth === month;
+          return rentForPayment?.reportMonth === month || rentForPayment?.month === month;
         });
         const monthExpenses = formattedExpenses.filter((e) => {
           const expMonth = new Date(e.date).toLocaleString('en-US', { month: 'long' });
