@@ -274,10 +274,10 @@ export const updateTenancyConditions = asyncHandler(async (req, res) => {
     const roomNumber = updatedCheckIn.pgRoom ? updatedCheckIn.pgRoom.roomNumber : "";
     const bedCode = updatedCheckIn.pgBed ? updatedCheckIn.pgBed.bedCode : "";
 
-    const notificationRent = updatedCheckIn.pendingUpdates
+    const notificationRent = (updatedCheckIn.pendingUpdates && updatedCheckIn.pendingUpdates.rentAmount !== undefined && updatedCheckIn.pendingUpdates.rentAmount !== null)
       ? updatedCheckIn.pendingUpdates.rentAmount
       : updatedCheckIn.rentAmount;
-    const notificationEffectiveDate = updatedCheckIn.pendingUpdates
+    const notificationEffectiveDate = (updatedCheckIn.pendingUpdates && updatedCheckIn.pendingUpdates.effectiveDate)
       ? updatedCheckIn.pendingUpdates.effectiveDate
       : new Date();
 

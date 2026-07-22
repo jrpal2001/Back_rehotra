@@ -1135,10 +1135,17 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         const rentQuery = {
           building: building._id,
           owner: user._id,
-          reportYear: requestedYear
+          $or: [
+            {
+              reportYear: requestedYear,
+              ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
+            },
+            {
+              year: requestedYear,
+              ...(!isAllMonths ? { month: requestedMonth } : {})
+            }
+          ]
         };
-
-        if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
 
         const rentRecords = await Rent.find(rentQuery)
           .populate("tenant", "conditions.paymentMode")
@@ -1164,7 +1171,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         // Group rents by tenant
         const rentsByTenant = {};
         sortedActiveRents.forEach(rent => {
-          const tid = rent.tenant?.toString();
+          const tid = rent.tenant?._id?.toString() || rent.tenant?.toString();
           if (tid) {
             if (!rentsByTenant[tid]) rentsByTenant[tid] = [];
             rentsByTenant[tid].push(rent);
@@ -1201,7 +1208,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         const paidTenantIds = new Set(
           activeRents
             .filter(rent => rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid" || rent.paymentStatus === "Partially Paid")
-            .map(r => r.tenant?.toString())
+            .map(r => r.tenant?._id?.toString() || r.tenant?.toString())
             .filter(Boolean)
         );
         const paidTenantsCount = paidTenantIds.size;
@@ -1210,7 +1217,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
         const notPaidTenantIds = new Set(
           activeRents
             .filter(rent => rent.paymentStatus === "Pending" || rent.paymentStatus === "Overdue")
-            .map(r => r.tenant?.toString())
+            .map(r => r.tenant?._id?.toString() || r.tenant?.toString())
             .filter(Boolean)
         );
         const notPaidTenantsCount = notPaidTenantIds.size;
@@ -1370,10 +1377,17 @@ const rentdetails = asyncHandler(async (req, res) => {
     const rentQuery = {
       building: building._id,
       flat: { $in: rentFlatIdList },
-      reportYear: requestedYear
+      $or: [
+        {
+          reportYear: requestedYear,
+          ...(requestedMonth !== "All" ? { reportMonth: requestedMonth } : {})
+        },
+        {
+          year: requestedYear,
+          ...(requestedMonth !== "All" ? { month: requestedMonth } : {})
+        }
+      ]
     };
-
-    if (requestedMonth !== "All") rentQuery.reportMonth = requestedMonth;
     if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
     if (user.role === "Owner") rentQuery.owner = user._id;
     // if (user.role === "Manager") rentQuery.manager = user._id; // logic handled in separate API usually, but if reused:
@@ -1903,10 +1917,17 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
           building: building._id,
           flat: { $in: rentFlatIdList },
           owner: user._id,
-          reportYear: requestedYear
+          $or: [
+            {
+              reportYear: requestedYear,
+              ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
+            },
+            {
+              year: requestedYear,
+              ...(!isAllMonths ? { month: requestedMonth } : {})
+            }
+          ]
         };
-
-        if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
         if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
 
         const rentRecords = await Rent.find(rentQuery)
@@ -2931,14 +2952,17 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         const rentQuery = {
           building: building._id,
           flat: flatFilter._id,
+          $or: [
+            {
+              reportYear: requestedYear,
+              ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
+            },
+            {
+              year: requestedYear,
+              ...(!isAllMonths ? { month: requestedMonth } : {})
+            }
+          ]
         };
-
-        if (isAllMonths) {
-          rentQuery.reportYear = requestedYear;
-        } else {
-          rentQuery.reportYear = requestedYear;
-          rentQuery.reportMonth = requestedMonth;
-        }
 
         const rentRecords = await Rent.find(rentQuery)
           .populate({ path: "tenant", select: "conditions.paymentMode" })
@@ -2958,7 +2982,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         // Group rents by tenant for expense period calculation
         const rentsByTenant = {};
         sortedRents.forEach(rent => {
-          const tid = rent.tenant?.toString ? rent.tenant.toString() : String(rent.tenant);
+          const tid = rent.tenant?._id?.toString() || rent.tenant?.toString();
           if (tid) {
             if (!rentsByTenant[tid]) rentsByTenant[tid] = [];
             rentsByTenant[tid].push(rent);
@@ -2994,7 +3018,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         const activeRents = rentRecords.filter(r => r.status === "Active");
 
         // ✅ Get unique tenant IDs from Active rents
-        const uniqueTenantIds = [...new Set(activeRents.map(r => r.tenant?.toString()).filter(Boolean))];
+        const uniqueTenantIds = [...new Set(activeRents.map(r => r.tenant?._id?.toString() || r.tenant?.toString()).filter(Boolean))];
 
         // Calculate total rent for this month using dynamic values (Active rents only)
         const totalRentThisMonth = activeRents.reduce((sum, rent) => sum + (rent.dynamicTotalPayable ?? rent.totalPayable ?? 0), 0);
@@ -3005,14 +3029,14 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
         // ✅ Count unique tenants who have paid (fully or partially)
         const paidTenantIds = new Set(
           activeRents.filter(rent => rent.paymentStatus === "Paid" || rent.paymentStatus === "Late Paid" || rent.paymentStatus === "Partially Paid")
-            .map(r => r.tenant?.toString()).filter(Boolean)
+            .map(r => r.tenant?._id?.toString() || r.tenant?.toString()).filter(Boolean)
         );
         const paidTenantsCount = paidTenantIds.size;
 
         // ✅ Count unique tenants who haven't paid
         const notPaidTenantIds = new Set(
           activeRents.filter(rent => rent.paymentStatus === "Pending" || rent.paymentStatus === "Overdue")
-            .map(r => r.tenant?.toString()).filter(Boolean)
+            .map(r => r.tenant?._id?.toString() || r.tenant?.toString()).filter(Boolean)
         );
         const notPaidTenantsCount = notPaidTenantIds.size;
 
@@ -3190,12 +3214,17 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
 
     const rentQuery = {
       building: building._id,
-      reportYear: requestedYear,
+      $or: [
+        {
+          reportYear: requestedYear,
+          ...(requestedMonth !== "All" ? { reportMonth: requestedMonth } : {})
+        },
+        {
+          year: requestedYear,
+          ...(requestedMonth !== "All" ? { month: requestedMonth } : {})
+        }
+      ]
     };
-
-    if (requestedMonth !== "All") {
-      rentQuery.reportMonth = requestedMonth;
-    }
 
     if (assignedFlatObjectIds.length > 0) {
       rentQuery.flat = { $in: filteredFlatObjectIds };
@@ -3527,10 +3556,17 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
     // Fetch rents for requested year
     const rentQuery = {
       tenant: user._id,
-      reportYear: requestedYear,
+      $or: [
+        {
+          reportYear: requestedYear,
+          ...(requestedMonth ? { reportMonth: requestedMonth } : {})
+        },
+        {
+          year: requestedYear,
+          ...(requestedMonth ? { month: requestedMonth } : {})
+        }
+      ]
     };
-
-    if (requestedMonth) rentQuery.reportMonth = requestedMonth;
 
     // 5️⃣ Fetch rent records
     const rentRecords = await Rent.find(rentQuery)
@@ -4302,7 +4338,16 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
         const rentQuery = {
           building: building._id,
           manager: user._id,
-          reportYear: requestedYear
+          $or: [
+            {
+              reportYear: requestedYear,
+              ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
+            },
+            {
+              year: requestedYear,
+              ...(!isAllMonths ? { month: requestedMonth } : {})
+            }
+          ]
         };
 
         if (assignedFlatObjectIds.length > 0) {
@@ -4310,8 +4355,6 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
         } else {
           rentQuery.flat = { $in: rentFlatIds.map(f => f._id) };
         }
-
-        if (!isAllMonths) rentQuery.reportMonth = requestedMonth;
         if (paymentStatus) rentQuery.paymentStatus = paymentStatus;
 
         const rentRecords = await Rent.find(rentQuery)
@@ -4549,7 +4592,16 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
 
     // 4️⃣ Fetch Rent for this assignment
     const rentQuery = {
-      reportYear: requestedYear
+      $or: [
+        {
+          reportYear: requestedYear,
+          ...(requestedMonth ? { reportMonth: requestedMonth } : {})
+        },
+        {
+          year: requestedYear,
+          ...(requestedMonth ? { month: requestedMonth } : {})
+        }
+      ]
     };
 
     if (assignment.tenantType === "Roommate") {
@@ -4557,8 +4609,6 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
     } else {
       rentQuery.assignment = assignmentId;
     }
-
-    if (requestedMonth) rentQuery.reportMonth = requestedMonth;
 
     const rentRecords = await Rent.find(rentQuery)
       .populate("flat", "flatNumber floorLabel")
