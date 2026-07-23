@@ -1189,8 +1189,11 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
             const rentPeriodEnd = nextRent ? new Date(nextRent.createdAt) : new Date();
 
             const rentExpenses = tenantExpenses.filter(exp => {
-              const expCreatedAt = new Date(exp.createdAt);
-              return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+              const expDate = new Date(exp.expenseDate || exp.createdAt);
+              if (exp.addEveryMonth) {
+                return new Date(rent.rentEndDate) >= expDate;
+              }
+              return expDate >= new Date(rent.rentStartDate) && expDate <= new Date(rent.rentEndDate);
             });
 
             const dynamicExpenses = rentExpenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
@@ -1521,8 +1524,11 @@ const rentdetails = asyncHandler(async (req, res) => {
 
         // Filter expenses created during this rent's period
         const rentExpenses = tenantExpenses.filter(exp => {
-          const expCreatedAt = new Date(exp.createdAt);
-          return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+          const expDate = new Date(exp.expenseDate || exp.createdAt);
+          if (exp.addEveryMonth) {
+            return new Date(rent.rentEndDate) >= expDate;
+          }
+          return expDate >= new Date(rent.rentStartDate) && expDate <= new Date(rent.rentEndDate);
         });
 
         // Calculate dynamic expense total
@@ -2043,8 +2049,11 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
 
             // Filter expenses created during this rent's period
             const rentExpenses = tenantExpenses.filter(exp => {
-              const expCreatedAt = new Date(exp.createdAt);
-              return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+              const expDate = new Date(exp.expenseDate || exp.createdAt);
+              if (exp.addEveryMonth) {
+                return new Date(rent.rentEndDate) >= expDate;
+              }
+              return expDate >= new Date(rent.rentStartDate) && expDate <= new Date(rent.rentEndDate);
             });
 
             // Calculate dynamic expense total
@@ -3001,8 +3010,11 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
 
             // Filter expenses created during this rent's period
             const rentExpenses = tenantExpenses.filter(exp => {
-              const expCreatedAt = new Date(exp.createdAt);
-              return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+              const expDate = new Date(exp.expenseDate || exp.createdAt);
+              if (exp.addEveryMonth) {
+                return new Date(rent.rentEndDate) >= expDate;
+              }
+              return expDate >= new Date(rent.rentStartDate) && expDate <= new Date(rent.rentEndDate);
             });
 
             // Calculate dynamic expense total
@@ -3358,8 +3370,11 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
 
         // Filter expenses created during this rent's period
         const rentExpenses = tenantExpenses.filter(exp => {
-          const expCreatedAt = new Date(exp.createdAt);
-          return expCreatedAt >= rentCreatedAt && expCreatedAt < rentPeriodEnd;
+          const expDate = new Date(exp.expenseDate || exp.createdAt);
+          if (exp.addEveryMonth) {
+            return new Date(rent.rentEndDate) >= expDate;
+          }
+          return expDate >= new Date(rent.rentStartDate) && expDate <= new Date(rent.rentEndDate);
         });
 
         // Calculate dynamic expense total
@@ -3726,6 +3741,9 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       // Filter expenses whose expenseDate falls within THIS rent's period
       const rentExpenses = expenses.filter(exp => {
         const expDate = new Date(exp.expenseDate || exp.createdAt);
+        if (exp.addEveryMonth) {
+          return new Date(rent.rentEndDate) >= expDate;
+        }
         return expDate >= rentStart && expDate <= rentEnd;
       });
 
@@ -4740,6 +4758,9 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
 
       const rentExpenses = expenses.filter(exp => {
         const expDate = new Date(exp.expenseDate || exp.createdAt);
+        if (exp.addEveryMonth) {
+          return new Date(rent.rentEndDate) >= expDate;
+        }
         return expDate >= rentStart && expDate <= rentEnd;
       });
 
