@@ -4452,34 +4452,24 @@ const repairTenantRentHistory = asyncHandler(async (req, res) => {
 });
 
 const getAdminOnlineBuildings = asyncHandler(async (req, res) => {
-  const page = parseInt(req.query.page) || 1;
-  const limit = parseInt(req.query.limit) || 10;
-  const result = await pgToletService.getTenantOnlineBuildings(req.query);
-  const total = result.length;
-  const paginatedResult = result.slice((page - 1) * limit, page * limit);
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+  const result = await pgToletService.getTenantOnlineBuildings({
+    ...req.query,
+    page,
+    limit
+  });
   return res.status(200).json(
-    ApiResponse.success(paginatedResult, "Online PG buildings fetched successfully.", {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    })
+    ApiResponse.success(result.buildings, "Online PG buildings fetched successfully.", result.pagination)
   );
 });
 const getAdminOnlineRooms = asyncHandler(async (req, res) => {
   const { buildingId } = req.params;
-  const page = parseInt(req.query.page) || 1;
-  const limit = parseInt(req.query.limit) || 10;
-  const result = await pgToletService.getTenantOnlineRooms(buildingId);
-  const total = result.length;
-  const paginatedResult = result.slice((page - 1) * limit, page * limit);
+  const page = parseInt(req.query.page, 10) || 1;
+  const limit = parseInt(req.query.limit, 10) || 10;
+  const result = await pgToletService.getTenantOnlineRooms(buildingId, { page, limit });
   return res.status(200).json(
-    ApiResponse.success(paginatedResult, "Online PG rooms fetched successfully.", {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    })
+    ApiResponse.success(result.rooms, "Online PG rooms fetched successfully.", result.pagination)
   );
 });
 const getAdminOnlineBeds = asyncHandler(async (req, res) => {
