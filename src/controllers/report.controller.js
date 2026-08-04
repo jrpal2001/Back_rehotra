@@ -1141,6 +1141,7 @@ const buildingrentdashboard = asyncHandler(async (req, res) => {
               ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
             },
             {
+              reportMonth: null,
               year: requestedYear,
               ...(!isAllMonths ? { month: requestedMonth } : {})
             }
@@ -1386,6 +1387,7 @@ const rentdetails = asyncHandler(async (req, res) => {
           ...(requestedMonth !== "All" ? { reportMonth: requestedMonth } : {})
         },
         {
+          reportMonth: null,
           year: requestedYear,
           ...(requestedMonth !== "All" ? { month: requestedMonth } : {})
         }
@@ -1929,6 +1931,7 @@ const allBuildingsRentDetails = asyncHandler(async (req, res) => {
               ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
             },
             {
+              reportMonth: null,
               year: requestedYear,
               ...(!isAllMonths ? { month: requestedMonth } : {})
             }
@@ -2967,6 +2970,7 @@ const managerrentdashboard = asyncHandler(async (req, res) => {
               ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
             },
             {
+              reportMonth: null,
               year: requestedYear,
               ...(!isAllMonths ? { month: requestedMonth } : {})
             }
@@ -3232,6 +3236,7 @@ const managertenantsrentdetails = asyncHandler(async (req, res) => {
           ...(requestedMonth !== "All" ? { reportMonth: requestedMonth } : {})
         },
         {
+          reportMonth: null,
           year: requestedYear,
           ...(requestedMonth !== "All" ? { month: requestedMonth } : {})
         }
@@ -3577,6 +3582,7 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
           ...(requestedMonth ? { reportMonth: requestedMonth } : {})
         },
         {
+          reportMonth: null,
           year: requestedYear,
           ...(requestedMonth ? { month: requestedMonth } : {})
         }
@@ -3877,13 +3883,13 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       monthlyBreakdown = validMonths.map((month) => {
         // ✅ Use sortedRents which has dynamic expenses calculated
         // ✅ FILTER BY REPORT MONTH (Calculated earlier)
-        const monthRents = sortedRents.filter((r) => r.reportMonth === month || r.month === month);
+        const monthRents = sortedRents.filter((r) => (r.reportMonth ? r.reportMonth === month : r.month === month));
 
         // For payments, we still check rent.reportMonth if available, or just fallback
         const monthPayments = formattedPayments.filter((p) => {
           // We need to check the REPORT MONTH of the rent associated with this payment
           const rentForPayment = rentRecords.find(r => r._id.toString() === p.rent?._id?.toString());
-          return rentForPayment?.reportMonth === month || rentForPayment?.month === month;
+          return (rentForPayment?.reportMonth ? rentForPayment.reportMonth === month : rentForPayment?.month === month);
         });
 
         const monthExpenses = formattedExpenses.filter((e) => {
@@ -4362,6 +4368,7 @@ const managerAllBuildingsRentDetails = asyncHandler(async (req, res) => {
               ...(!isAllMonths ? { reportMonth: requestedMonth } : {})
             },
             {
+              reportMonth: null,
               year: requestedYear,
               ...(!isAllMonths ? { month: requestedMonth } : {})
             }
@@ -4616,6 +4623,7 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
           ...(requestedMonth ? { reportMonth: requestedMonth } : {})
         },
         {
+          reportMonth: null,
           year: requestedYear,
           ...(requestedMonth ? { month: requestedMonth } : {})
         }
@@ -4862,10 +4870,10 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
     let monthlyBreakdown = null;
     if (!requestedMonth) {
       monthlyBreakdown = validMonths.map((month) => {
-        const monthRents = sortedRents.filter((r) => r.reportMonth === month || r.month === month);
+        const monthRents = sortedRents.filter((r) => (r.reportMonth ? r.reportMonth === month : r.month === month));
         const monthPayments = formattedPayments.filter((p) => {
           const rentForPayment = rentRecords.find(r => r._id.toString() === p.rent?._id?.toString());
-          return rentForPayment?.reportMonth === month || rentForPayment?.month === month;
+          return (rentForPayment?.reportMonth ? rentForPayment.reportMonth === month : rentForPayment?.month === month);
         });
         const monthExpenses = formattedExpenses.filter((e) => {
           const expMonth = new Date(e.date).toLocaleString('en-US', { month: 'long' });
