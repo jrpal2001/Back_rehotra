@@ -492,7 +492,7 @@ const fetchDashboardPgBills = async (user, userType, query, type) => {
   const allBills = await PgBill.find(dbQuery)
     .populate("tenant", "_id fullName phone profilePhoto foodPreference")
     .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
-    .populate("pgRoom", "_id roomNumber roomType")
+    .populate("pgRoom", "_id roomNumber floorNo roomType sharingCapacity")
     .populate("pgBed", "_id bedCode status")
     .lean();
 
@@ -598,7 +598,9 @@ const fetchDashboardPgBills = async (user, userType, query, type) => {
       roomMap.set(roomId, {
         roomId: b.pgRoom?._id,
         roomNumber: safe(b.pgRoom?.roomNumber),
+        floorNo: b.pgRoom?.floorNo ?? null,
         roomType: safe(b.pgRoom?.roomType),
+        sharingCapacity: b.pgRoom?.sharingCapacity ?? null,
         building: {
           id: b.pgBuilding?._id,
           name: safe(b.pgBuilding?.name),
@@ -714,7 +716,7 @@ const fetchDashboardPgBeds = async (user, userType, query, statusFilter) => {
   // Populate bed's building, room, and current tenant/check-in details
   const allBeds = await PgBed.find(dbQuery)
     .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
-    .populate("pgRoom", "_id roomNumber roomType baseRentPerBed securityDepositPerBed")
+    .populate("pgRoom", "_id roomNumber floorNo roomType sharingCapacity baseRentPerBed securityDepositPerBed")
     .populate("currentTenant", "_id fullName phone profilePhoto")
     .populate("currentCheckIn", "_id checkInDate expectedCheckOutDate rentAmount securityDepositPaid")
     .lean();
@@ -748,7 +750,9 @@ const fetchDashboardPgBeds = async (user, userType, query, statusFilter) => {
       roomMap.set(roomId, {
         roomId: b.pgRoom?._id,
         roomNumber: safe(b.pgRoom?.roomNumber),
+        floorNo: b.pgRoom?.floorNo ?? null,
         roomType: safe(b.pgRoom?.roomType),
+        sharingCapacity: b.pgRoom?.sharingCapacity ?? null,
         baseRentPerBed: b.pgRoom?.baseRentPerBed || 0,
         securityDepositPerBed: b.pgRoom?.securityDepositPerBed || 0,
         building: {
