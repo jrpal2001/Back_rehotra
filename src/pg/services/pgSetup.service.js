@@ -1,8 +1,10 @@
 import mongoose from "mongoose";
+import moment from "moment-timezone";
 import pgRepository from "../repository/pg.repository.js";
 import PgBed from "../model/PgBed.model.js";
 import PgCheckIn from "../model/PgCheckIn.model.js";
 import PgCheckOut from "../model/PgCheckOut.model.js";
+import PgBill from "../model/PgBill.model.js";
 import { deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 
 /**
@@ -738,7 +740,38 @@ const getRoomDetails = async (roomId, user, userType) => {
     .populate("tenant", "_id fullName phone email rehotraID profilePhoto")
     .populate("pgBed", "_id bedCode status");
 
+  const activeCheckInIds = activeCheckIns.map(c => c._id);
+  const today = new Date();
+
+  // Find active bills for current month covering today
+  const currentBills = await PgBill.find({
+    pgCheckIn: { $in: activeCheckInIds },
+    rentStartDate: { $lte: today },
+    rentEndDate: { $gte: today }
+  });
+
+  const billMap = {};
+  currentBills.forEach(b => {
+    billMap[b.pgCheckIn.toString()] = b;
+  });
+
+  // Fallback to latest bill for checkIns with no bill covering today
+  const missingCheckInIds = activeCheckInIds.filter(id => !billMap[id.toString()]);
+  if (missingCheckInIds.length > 0) {
+    const fallbackBills = await PgBill.find({
+      pgCheckIn: { $in: missingCheckInIds }
+    }).sort({ rentStartDate: -1 });
+
+    fallbackBills.forEach(b => {
+      const key = b.pgCheckIn.toString();
+      if (!billMap[key]) {
+        billMap[key] = b;
+      }
+    });
+  }
+
   const activeTenants = activeCheckIns.map(c => {
+    const bill = billMap[c._id.toString()] || null;
     return {
       checkInId: c._id,
       tenantId: c.tenant ? c.tenant.rehotraID || c.tenant._id : null,
@@ -752,7 +785,9 @@ const getRoomDetails = async (roomId, user, userType) => {
       expectedCheckOutDate: c.expectedCheckOutDate,
       rentAmount: c.rentAmount,
       securityDepositPaid: c.securityDepositPaid,
-      addOns: c.addOns
+      addOns: c.addOns,
+      dueDate: bill && bill.dueDate ? moment(bill.dueDate).tz("Asia/Kolkata").toISOString(true) : null,
+      totalPayable: bill ? bill.totalPayable : 0
     };
   });
 
