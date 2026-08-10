@@ -542,6 +542,24 @@ export const getCurrentPgRent = asyncHandler(async (req, res) => {
   }
 });
 
+export const getCheckInPayments = asyncHandler(async (req, res) => {
+  const { checkInId } = req.params;
+  try {
+    const result = await pgBillingService.getPaymentsByCheckIn(
+      checkInId,
+      req.query,
+      req.user,
+      req.userType
+    );
+    return res.status(200).json(
+      ApiResponse.success(result.list, "Check-in payments list retrieved successfully.", result.meta)
+    );
+  } catch (err) {
+    const status = err.statusCode || 400;
+    return res.status(status).json(ApiResponse.error(err.message));
+  }
+});
+
 export const applyBillDiscount = asyncHandler(async (req, res) => {
   const { billId } = req.params;
   const { discountAmount, remarks } = req.body;

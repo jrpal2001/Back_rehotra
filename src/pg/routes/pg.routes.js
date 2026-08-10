@@ -54,6 +54,7 @@ import {
   getMyPayments,
   getSecurityDepositDetails,
   getCurrentPgRent,
+  getCheckInPayments,
   applyBillDiscount,
   createLeaveRequest,
   approveLeaveRequest,
@@ -235,6 +236,7 @@ router.get("/my/payments", isTenant, getMyPayments);
 router.patch("/bill/:billId/discount", isOwnerOrManager, validate(applyDiscountSchema), applyBillDiscount);
 router.get("/booking/:checkInId/security-deposit", getSecurityDepositDetails);
 router.get("/booking/:checkInId/current-rent", getCurrentPgRent);
+router.get("/booking/:checkInId/payments", isOwnerOrManagerOrTenantOrAdmin, getCheckInPayments);
 
 // ==========================================
 // 🌴 Leave Requests Routes

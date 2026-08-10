@@ -499,11 +499,68 @@ const getCurrentPgRent = async (checkInId, user, userType) => {
   };
 };
 
+/**
+ * Retrieve all payment list for a check-in by checkInId
+ *
+ * @param {string} checkInId
+ * @param {object} user
+ * @param {string} userType
+ * @returns {Promise<object>}
+ */
+const getPaymentsByCheckIn = async (checkInId, query = {}, user, userType) => {
+  if (!mongoose.Types.ObjectId.isValid(checkInId)) {
+    const err = new Error("Invalid Check-In ID.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const checkIn = await pgRepository.findCheckInById(checkInId);
+  if (!checkIn) {
+    const err = new Error("Check-in record not found.");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // Verify access: owner, manager, admin, or associated tenant
+  let hasAccess = false;
+  if (userType === "owner") {
+    hasAccess = checkIn.pgBuilding.owner.toString() === user._id.toString();
+  } else if (userType === "manager") {
+    hasAccess = checkIn.pgBuilding.manager && checkIn.pgBuilding.manager.toString() === user._id.toString();
+  } else if (userType === "admin") {
+    hasAccess = true;
+  } else if (userType === "tenant" || userType === "Tenant") {
+    hasAccess = checkIn.tenant._id.toString() === user._id.toString();
+  }
+
+  if (!hasAccess) {
+    const err = new Error("Access Denied. You do not have permission to view these details.");
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const { page = 1, limit = 10 } = query;
+  const result = await pgRepository.findDetailedPaymentsByCheckIn(checkInId, { page, limit });
+
+  return {
+    list: result.payments,
+    meta: {
+      checkInId: checkIn._id,
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+      totalPages: result.totalPages,
+      totalPaidAmount: result.totalPaidAmount
+    }
+  };
+};
+
 export const pgBillingService = {
   generateCycleBills,
   integrateNewExpense,
   getSecurityDepositDetails,
-  getCurrentPgRent
+  getCurrentPgRent,
+  getPaymentsByCheckIn
 };
 
 export default pgBillingService;

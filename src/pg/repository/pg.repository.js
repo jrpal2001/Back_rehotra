@@ -246,6 +246,40 @@ const findPaymentsByCheckIn = async (checkInId) => {
   return PgPayment.find({ pgCheckIn: checkInId }).sort({ paymentDate: -1 });
 };
 
+const findDetailedPaymentsByCheckIn = async (checkInId, options = {}) => {
+  const { page = 1, limit = 10 } = options;
+  const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+  const limitNum = Math.max(parseInt(limit, 10) || 10, 1);
+  const skip = (pageNum - 1) * limitNum;
+
+  const filter = { pgCheckIn: checkInId };
+
+  const total = await PgPayment.countDocuments(filter);
+
+  const totalPaidAmountResult = await PgPayment.aggregate([
+    { $match: { pgCheckIn: new mongoose.Types.ObjectId(checkInId) } },
+    { $group: { _id: null, total: { $sum: "$amount" } } }
+  ]);
+  const totalPaidAmount = totalPaidAmountResult[0]?.total || 0;
+
+  const payments = await PgPayment.find(filter)
+    .populate("tenant", "_id fullName phone profilePhoto")
+    .populate("pgBill", "_id month year totalPayable status")
+    .sort({ paymentDate: -1, createdAt: -1 })
+    .skip(skip)
+    .limit(limitNum)
+    .lean();
+
+  return {
+    payments,
+    total,
+    page: pageNum,
+    limit: limitNum,
+    totalPages: Math.ceil(total / limitNum) || 0,
+    totalPaidAmount
+  };
+};
+
 const createPayment = async (data) => {
   const payment = new PgPayment(data);
   return payment.save();
@@ -719,6 +753,7 @@ export const pgRepository = {
   // Payment
   findPaymentById,
   findPaymentsByCheckIn,
+  findDetailedPaymentsByCheckIn,
   createPayment,
   // Expense
   findExpenseById,
