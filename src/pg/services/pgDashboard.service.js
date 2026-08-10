@@ -494,6 +494,7 @@ const fetchDashboardPgBills = async (user, userType, query, type) => {
     .populate("pgBuilding", "_id name buildingAddress buildingCity caretaker")
     .populate("pgRoom", "_id roomNumber floorNo roomType sharingCapacity")
     .populate("pgBed", "_id bedCode status")
+    .populate("pgCheckIn", "_id checkInDate expectedCheckOutDate rentAmount securityDepositPaid")
     .lean();
 
   let filteredBills = [];
@@ -639,7 +640,14 @@ const fetchDashboardPgBills = async (user, userType, query, type) => {
         fullName: safe(b.tenant?.fullName),
         phone: safe(b.tenant?.phone),
         profilePhoto: b.tenant?.profilePhoto
-      }
+      },
+      checkIn: b.pgCheckIn ? {
+        id: b.pgCheckIn._id,
+        checkInDate: b.pgCheckIn.checkInDate,
+        expectedCheckOutDate: b.pgCheckIn.expectedCheckOutDate,
+        rentAmount: b.pgCheckIn.rentAmount,
+        securityDepositPaid: b.pgCheckIn.securityDepositPaid
+      } : null
     });
   });
 
