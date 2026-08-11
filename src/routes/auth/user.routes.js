@@ -174,6 +174,9 @@ router.get('/manager/assignment/:assignmentId/pending-update', assignmentControl
 router.get('/tenant/assignment/:assignmentId/pending-update', assignmentController.getPendingUpdate);  // Tenant: view pending update details
 router.post('/tenant/assignment/:assignmentId/respond-update', assignmentController.tenantRespondToUpdate);  // Tenant: accept/reject update
 
+// 📜 Assignment Conditions History
+router.get('/assignment/:assignmentId/conditions-history', assignmentController.getAssignmentConditionsHistory);
+
 // 🆕 Assignment Requests Lists (For Dashboard/Approval Views)
 router.get('/tenant/assignment-requests', assignmentController.getTenantPendingRequests); // View all pending for tenant
 router.get('/owner/assignment-requests', assignmentController.getOwnerManagerAssignmentRequests); // View all pending for owner

@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { asyncHandler } from "../../utils/asyncHandler.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import Assignment from "../../models/Assignment.model.js";
@@ -1741,6 +1742,145 @@ const getEligibleTenantsForAssignment = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 📜 Get Assignment Conditions History (Current, Upcoming, and All Previous Conditions)
+ */
+const getAssignmentConditionsHistory = asyncHandler(async (req, res) => {
+  try {
+    const { assignmentId } = req.params;
+
+    if (!assignmentId || !mongoose.Types.ObjectId.isValid(assignmentId)) {
+      return res.status(400).json(ApiResponse.error("Valid Assignment ID is required"));
+    }
+
+    const tz = "Asia/Kolkata";
+    const toIST = (date) => (date ? moment(date).tz(tz).toISOString(true) : null);
+
+    const assignment = await Assignment.findById(assignmentId)
+      .populate("tenant", "fullName phone email rehotraID profilePhoto")
+      .populate("flat", "flatNumber floorLabel floorNumber")
+      .populate("building", "buildingName buildingAddress buildingCity buildingState")
+      .populate("owner", "fullName phone email")
+      .populate("manager", "fullName phone email")
+      .populate("conditionHistory.changedBy", "fullName role phone email")
+      .populate("pendingUpdates.proposedBy", "fullName role phone email")
+      .lean();
+
+    if (!assignment) {
+      return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    // 1️⃣ Current Live Conditions
+    const currentConditions = {
+      rentAmount: assignment.rentAmount,
+      leaseStart: toIST(assignment.leaseStart),
+      leaseEnd: toIST(assignment.leaseEnd),
+      status: assignment.status,
+      tenantType: assignment.tenantType || "Primary",
+      conditions: assignment.conditions ? {
+        ...assignment.conditions,
+        moveInDate: toIST(assignment.conditions.moveInDate),
+        moveOutDate: toIST(assignment.conditions.moveOutDate),
+        rentStartDate: toIST(assignment.conditions.rentStartDate),
+        securityDepositDate: toIST(assignment.conditions.securityDepositDate),
+        lastIncreaseDate: toIST(assignment.conditions.lastIncreaseDate),
+      } : null,
+      parking: assignment.parking || null,
+      stayInfo: {
+        totalMembers: assignment.totalMembers || 1,
+        petsAllowed: assignment.petsAllowed || false,
+        foodPreference: assignment.foodPreference || "No Preference"
+      },
+      securityDeposit: assignment.securityDeposit || null
+    };
+
+    // 2️⃣ Upcoming / Proposed Conditions (if pending or approved waiting for effective date)
+    let upcomingProposedConditions = null;
+    if (assignment.pendingUpdates && assignment.pendingUpdates.type) {
+      const pending = assignment.pendingUpdates;
+      upcomingProposedConditions = {
+        type: pending.type,
+        status: pending.status,
+        step: pending.step,
+        effectiveDate: toIST(pending.effectiveDate),
+        proposedLeaseEnd: toIST(pending.proposedLeaseEnd),
+        proposedRentAmount: pending.proposedRentAmount,
+        proposedConditions: pending.proposedConditions ? {
+          ...pending.proposedConditions,
+          moveInDate: toIST(pending.proposedConditions.moveInDate),
+          moveOutDate: toIST(pending.proposedConditions.moveOutDate),
+          rentStartDate: toIST(pending.proposedConditions.rentStartDate),
+          securityDepositDate: toIST(pending.proposedConditions.securityDepositDate),
+        } : null,
+        proposedParking: pending.proposedParking || null,
+        proposedStayInfo: pending.proposedStayInfo || null,
+        proposedBy: pending.proposedBy ? {
+          userId: pending.proposedBy._id,
+          fullName: pending.proposedBy.fullName,
+          role: pending.proposedByRole
+        } : null,
+        proposedAt: toIST(pending.proposedAt),
+        respondedAt: toIST(pending.respondedAt)
+      };
+    }
+
+    // 3️⃣ All Previous Conditions History (sorted descending by createdAt / effectiveDate)
+    const previousConditions = (assignment.conditionHistory || [])
+      .map((historyItem) => ({
+        historyId: historyItem._id,
+        effectiveDate: toIST(historyItem.effectiveDate),
+        createdAt: toIST(historyItem.createdAt),
+        changedByRole: historyItem.changedByRole || null,
+        changedBy: historyItem.changedBy ? {
+          userId: historyItem.changedBy._id,
+          fullName: historyItem.changedBy.fullName,
+          phone: historyItem.changedBy.phone
+        } : null,
+        previousSnapshot: historyItem.previousSnapshot || null,
+        newSnapshot: historyItem.newSnapshot || null
+      }))
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          assignmentId: assignment._id,
+          tenantInfo: assignment.tenant ? {
+            tenantId: assignment.tenant._id,
+            fullName: assignment.tenant.fullName,
+            phone: assignment.tenant.phone,
+            email: assignment.tenant.email,
+            rehotraID: assignment.tenant.rehotraID
+          } : null,
+          flatInfo: assignment.flat ? {
+            flatId: assignment.flat._id,
+            flatNumber: assignment.flat.flatNumber,
+            floorLabel: assignment.flat.floorLabel
+          } : null,
+          buildingInfo: assignment.building ? {
+            buildingId: assignment.building._id,
+            buildingName: assignment.building.buildingName
+          } : null,
+          summary: {
+            totalPreviousConditionChanges: previousConditions.length,
+            hasPendingProposal: Boolean(upcomingProposedConditions)
+          },
+          currentConditions,
+          upcomingProposedConditions,
+          previousConditions
+        },
+        "Assignment conditions history retrieved successfully"
+      )
+    );
+
+  } catch (error) {
+    console.error("❌ getAssignmentConditionsHistory error:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch assignment conditions history", error.message));
+  }
+});
+
 export const assignmentController = {
   getMyAssignments,
   getAssignmentById,
@@ -1759,5 +1899,6 @@ export const assignmentController = {
   getOwnerManagerAssignmentRequests,
   uploadAgreement,
   getEligibleTenantsForAssignment,
+  getAssignmentConditionsHistory,
 };
 
