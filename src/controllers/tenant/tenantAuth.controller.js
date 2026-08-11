@@ -1789,6 +1789,480 @@ const getTenantCurrentFlat = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * 🏠 Fetch all current and previous assigned flats (Rent, Lease) and PG beds list for a tenant
+ */
+const getTenantAssignedProperties = asyncHandler(async (req, res) => {
+  try {
+    const targetTenantId = req.params.tenantId || req.user?._id;
+
+    if (!targetTenantId || !mongoose.Types.ObjectId.isValid(targetTenantId)) {
+      return res.status(400).json(ApiResponse.error("Valid Tenant ID is required"));
+    }
+
+    const tz = "Asia/Kolkata";
+    const toIST = (date) => (date ? moment(date).tz(tz).toISOString(true) : null);
+
+    const Assignment = mongoose.model("Assignment");
+    const LeaseAgreement = mongoose.model("LeaseAgreement");
+    const PgCheckIn = mongoose.model("PgCheckIn");
+
+    // Fetch Rent assignments
+    const rentAssignments = await Assignment.find({ tenant: targetTenantId })
+      .populate("flat", "flatNumber floorLabel floorNumber flatType areaInSqFt rent securityDeposit")
+      .populate("building", "buildingName buildingAddress buildingCity buildingState buildingPinCode")
+      .populate("owner", "_id fullName phone email")
+      .populate("manager", "_id fullName phone email")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Fetch Lease agreements
+    const leaseAgreements = await LeaseAgreement.find({ tenant: targetTenantId })
+      .populate("flat", "flatNumber floorLabel floorNumber flatType areaInSqFt rent securityDeposit")
+      .populate("building", "buildingName buildingAddress buildingCity buildingState buildingPinCode")
+      .populate("owner", "_id fullName phone email")
+      .populate("manager", "_id fullName phone email")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Fetch PG Check-Ins
+    const pgCheckIns = await PgCheckIn.find({ tenant: targetTenantId })
+      .populate("pgRoom", "roomNumber floorNo roomType bathroomType sharingCapacity baseRentPerBed")
+      .populate("pgBed", "bedCode status")
+      .populate("pgBuilding", "name description buildingAddress buildingCity buildingState buildingPinCode caretaker")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const formattedRent = rentAssignments.map(a => {
+      const isCurrent = ["Active", "Upcoming", "Pending Acceptance"].includes(a.status);
+      const rawStart = a.conditions?.moveInDate || a.leaseStart || a.createdAt;
+      const rawEnd = a.conditions?.moveOutDate || a.leaseEnd || a.updatedAt;
+
+      return {
+        id: a._id,
+        systemType: "Rent",
+        status: a.status,
+        isCurrent,
+        startDate: toIST(rawStart),
+        endDate: isCurrent ? "Present" : toIST(rawEnd),
+        flat: a.flat ? {
+          flatId: a.flat._id,
+          flatNumber: a.flat.flatNumber
+        } : null,
+        building: a.building ? {
+          buildingId: a.building._id,
+          buildingName: a.building.buildingName
+        } : null,
+        owner: a.owner ? {
+          ownerId: a.owner._id,
+          fullName: a.owner.fullName
+        } : null,
+        manager: a.manager ? {
+          managerId: a.manager._id,
+          fullName: a.manager.fullName
+        } : null
+      };
+    });
+
+    const formattedLease = leaseAgreements.map(l => {
+      const isCurrent = ["Active", "Pending Acceptance"].includes(l.status);
+      const rawStart = l.leaseStartDate || l.createdAt;
+      const rawEnd = l.leaseEndDate || l.updatedAt;
+
+      return {
+        id: l._id,
+        systemType: "Lease",
+        status: l.status,
+        isCurrent,
+        startDate: toIST(rawStart),
+        endDate: isCurrent ? "Present" : toIST(rawEnd),
+        flat: l.flat ? {
+          flatId: l.flat._id,
+          flatNumber: l.flat.flatNumber
+        } : null,
+        building: l.building ? {
+          buildingId: l.building._id,
+          buildingName: l.building.buildingName
+        } : null,
+        owner: l.owner ? {
+          ownerId: l.owner._id,
+          fullName: l.owner.fullName
+        } : null,
+        manager: l.manager ? {
+          managerId: l.manager._id,
+          fullName: l.manager.fullName
+        } : null
+      };
+    });
+
+    const formattedPg = pgCheckIns.map(p => {
+      const isCurrent = p.status === "Active";
+      const rawStart = p.checkInDate || p.createdAt;
+      const rawEnd = p.expectedCheckOutDate || p.updatedAt;
+
+      return {
+        id: p._id,
+        systemType: "PG",
+        status: p.status,
+        isCurrent,
+        startDate: toIST(rawStart),
+        endDate: isCurrent ? "Present" : toIST(rawEnd),
+        building: p.pgBuilding ? {
+          buildingId: p.pgBuilding._id,
+          buildingName: p.pgBuilding.name
+        } : null,
+        room: p.pgRoom ? {
+          roomId: p.pgRoom._id,
+          roomNumber: p.pgRoom.roomNumber
+        } : null,
+        bed: p.pgBed ? {
+          bedId: p.pgBed._id,
+          bedCode: p.pgBed.bedCode
+        } : null
+      };
+    });
+
+    const allAssigned = [...formattedRent, ...formattedLease, ...formattedPg];
+    const currentAssigned = allAssigned.filter(item => item.isCurrent);
+    const previousAssigned = allAssigned.filter(item => !item.isCurrent);
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          tenantId: targetTenantId,
+          summary: {
+            totalCount: allAssigned.length,
+            currentCount: currentAssigned.length,
+            previousCount: previousAssigned.length
+          },
+          currentAssigned,
+          previousAssigned
+        },
+        "Assigned properties (Rent, Lease, PG) fetched successfully"
+      )
+    );
+  } catch (error) {
+    console.error("❌ getTenantAssignedProperties error:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch assigned properties", error.message));
+  }
+});
+
+/**
+ * 💰 Fetch Payment History for a Specific Assigned Flat / Bed / Lease by targetId
+ */
+const getTenantPaymentHistoryByTargetId = asyncHandler(async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { year: yearQuery, month: monthQuery } = req.query;
+
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res
+        .status(400)
+        .json(ApiResponse.error("Valid target ID (Assignment ID, PG Check-In ID, or Lease Agreement ID) is required"));
+    }
+
+    const tz = "Asia/Kolkata";
+    const toIST = (date) => (date ? moment(date).tz(tz).toISOString(true) : null);
+
+    // 1️⃣ Check Assignment (Rent System)
+    const Assignment = mongoose.model("Assignment");
+    const assignment = await Assignment.findById(id)
+      .populate("tenant", "fullName profilePhoto rehotraID phone email")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    if (assignment) {
+      const Rent = mongoose.model("Rent");
+      const Payment = mongoose.model("Payment");
+      const SecurityDepositPayment = mongoose.model("SecurityDepositPayment");
+
+      const rentRecords = await Rent.find({ assignment: id }).select("_id").lean();
+      const rentIds = rentRecords.map(r => r._id);
+
+      const [rentPayments, depositPayments] = await Promise.all([
+        Payment.find({
+          $or: [{ assignment: id }, { rent: { $in: rentIds } }]
+        }).lean(),
+        SecurityDepositPayment.find({ assignment: id }).lean()
+      ]);
+
+      const allPayments = [
+        ...rentPayments.map(p => ({
+          paymentId: p._id,
+          paymentType: "Rent Payment",
+          amount: p.amount || 0,
+          paymentDate: p.paymentDate || p.createdAt,
+          paymentMethod: p.paymentMethod || null,
+          transactionId: p.transactionId || null,
+          receiptNumber: p.receiptNumber || null,
+          remarks: p.remarks || null,
+          receivedBy: p.receivedBy || "Owner"
+        })),
+        ...depositPayments.map(p => ({
+          paymentId: p._id,
+          paymentType: "Security Deposit",
+          amount: p.amount || 0,
+          paymentDate: p.paymentDate || p.createdAt,
+          paymentMethod: p.paymentMethod || null,
+          transactionId: p.transactionId || null,
+          receiptNumber: p.receiptNumber || null,
+          remarks: p.remarks || null,
+          receivedBy: p.receivedBy || "Owner"
+        }))
+      ];
+
+      return processAndSendTenantPaymentHistory(res, {
+        systemType: "Rent",
+        targetId: id,
+        tenant: assignment.tenant,
+        flat: assignment.flat,
+        building: assignment.building,
+        allPayments,
+        yearQuery,
+        monthQuery,
+        toIST
+      });
+    }
+
+    // 2️⃣ Check LeaseAgreement (Lease System)
+    const LeaseAgreement = mongoose.model("LeaseAgreement");
+    const lease = await LeaseAgreement.findById(id)
+      .populate("tenant", "fullName profilePhoto rehotraID phone email")
+      .populate("flat", "flatNumber floorLabel")
+      .populate("building", "buildingName")
+      .lean();
+
+    if (lease) {
+      const LeaseAmountPayment = mongoose.model("LeaseAmountPayment");
+      const LeaseExpensePayment = mongoose.model("LeaseExpensePayment");
+      const LeaseMaintenancePaymentRecord = mongoose.model("LeaseMaintenancePaymentRecord");
+
+      const [leaseAmountPayments, leaseExpensePayments, leaseMaintPayments] = await Promise.all([
+        LeaseAmountPayment.find({ leaseAgreement: id }).lean(),
+        LeaseExpensePayment.find({ leaseAgreement: id }).lean(),
+        LeaseMaintenancePaymentRecord.find({ leaseAgreement: id }).lean()
+      ]);
+
+      const allPayments = [
+        ...leaseAmountPayments.map(p => ({
+          paymentId: p._id,
+          paymentType: "Lease Amount",
+          amount: p.amount || 0,
+          paymentDate: p.paymentDate || p.createdAt,
+          paymentMethod: p.paymentMethod || null,
+          transactionId: p.transactionId || null,
+          receiptNumber: p.receiptNumber || null,
+          remarks: p.remarks || null,
+          receivedBy: p.receivedBy || "Owner"
+        })),
+        ...leaseExpensePayments.map(p => ({
+          paymentId: p._id,
+          paymentType: "Lease Expense",
+          amount: p.amount || 0,
+          paymentDate: p.paymentDate || p.createdAt,
+          paymentMethod: p.paymentMode || p.paymentMethod || null,
+          transactionId: p.transactionId || null,
+          receiptNumber: p.receiptNumber || null,
+          remarks: p.paymentNote || p.remarks || null,
+          receivedBy: p.receivedBy || "Owner"
+        })),
+        ...leaseMaintPayments.map(p => ({
+          paymentId: p._id,
+          paymentType: "Lease Maintenance",
+          amount: p.amount || 0,
+          paymentDate: p.paymentDate || p.createdAt,
+          paymentMethod: p.paymentMethod || null,
+          transactionId: p.transactionId || null,
+          receiptNumber: p.receiptNumber || null,
+          remarks: p.remarks || null,
+          receivedBy: p.receivedBy || "Owner"
+        }))
+      ];
+
+      return processAndSendTenantPaymentHistory(res, {
+        systemType: "Lease",
+        targetId: id,
+        tenant: lease.tenant,
+        flat: lease.flat,
+        building: lease.building,
+        allPayments,
+        yearQuery,
+        monthQuery,
+        toIST
+      });
+    }
+
+    // 3️⃣ Check PgCheckIn (PG System)
+    const PgCheckIn = mongoose.model("PgCheckIn");
+    const checkIn = await PgCheckIn.findById(id)
+      .populate("tenant", "fullName profilePhoto rehotraID phone email")
+      .populate("pgRoom", "roomNumber")
+      .populate("pgBuilding", "name")
+      .lean();
+
+    if (checkIn) {
+      const PgPayment = mongoose.model("PgPayment");
+      const pgPayments = await PgPayment.find({ pgCheckIn: id }).lean();
+
+      const allPayments = pgPayments.map(p => ({
+        paymentId: p._id,
+        paymentType: p.paymentType || "PG Payment",
+        amount: p.amount || 0,
+        paymentDate: p.paymentDate || p.createdAt,
+        paymentMethod: p.paymentMode || p.paymentMethod || null,
+        transactionId: p.transactionId || null,
+        receiptNumber: p.receiptNumber || null,
+        remarks: p.remarks || null,
+        receivedBy: p.receivedBy || "Owner"
+      }));
+
+      return processAndSendTenantPaymentHistory(res, {
+        systemType: "PG",
+        targetId: id,
+        tenant: checkIn.tenant,
+        flat: checkIn.pgRoom ? { _id: checkIn.pgRoom._id, flatNumber: checkIn.pgRoom.roomNumber } : null,
+        building: checkIn.pgBuilding ? { _id: checkIn.pgBuilding._id, buildingName: checkIn.pgBuilding.name } : null,
+        allPayments,
+        yearQuery,
+        monthQuery,
+        toIST
+      });
+    }
+
+    return res.status(404).json(ApiResponse.error("Record not found for given ID"));
+
+  } catch (error) {
+    console.error("❌ getTenantPaymentHistoryByTargetId error:", error);
+    return res
+      .status(500)
+      .json(ApiResponse.error("Failed to fetch payment history", error.message));
+  }
+});
+
+const processAndSendTenantPaymentHistory = (res, { systemType, targetId, tenant, flat, building, allPayments, yearQuery, monthQuery, toIST }) => {
+  const tz = "Asia/Kolkata";
+
+  // Sort payments descending by payment date
+  allPayments.sort((a, b) => new Date(b.paymentDate) - new Date(a.paymentDate));
+
+  // Map each payment with year, month and formatted IST date
+  const processedPayments = allPayments.map(p => {
+    const m = moment(p.paymentDate).tz(tz);
+    return {
+      ...p,
+      year: m.year(),
+      month: m.format("MMMM"),
+      monthNumber: m.month() + 1,
+      paymentDate: toIST(p.paymentDate)
+    };
+  });
+
+  // Apply optional filtering if query params provided
+  let filteredPayments = processedPayments;
+
+  if (yearQuery && yearQuery !== "All") {
+    const numericYear = parseInt(yearQuery, 10);
+    if (!isNaN(numericYear)) {
+      filteredPayments = filteredPayments.filter(p => p.year === numericYear);
+    }
+  }
+
+  if (monthQuery && monthQuery !== "All") {
+    const queryStr = String(monthQuery).trim().toLowerCase();
+    const queryNum = parseInt(queryStr, 10);
+
+    const monthShorts = [
+      "jan", "feb", "mar", "apr", "may", "jun",
+      "jul", "aug", "sep", "oct", "nov", "dec"
+    ];
+
+    filteredPayments = filteredPayments.filter(p => {
+      // 1. Check numeric match (e.g. 8 or "08")
+      if (!isNaN(queryNum) && queryNum >= 1 && queryNum <= 12) {
+        if (p.monthNumber === queryNum) return true;
+      }
+
+      // 2. Check full name match ("august")
+      if (p.month.toLowerCase() === queryStr) return true;
+
+      // 3. Check short name match ("aug")
+      const pShort = monthShorts[p.monthNumber - 1];
+      if (pShort === queryStr) return true;
+
+      return false;
+    });
+  }
+
+  // Group filtered payments by Year and Month
+  const groupedMap = {};
+  filteredPayments.forEach(p => {
+    const key = `${p.year}_${p.month}`;
+    if (!groupedMap[key]) {
+      groupedMap[key] = {
+        year: p.year,
+        month: p.month,
+        monthNumber: p.monthNumber,
+        totalPaidInMonth: 0,
+        payments: []
+      };
+    }
+    groupedMap[key].totalPaidInMonth += p.amount;
+    groupedMap[key].payments.push({
+      paymentId: p.paymentId,
+      paymentType: p.paymentType,
+      amount: p.amount,
+      paymentDate: p.paymentDate,
+      paymentMethod: p.paymentMethod,
+      transactionId: p.transactionId,
+      receiptNumber: p.receiptNumber,
+      remarks: p.remarks,
+      receivedBy: p.receivedBy
+    });
+  });
+
+  const groupedPayments = Object.values(groupedMap).sort((a, b) => {
+    if (b.year !== a.year) return b.year - a.year;
+    return b.monthNumber - a.monthNumber;
+  });
+
+  const totalAmountPaid = filteredPayments.reduce((sum, p) => sum + p.amount, 0);
+
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        systemType,
+        targetId,
+        tenantInfo: tenant ? {
+          tenantId: tenant._id,
+          fullName: tenant.fullName,
+          rehotraID: tenant.rehotraID || null,
+          phone: tenant.phone || null,
+          email: tenant.email || null,
+          profilePhoto: tenant.profilePhoto || null
+        } : null,
+        flatInfo: flat ? {
+          flatId: flat._id || null,
+          flatNumber: flat.flatNumber || null,
+          floorLabel: flat.floorLabel || null
+        } : null,
+        buildingInfo: building ? {
+          buildingId: building._id || null,
+          buildingName: building.buildingName || building.name || null
+        } : null,
+        summary: {
+          totalPaymentsCount: filteredPayments.length,
+          totalAmountPaid
+        },
+        groupedPayments
+      },
+      "Payment history retrieved successfully."
+    )
+  );
+};
+
 
 
 export const tenantAuthController = {
@@ -1799,5 +2273,6 @@ export const tenantAuthController = {
   tenantDeleteProfile,
   sendMessageToOwnerAndManager,
   getTenantCurrentFlat,
-
+  getTenantAssignedProperties,
+  getTenantPaymentHistoryByTargetId,
 };

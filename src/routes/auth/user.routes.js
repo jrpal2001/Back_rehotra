@@ -184,6 +184,9 @@ router.get('/owner/assignment/:assignmentId/eligible-tenants', assignmentControl
 router.get('/manager/assignment/:assignmentId/eligible-tenants', assignmentController.getEligibleTenantsForAssignment);
 
 router.get("/tenant/flat/current", tenantAuthController.getTenantCurrentFlat);
+router.get("/tenant/assigned-properties", tenantAuthController.getTenantAssignedProperties);
+router.get("/tenant/assigned-properties/:tenantId", tenantAuthController.getTenantAssignedProperties);
+router.get("/tenant/payment-history/:id", tenantAuthController.getTenantPaymentHistoryByTargetId);
 router.post("/tenant/message/send", tenantAuthController.sendMessageToOwnerAndManager);
 router.get("/tenant/:id", commonController.getTenantById);
 
