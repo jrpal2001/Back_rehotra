@@ -3165,31 +3165,54 @@ const editOwnerManager = asyncHandler(async (req, res) => {
       }
     }
 
-    // 6️⃣ Handle file uploads from S3 middleware
-    if (req.body.profilePhoto) {
-      updateData.profilePhoto = req.body.profilePhoto;
-      if (manager.profilePhoto) await deleteObjectByUrl(manager.profilePhoto);
-    }
-    if (req.body.idProof) {
-      updateData.idProof = req.body.idProof;
-      if (manager.idProof) await deleteObjectByUrl(manager.idProof);
-    }
-    if (req.body.addressProof) {
-      updateData.addressProof = req.body.addressProof;
-      if (manager.addressProof) await deleteObjectByUrl(manager.addressProof);
-    }
-    if (req.body.panCard) {
-      updateData.panCard = req.body.panCard;
-      if (manager.panCard) await deleteObjectByUrl(manager.panCard);
-    }
-    // Handle signature for bank details cleanly without Mongo path conflicts
-    if (req.body.signature) {
-      if (updateData.bankDetails) {
-        updateData.bankDetails.signature = req.body.signature;
-      } else {
-        updateData["bankDetails.signature"] = req.body.signature;
+    // 6️⃣ Handle file uploads from S3 middleware (req.s3Uploads) and req.body
+    const getS3Url = (fileField) => {
+      if (!fileField) return null;
+      if (typeof fileField === "string") return fileField;
+      if (Array.isArray(fileField)) return fileField[0]?.url || null;
+      if (fileField.url) return fileField.url;
+      return null;
+    };
+
+    const profilePhotoUrl = getS3Url(req.s3Uploads?.profilePhoto) || getS3Url(req.body?.profilePhoto);
+    const idProofUrl = getS3Url(req.s3Uploads?.idProof) || getS3Url(req.body?.idProof);
+    const addressProofUrl = getS3Url(req.s3Uploads?.addressProof) || getS3Url(req.body?.addressProof);
+    const panCardUrl = getS3Url(req.s3Uploads?.panCard) || getS3Url(req.body?.panCard);
+    const signatureUrl = getS3Url(req.s3Uploads?.signature) || getS3Url(req.s3Uploads?.bankDetails?.signature) || getS3Url(req.body?.signature);
+
+    if (profilePhotoUrl) {
+      updateData.profilePhoto = profilePhotoUrl;
+      if (manager.profilePhoto && manager.profilePhoto !== profilePhotoUrl) {
+        await deleteObjectByUrl(manager.profilePhoto);
       }
-      if (manager.bankDetails?.signature) await deleteObjectByUrl(manager.bankDetails.signature);
+    }
+    if (idProofUrl) {
+      updateData.idProof = idProofUrl;
+      if (manager.idProof && manager.idProof !== idProofUrl) {
+        await deleteObjectByUrl(manager.idProof);
+      }
+    }
+    if (addressProofUrl) {
+      updateData.addressProof = addressProofUrl;
+      if (manager.addressProof && manager.addressProof !== addressProofUrl) {
+        await deleteObjectByUrl(manager.addressProof);
+      }
+    }
+    if (panCardUrl) {
+      updateData.panCard = panCardUrl;
+      if (manager.panCard && manager.panCard !== panCardUrl) {
+        await deleteObjectByUrl(manager.panCard);
+      }
+    }
+    if (signatureUrl) {
+      if (updateData.bankDetails) {
+        updateData.bankDetails.signature = signatureUrl;
+      } else {
+        updateData["bankDetails.signature"] = signatureUrl;
+      }
+      if (manager.bankDetails?.signature && manager.bankDetails.signature !== signatureUrl) {
+        await deleteObjectByUrl(manager.bankDetails.signature);
+      }
     }
 
     if (Object.keys(updateData).length === 0) {
