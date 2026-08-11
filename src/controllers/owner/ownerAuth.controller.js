@@ -3095,47 +3095,77 @@ const editOwnerManager = asyncHandler(async (req, res) => {
       return res.status(404).json(ApiResponse.error("Manager not found or not linked to you"));
     }
 
-    // Allowed fields to update (everything EXCEPT rehotraID)
-    const allowedTextFields = [
-      "fullName", "phone", "email", "education", "occupation",
-      "address", "city", "state", "pincode", "isActive",
-      "religion", "gender", "dateOfBirth"
-    ];
-
     const updateData = {};
 
-    // 1️⃣ Handle text fields from body
+    // 1️⃣ Handle phone and email duplicate checks if updating
+    if (updates.phone && updates.phone !== manager.phone) {
+      const existingPhone = await User.findOne({ phone: updates.phone, _id: { $ne: managerId } });
+      if (existingPhone) {
+        return res.status(400).json(ApiResponse.error("Phone number is already registered with another user"));
+      }
+      updateData.phone = updates.phone;
+    }
+
+    if (updates.email && updates.email !== manager.email) {
+      const existingEmail = await User.findOne({ email: updates.email, _id: { $ne: managerId } });
+      if (existingEmail) {
+        return res.status(400).json(ApiResponse.error("Email address is already registered with another user"));
+      }
+      updateData.email = updates.email;
+    }
+
+    // 2️⃣ Handle Date of Birth (supports both `dateOfBirth` and `dob`)
+    const dobInput = updates.dateOfBirth !== undefined ? updates.dateOfBirth : updates.dob;
+    if (dobInput !== undefined && dobInput !== "") {
+      updateData.dateOfBirth = dobInput;
+    }
+
+    // 3️⃣ Handle text & status fields
+    const allowedTextFields = [
+      "fullName", "education", "occupation",
+      "address", "city", "state", "pincode",
+      "religion", "gender"
+    ];
+
     for (const field of allowedTextFields) {
       if (updates[field] !== undefined && updates[field] !== "") {
         updateData[field] = updates[field];
       }
     }
 
-    // 2️⃣ Handle responsibilities object
+    if (updates.isActive !== undefined) {
+      updateData.isActive = updates.isActive === true || updates.isActive === "true";
+    }
+
+    // 4️⃣ Handle responsibilities object
     if (updates.responsibilities) {
       try {
         const responsibilities = typeof updates.responsibilities === "string"
           ? JSON.parse(updates.responsibilities)
           : updates.responsibilities;
-        updateData.responsibilities = responsibilities;
+        if (typeof responsibilities === "object" && responsibilities !== null) {
+          updateData.responsibilities = responsibilities;
+        }
       } catch (e) {
         console.error("Failed to parse responsibilities:", e);
       }
     }
 
-    // 3️⃣ Handle bankDetails object
+    // 5️⃣ Handle bankDetails object
     if (updates.bankDetails) {
       try {
         const bankDetails = typeof updates.bankDetails === "string"
           ? JSON.parse(updates.bankDetails)
           : updates.bankDetails;
-        updateData.bankDetails = bankDetails;
+        if (typeof bankDetails === "object" && bankDetails !== null) {
+          updateData.bankDetails = bankDetails;
+        }
       } catch (e) {
         console.error("Failed to parse bankDetails:", e);
       }
     }
 
-    // 4️⃣ Handle file uploads from S3 middleware
+    // 6️⃣ Handle file uploads from S3 middleware
     if (req.body.profilePhoto) {
       updateData.profilePhoto = req.body.profilePhoto;
       if (manager.profilePhoto) await deleteObjectByUrl(manager.profilePhoto);
@@ -3152,9 +3182,13 @@ const editOwnerManager = asyncHandler(async (req, res) => {
       updateData.panCard = req.body.panCard;
       if (manager.panCard) await deleteObjectByUrl(manager.panCard);
     }
-    // Handle signature for bank details
+    // Handle signature for bank details cleanly without Mongo path conflicts
     if (req.body.signature) {
-      updateData["bankDetails.signature"] = req.body.signature;
+      if (updateData.bankDetails) {
+        updateData.bankDetails.signature = req.body.signature;
+      } else {
+        updateData["bankDetails.signature"] = req.body.signature;
+      }
       if (manager.bankDetails?.signature) await deleteObjectByUrl(manager.bankDetails.signature);
     }
 
@@ -3168,7 +3202,7 @@ const editOwnerManager = asyncHandler(async (req, res) => {
       managerId,
       { $set: updateData },
       { new: true, runValidators: true }
-    ).select("_id fullName phone email rehotraID isActive responsibilities profilePhoto idProof addressProof panCard bankDetails");
+    ).select("_id fullName phone email rehotraID isActive responsibilities profilePhoto idProof addressProof panCard bankDetails dateOfBirth gender religion address city state pincode education occupation");
 
     if (!updatedManager) {
       return res.status(404).json(ApiResponse.error("Manager update failed - not found"));
