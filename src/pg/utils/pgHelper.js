@@ -8,7 +8,7 @@ import moment from "moment-timezone";
  * @param {Date|string} targetDate - The base date for the month we are generating billing for
  * @returns {object} - { rentStartDate, rentEndDate, dueDate, month, year }
  */
-export const calculateRentPeriod = (checkInDate, targetDate = new Date()) => {
+export const calculateRentPeriod = (checkInDate, targetDate = new Date(), rentDueDay = null) => {
   const tz = "Asia/Kolkata";
   const checkIn = moment(checkInDate).tz(tz);
   const target = moment(targetDate).tz(tz);
@@ -30,8 +30,16 @@ export const calculateRentPeriod = (checkInDate, targetDate = new Date()) => {
   // End date is start date + 1 month - 1 day (end of day)
   const rentEnd = moment(rentStart).tz(tz).add(1, "month").subtract(1, "day").endOf("day");
 
-  // Due date is equal to the start of the billing period
-  const dueDate = moment(rentStart).tz(tz).startOf("day");
+  // Determine due date: use rentDueDay if provided, else default to checkInDay
+  const dueDayToUse = (rentDueDay !== null && rentDueDay !== undefined && rentDueDay > 0)
+    ? rentDueDay
+    : checkInDay;
+
+  let dueDate = moment(rentStart).tz(tz).date(dueDayToUse);
+  if (dueDayToUse > daysInTargetMonth) {
+    dueDate = moment(rentStart).tz(tz).date(daysInTargetMonth);
+  }
+  dueDate.startOf("day");
 
   return {
     rentStartDate: rentStart.toDate(),

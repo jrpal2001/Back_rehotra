@@ -99,7 +99,7 @@ const confirmCheckIn = async (bookingId, checkoutDate = null) => {
   });
 
   // 7️⃣ Generate initial Paid PgBill for first cycle
-  const period = calculateRentPeriod(checkInDate, checkInDate);
+  const period = calculateRentPeriod(checkInDate, checkInDate, checkIn.rentDueDay);
   const initialBill = await pgRepository.createBill({
     pgCheckIn: checkIn._id,
     tenant: booking.tenant._id,
@@ -135,7 +135,7 @@ const confirmCheckIn = async (bookingId, checkoutDate = null) => {
   let nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
 
   while (nextCycleStart.isSameOrBefore(today)) {
-    const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate());
+    const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate(), checkIn.rentDueDay);
 
     const nextBill = await pgRepository.createBill({
       pgCheckIn: checkIn._id,
@@ -707,7 +707,7 @@ const directAssignBed = async (assignmentData) => {
   const building = await pgRepository.findBuildingById(bed.pgBuilding._id);
 
   // 6️⃣ Generate initial Pending PgBill for first cycle (no automatic payment logging)
-  const period = calculateRentPeriod(checkInDate, checkInDate);
+  const period = calculateRentPeriod(checkInDate, checkInDate, checkIn.rentDueDay);
   const initialBill = await pgRepository.createBill({
     pgCheckIn: checkIn._id,
     tenant,
@@ -739,7 +739,7 @@ const directAssignBed = async (assignmentData) => {
   let nextCycleStart = moment(lastBill.rentEndDate).tz(tz).add(1, "second").startOf("day");
 
   while (nextCycleStart.isSameOrBefore(today)) {
-    const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate());
+    const nextPeriod = calculateRentPeriod(checkInDate, nextCycleStart.toDate(), checkIn.rentDueDay);
 
     const nextBill = await pgRepository.createBill({
       pgCheckIn: checkIn._id,
@@ -869,7 +869,7 @@ const updateTenancyConditions = async (checkInId, updateData, user, userType) =>
     const tz = "Asia/Kolkata";
 
     if (bills.length === 0) {
-      const period = calculateRentPeriod(checkIn.checkInDate, checkIn.checkInDate);
+      const period = calculateRentPeriod(checkIn.checkInDate, checkIn.checkInDate, checkIn.rentDueDay);
       nextCycleStart = moment(period.rentEndDate).tz(tz).add(1, "second").startOf("day").toDate();
     } else {
       const latestBill = bills[0]; // Ordered by rentStartDate desc

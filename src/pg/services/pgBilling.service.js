@@ -46,7 +46,7 @@ const generateCycleBills = async () => {
         if (alreadyExists) continue;
 
         // 4️⃣ Compute next cycle dates
-        const period = calculateRentPeriod(checkIn.checkInDate, nextCycleStart.toDate());
+        const period = calculateRentPeriod(checkIn.checkInDate, nextCycleStart.toDate(), checkIn.rentDueDay);
 
         // Apply scheduled updates if due for this next cycle
         if (checkIn.pendingUpdates && checkIn.pendingUpdates.effectiveDate) {
