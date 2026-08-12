@@ -646,7 +646,8 @@ const fetchDashboardPgBills = async (user, userType, query, type) => {
         checkInDate: b.pgCheckIn.checkInDate,
         expectedCheckOutDate: b.pgCheckIn.expectedCheckOutDate,
         rentAmount: b.pgCheckIn.rentAmount,
-        securityDepositPaid: b.pgCheckIn.securityDepositPaid
+        securityDepositPaid: b.pgCheckIn.securityDepositPaid,
+        dueDate: b.dueDate ? moment(b.dueDate).tz("Asia/Kolkata").toISOString(true) : null
       } : null
     });
   });
@@ -749,6 +750,43 @@ const fetchDashboardPgBeds = async (user, userType, query, statusFilter) => {
   const start = (currentPage - 1) * perPage;
   const paginatedBeds = filteredBeds.slice(start, start + perPage);
 
+  // Fetch bill due dates for beds with active check-ins
+  const activeCheckInIds = paginatedBeds
+    .filter(b => b.currentCheckIn && b.currentCheckIn._id)
+    .map(b => b.currentCheckIn._id);
+
+  const billMap = {};
+  if (activeCheckInIds.length > 0) {
+    const today = new Date();
+    const currentBills = await PgBill.find({
+      pgCheckIn: { $in: activeCheckInIds },
+      rentStartDate: { $lte: today },
+      rentEndDate: { $gte: today }
+    }).lean();
+
+    currentBills.forEach(bill => {
+      if (bill.pgCheckIn) {
+        billMap[bill.pgCheckIn.toString()] = bill;
+      }
+    });
+
+    const missingCheckInIds = activeCheckInIds.filter(id => !billMap[id.toString()]);
+    if (missingCheckInIds.length > 0) {
+      const fallbackBills = await PgBill.find({
+        pgCheckIn: { $in: missingCheckInIds }
+      }).sort({ rentStartDate: -1 }).lean();
+
+      fallbackBills.forEach(bill => {
+        if (bill.pgCheckIn) {
+          const key = bill.pgCheckIn.toString();
+          if (!billMap[key]) {
+            billMap[key] = bill;
+          }
+        }
+      });
+    }
+  }
+
   const safe = (val, fallback = "") => (val === null || val === undefined ? fallback : val);
 
   const roomMap = new Map();
@@ -773,6 +811,10 @@ const fetchDashboardPgBeds = async (user, userType, query, statusFilter) => {
       });
     }
 
+    const checkInIdStr = b.currentCheckIn?._id?.toString();
+    const bill = checkInIdStr ? billMap[checkInIdStr] : null;
+    const dueDate = bill && bill.dueDate ? moment(bill.dueDate).tz("Asia/Kolkata").toISOString(true) : null;
+
     roomMap.get(roomId).beds.push({
       bedId: b._id,
       bedCode: safe(b.bedCode),
@@ -788,7 +830,8 @@ const fetchDashboardPgBeds = async (user, userType, query, statusFilter) => {
         checkInDate: b.currentCheckIn.checkInDate,
         expectedCheckOutDate: b.currentCheckIn.expectedCheckOutDate,
         rentAmount: b.currentCheckIn.rentAmount,
-        securityDepositPaid: b.currentCheckIn.securityDepositPaid
+        securityDepositPaid: b.currentCheckIn.securityDepositPaid,
+        dueDate: dueDate
       } : null
     });
   });
