@@ -457,9 +457,11 @@ const getCurrentPgRent = async (checkInId, user, userType) => {
     ]
   });
 
+  const toIST = (date) => (date ? moment(date).tz("Asia/Kolkata").toISOString(true) : null);
+
   const isLeaveApproved = !!leave;
-  const leaveStartDate = leave ? leave.startDate : null;
-  const leaveEndDate = leave ? leave.endDate : null;
+  const leaveStartDate = leave ? toIST(leave.startDate) : null;
+  const leaveEndDate = leave ? toIST(leave.endDate) : null;
 
   // Retrieve expenses list for that month
   const expenses = await PgExpense.find({ pgBill: bill._id });
@@ -474,9 +476,9 @@ const getCurrentPgRent = async (checkInId, user, userType) => {
     pgCheckIn: bill.pgCheckIn,
     month: bill.month,
     year: bill.year,
-    rentStartDate: bill.rentStartDate,
-    rentEndDate: bill.rentEndDate,
-    dueDate: bill.dueDate,
+    rentStartDate: toIST(bill.rentStartDate),
+    rentEndDate: toIST(bill.rentEndDate),
+    dueDate: toIST(bill.dueDate),
     baseRent: bill.baseRent,
     foodCharges: bill.foodCharges,
     electricityCharges: bill.electricityCharges,
@@ -487,8 +489,8 @@ const getCurrentPgRent = async (checkInId, user, userType) => {
     totalPayable: bill.totalPayable,
     totalPaid: bill.totalPaid,
     status: bill.status,
-    createdAt: bill.createdAt,
-    updatedAt: bill.updatedAt,
+    createdAt: toIST(bill.createdAt),
+    updatedAt: toIST(bill.updatedAt),
     __v: bill.__v,
     remainingBalance,
     isLeaveApproved,
