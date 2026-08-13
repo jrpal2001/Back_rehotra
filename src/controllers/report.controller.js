@@ -4108,8 +4108,8 @@ const tenantsrentdetails = asyncHandler(async (req, res) => {
       summary: {
         totalBaseRent,
         totalDiscount,
-        maintenanceCharges: tenant.flat?.maintenanceCharges || 0, // ✅ Service charge
-        totalAmount: totalBaseRent + (tenant.flat?.maintenanceCharges || 0), // ✅ Total (Rent + Maintenance)
+        maintenanceCharges: tenant.conditions?.maintenanceCharges ?? tenant.flat?.maintenanceCharges ?? 0, // ✅ Service charge
+        totalAmount: totalBaseRent + (tenant.conditions?.maintenanceCharges ?? tenant.flat?.maintenanceCharges ?? 0), // ✅ Total (Rent + Maintenance)
         totalExpenses: totalExpensesAmount,
         totalServiceCharges,
         previousBalance: rentRecords.reduce((sum, rent) => sum + (rent.previousBalance || 0), 0),
@@ -5009,8 +5009,8 @@ const tenantReportByAssignment = asyncHandler(async (req, res) => {
       summary: {
         totalBaseRent,
         totalDiscount,
-        maintenanceCharges: assignment.flat?.maintenanceCharges || 0,
-        totalAmount: totalBaseRent + (assignment.flat?.maintenanceCharges || 0),
+        maintenanceCharges: assignment.conditions?.maintenanceCharges ?? assignment.flat?.maintenanceCharges ?? 0,
+        totalAmount: totalBaseRent + (assignment.conditions?.maintenanceCharges ?? assignment.flat?.maintenanceCharges ?? 0),
         totalExpenses: totalExpensesAmount,
         totalServiceCharges,
         previousBalance: rentRecords.reduce((sum, rent) => sum + (rent.previousBalance || 0), 0),

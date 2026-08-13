@@ -53,7 +53,7 @@ const formatAssignmentResponse = (assignment) => {
       amount: data.rentAmount,
       status: data.rentStatus || "Pending",
       dueDay: data.rentDueDay,
-      maintenanceCharges: data.flat?.maintenanceCharges || 0,
+      maintenanceCharges: data.conditions?.maintenanceCharges ?? data.flat?.maintenanceCharges ?? 0,
     },
 
     securityDeposit: {
@@ -302,7 +302,7 @@ const acceptAssignment = asyncHandler(async (req, res) => {
     const conditions = assignment.conditions || {};
     const paymentMode = conditions.paymentMode || "Postpaid";
     const paidDateForEveryMonth = conditions.paidDateForEveryMonth || 5;
-    const finalMaintenanceCharges = flat?.maintenanceCharges || 0;
+    const finalMaintenanceCharges = assignment.conditions?.maintenanceCharges ?? flat?.maintenanceCharges ?? 0;
 
     const tempTenantForPeriod = {
       conditions: {

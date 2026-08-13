@@ -839,7 +839,7 @@ const assignTenant = asyncHandler(async (req, res) => {
     }
 
     // ==============================
-    // 💰 Handle Rent Negotiation
+    // 💰 Handle Rent Negotiation & Maintenance Charges
     // ==============================
     console.log("Assign Tenant Body:", JSON.stringify(req.body, null, 2));
     console.log("Flat Rent Negotiable:", flat.rentNegotiable);
@@ -848,9 +848,15 @@ const assignTenant = asyncHandler(async (req, res) => {
     let finalSecurityDeposit = flat.securityDeposit;
     let finalMaintenanceCharges = flat.maintenanceCharges;
 
+    // Allow maintenance charges customization during assignment regardless of rentNegotiable setting
+    if (maintenanceCharges !== undefined && maintenanceCharges !== null) {
+      finalMaintenanceCharges = Number(maintenanceCharges);
+      flat.maintenanceCharges = finalMaintenanceCharges;
+    }
+
     if (flat.rentNegotiable) {
       console.log("Negotiation Active. Inputs:", { rentAmount, securityDeposit, maintenanceCharges });
-      // When negotiable, allow custom values for rent, security deposit, and maintenance
+      // When negotiable, allow custom values for rent and security deposit
       finalRentAmount = Number(rentAmount);
       flat.rent = finalRentAmount;
 
@@ -859,17 +865,10 @@ const assignTenant = asyncHandler(async (req, res) => {
         finalSecurityDeposit = Number(securityDeposit);
         flat.securityDeposit = finalSecurityDeposit;
       }
-
-      // Allow maintenance charges negotiation if provided
-      if (maintenanceCharges !== undefined && maintenanceCharges !== null) {
-        finalMaintenanceCharges = Number(maintenanceCharges);
-        flat.maintenanceCharges = finalMaintenanceCharges;
-      }
     } else {
-      // When not negotiable, use flat's fixed values
+      // When not negotiable, use flat's fixed values for rent and security deposit
       finalRentAmount = flat.rent;
       finalSecurityDeposit = flat.securityDeposit;
-      finalMaintenanceCharges = flat.maintenanceCharges;
     }
 
     // ==============================
