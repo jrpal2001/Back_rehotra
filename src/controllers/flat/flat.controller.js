@@ -809,7 +809,9 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         expenses: "",
         previousBalance: "",
         paymentMode: "",
+        paidDateForEveryMonth: 5,
         rentStartDate: "",
+        fastrentStartDate: "",
         rentEndDate: "",
         rentPeriodMonth: "",
         rentPeriodYear: "",
@@ -864,11 +866,14 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
       // 🗓️ Stable IST Date Parsing & Formatting
       const dueDateIST = formatDateCorrectlyIST(latestRent?.rentDueDate);
       const rentStartIST = formatDateCorrectlyIST(latestRent?.rentStartDate || effectiveAssignment?.conditions?.rentStartDate || tenantConditions.rentStartDate);
+      const fastRentStartIST = formatDateCorrectlyIST(effectiveAssignment?.conditions?.rentStartDate || tenantConditions.rentStartDate);
       const rentEndIST = formatDateCorrectlyIST(latestRent?.rentEndDate || effectiveAssignment?.conditions?.moveOutDate);
       const leaseStartIST = formatDateCorrectlyIST(effectiveTenant.leaseStart || effectiveAssignment?.leaseStart);
       const leaseEndIST = formatDateCorrectlyIST(effectiveTenant.leaseEnd || effectiveAssignment?.leaseEnd);
       const lastPaymentIST = formatDateCorrectlyIST(latestRent?.lastPaymentDate);
       const moveInIST = formatDateCorrectlyIST(effectiveAssignment?.conditions?.moveInDate || tenantConditions.moveInDate || effectiveTenant.leaseStart);
+      const paidDateForEveryMonth = effectiveAssignment?.conditions?.paidDateForEveryMonth ?? tenantConditions?.paidDateForEveryMonth ?? 5;
+      const fastrentStartDate = fastRentStartIST?.format("YYYY-MM-DD") || "";
 
       // Build comprehensive rent details
       const rentDetails = {
@@ -876,6 +881,8 @@ const getFlatDetailsWithHistory = asyncHandler(async (req, res) => {
         rentDueDate: dueDateIST?.format("YYYY-MM-DD") || "",
         rentDueDateFormatted: dueDateIST?.format("D MMM YYYY") || "",
         rentDueDay: effectiveAssignment?.rentDueDay || effectiveTenant.rentDueDay || "",
+        paidDateForEveryMonth,
+        fastrentStartDate,
         dueAmount: latestRent?.remainingBalance || "",
         // Security Deposit (Prioritize Assignment tracking)
         advanceAmount: effectiveAssignment?.securityDeposit?.totalDeposit || tenantConditions.securityDepositAmount || flat.securityDeposit || "",
