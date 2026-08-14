@@ -16,24 +16,26 @@ async function run() {
     console.log("✅ Connected to MongoDB");
 
     // ==========================================
-    // STEP 1: Find Rents with stored expenses > 0
+    // STEP 1: Reconcile Expenses per Rent Period
     // ==========================================
-    console.log("\n🔍 Step 1: Finding rents with stored expenses...");
-    const rentsWithExpenses = await Rent.find({
-      expenses: { $gt: 0 },
-      status: "Active"
-    });
-
-    console.log(`   Found ${rentsWithExpenses.length} active rents with expenses > 0.`);
+    console.log("\n🔍 Step 1: Reconciling expenses per rent period...");
+    const activeRents = await Rent.find({ status: "Active" }).sort({ rentStartDate: 1 });
+    console.log(`   Found ${activeRents.length} active rents to inspect.`);
 
     let cleanedRents = 0;
-    for (const rent of rentsWithExpenses) {
-      // Find actual expenses belonging to this specific assignment
+    for (const rent of activeRents) {
       let assignmentExpenseTotal = 0;
       if (rent.assignment) {
+        const rentStart = new Date(rent.rentStartDate);
+        const rentEnd = new Date(rent.rentEndDate);
+
         const matchingExpenses = await FlatExpense.find({
           assignment: rent.assignment,
           includeInRent: true,
+          $or: [
+            { addEveryMonth: true, expenseDate: { $lte: rentEnd } },
+            { addEveryMonth: false, expenseDate: { $gte: rentStart, $lte: rentEnd } }
+          ]
         }).lean();
 
         assignmentExpenseTotal = matchingExpenses.reduce((sum, item) => sum + (item.amount || 0), 0);
@@ -41,17 +43,16 @@ async function run() {
 
       if (rent.expenses !== assignmentExpenseTotal) {
         console.log(`\n   ⚠️ Misaligned expenses on Rent ID ${rent._id} (${rent.month} ${rent.year}):`);
-        console.log(`      Stored Expenses: ₹${rent.expenses} -> Actual Assignment Expenses: ₹${assignmentExpenseTotal}`);
+        console.log(`      Stored Expenses: ₹${rent.expenses} -> Expected Period Expenses: ₹${assignmentExpenseTotal}`);
 
-        const oldPayable = rent.totalPayable || 0;
-        const newPayable = (rent.baseRent || 0) + (rent.previousBalance || 0) + (rent.maintenanceCharges || 0) + assignmentExpenseTotal - (rent.discountAmount || 0);
+        const newPayable = (rent.baseRent || 0) + (rent.previousBalance || 0) + (rent.maintenanceCharges || 0) + assignmentExpenseTotal - (rent.discountAmount || 0) + (rent.lateFeeAmount || 0);
         const newRemaining = Math.max(0, newPayable - (rent.totalPaid || 0));
 
         let newStatus = rent.paymentStatus;
         if (newRemaining <= 0 && newPayable > 0) {
           newStatus = "Paid";
         } else if (newRemaining > 0 && newRemaining < newPayable) {
-          newStatus = "Partially Paid";
+          newStatus = rent.totalPaid > 0 ? "Partially Paid" : "Pending";
         } else if (newRemaining === newPayable) {
           newStatus = "Pending";
         }
@@ -67,7 +68,7 @@ async function run() {
       }
     }
 
-    console.log(`\n📊 Step 1 complete. Cleaned ${cleanedRents} misaligned rent records.`);
+    console.log(`\n📊 Step 1 complete. Reconciled ${cleanedRents} rent records.`);
 
     // ==========================================
     // STEP 2: Cascade previous balances for all assignments
@@ -91,7 +92,7 @@ async function run() {
           if (Math.abs((rentDoc.previousBalance || 0) - expectedPrev) > 0.1) {
             console.log(`   ⚠️ Mismatch on Rent ${rentDoc.month} ${rentDoc.year} (ID: ${rentDoc._id}): DB previousBalance ${rentDoc.previousBalance} -> expected ${expectedPrev}`);
 
-            const newTotalPayable = (rentDoc.baseRent || 0) + expectedPrev + (rentDoc.maintenanceCharges || 0) + (rentDoc.expenses || 0) - (rentDoc.discountAmount || 0);
+            const newTotalPayable = (rentDoc.baseRent || 0) + expectedPrev + (rentDoc.maintenanceCharges || 0) + (rentDoc.expenses || 0) - (rentDoc.discountAmount || 0) + (rentDoc.lateFeeAmount || 0);
             const newRemaining = Math.max(0, newTotalPayable - (rentDoc.totalPaid || 0));
 
             rentDoc.previousBalance = expectedPrev;

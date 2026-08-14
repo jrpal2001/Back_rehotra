@@ -2885,8 +2885,47 @@ const deleteFlatExpense = asyncHandler(async (req, res) => {
           0,
           (targetRent.expenses || 0) - removedAmount
         );
+        targetRent.totalPayable = (targetRent.baseRent || 0) + (targetRent.previousBalance || 0) + (targetRent.maintenanceCharges || 0) + targetRent.expenses - (targetRent.discountAmount || 0) + (targetRent.lateFeeAmount || 0);
+        targetRent.remainingBalance = Math.max(0, targetRent.totalPayable - (targetRent.totalPaid || 0));
+
+        let newStatus = targetRent.paymentStatus;
+        if (targetRent.remainingBalance <= 0 && targetRent.totalPayable > 0) {
+          newStatus = "Paid";
+        } else if (targetRent.remainingBalance > 0 && targetRent.remainingBalance < targetRent.totalPayable) {
+          newStatus = targetRent.totalPaid > 0 ? "Partially Paid" : "Pending";
+        } else if (targetRent.remainingBalance === targetRent.totalPayable) {
+          newStatus = "Pending";
+        }
+        targetRent.paymentStatus = newStatus;
 
         await targetRent.save();
+
+        // ✅ CASCADE: Recalculate subsequent rents for this assignment
+        const subsequentRentQuery = {
+          status: "Active",
+          rentStartDate: { $gt: targetRent.rentStartDate },
+        };
+        if (expense.assignment) {
+          subsequentRentQuery.assignment = expense.assignment;
+        } else {
+          subsequentRentQuery.flat = expense.flat;
+          subsequentRentQuery.tenant = expense.tenant;
+        }
+
+        const subsequentRents = await Rent.find(subsequentRentQuery).sort({ rentStartDate: 1 });
+        let prevRemaining = Math.max(0, (targetRent.totalPayable || 0) - (targetRent.totalPaid || 0));
+        if (targetRent.carryForwardBalance > 0) {
+          prevRemaining = -(targetRent.carryForwardBalance);
+        }
+
+        for (const futureRent of subsequentRents) {
+          futureRent.previousBalance = prevRemaining;
+          futureRent.totalPayable = (futureRent.baseRent || 0) + prevRemaining + (futureRent.maintenanceCharges || 0) + (futureRent.expenses || 0) - (futureRent.discountAmount || 0) + (futureRent.lateFeeAmount || 0);
+          futureRent.remainingBalance = Math.max(0, futureRent.totalPayable - (futureRent.totalPaid || 0));
+          await futureRent.save();
+          prevRemaining = Math.max(0, (futureRent.totalPayable || 0) - (futureRent.totalPaid || 0));
+          if (futureRent.carryForwardBalance > 0) prevRemaining = -(futureRent.carryForwardBalance);
+        }
       }
     }
 
