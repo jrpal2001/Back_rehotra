@@ -275,9 +275,11 @@ const tenantProfile = asyncHandler(async (req, res) => {
 
     // 🛠️ SELF-HEALING: Reconcile rent's previousBalance and remainingBalance if inconsistent
     if (latestActiveRent) {
+      const activeAssignmentIdForHealing = assignmentDoc?._id || latestActiveRent.assignment;
       const prevRentsForHealing = await Rent.find({
         tenant: tenant._id,
         flat: latestActiveRent.flat?._id || latestActiveRent.flat,
+        ...(activeAssignmentIdForHealing && { assignment: activeAssignmentIdForHealing }),
         status: "Active",
         rentStartDate: { $lt: latestActiveRent.rentStartDate },
       }).sort({ rentStartDate: 1 });
