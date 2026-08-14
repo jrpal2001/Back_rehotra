@@ -10,6 +10,7 @@ import FlatModel from "../../models/Flat.model.js";
 import BuildingModel from "../../models/Building.model.js";
 import Rent from "../../models/rent.model.js";
 import moment from "moment-timezone";
+import { formatDateCorrectlyIST } from "../../utils/dateUtils.js";
 import { makePeriod, getReportPeriod } from "../rent.controller.js";
 import { deleteObject, deleteObjectByUrl } from "../../utils/Aws/deletObject.js";
 import {
@@ -1771,6 +1772,8 @@ const getAssignmentConditionsHistory = asyncHandler(async (req, res) => {
     }
 
     // 1️⃣ Current Live Conditions
+    const fastrentStartDate = formatDateCorrectlyIST(assignment.conditions?.rentStartDate)?.format("YYYY-MM-DD") || (assignment.conditions?.rentStartDate ? moment(assignment.conditions.rentStartDate).tz(tz).format("YYYY-MM-DD") : null);
+
     const currentConditions = {
       rentAmount: assignment.rentAmount,
       leaseStart: toIST(assignment.leaseStart),
@@ -1782,6 +1785,7 @@ const getAssignmentConditionsHistory = asyncHandler(async (req, res) => {
         moveInDate: toIST(assignment.conditions.moveInDate),
         moveOutDate: toIST(assignment.conditions.moveOutDate),
         rentStartDate: toIST(assignment.conditions.rentStartDate),
+        fastrentStartDate,
         securityDepositDate: toIST(assignment.conditions.securityDepositDate),
         lastIncreaseDate: toIST(assignment.conditions.lastIncreaseDate),
       } : null,
