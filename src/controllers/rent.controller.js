@@ -475,6 +475,8 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     sourceLeaseStart = assignment?.leaseStart || tenant.leaseStart;
   }
 
+  const targetAssignmentId = assignment?._id || assignmentId || null;
+
   // Create a pseudo-tenant object for makePeriod to read conditions
   const tenantForPeriod = {
     conditions: sourceConditions,
@@ -642,8 +644,6 @@ export async function ensureCurrentRent(tenantId, baseDate = new Date(), assignm
     // ✅ Calculate expenses (Recurring + One-time for this period)
     // CRITICAL FIX: Only include expenses created AFTER the current assignment's first ACTIVE rent
     // We detect assignment start from the earliest Active rent.createdAt for this tenant+flat.
-    const targetAssignmentId = assignment?._id || assignmentId || null;
-
     const activeRentsForFlat = await Rent.find({
       tenant: tenant._id,
       flat: sourceFlatId, // 🆕 FIX: Use assignment's flat
