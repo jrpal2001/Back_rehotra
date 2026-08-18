@@ -1730,7 +1730,6 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     }
 
     // ✅ Create roommate Assignment
-    // ✅ Create roommate Assignment
     const roommateAssignment = await Assignment.create({
       tenant: tenant._id,
       flat: flat._id,
@@ -1742,7 +1741,7 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       tenantType: "Roommate",
       isFinancialOwner: false,
       primaryAssignment: primaryAssignment._id,
-      status: "Pending Acceptance", // 🆕 Requires roommate acceptance
+      status: "Active", // Direct active assignment
       rentAmount: 0,
       leaseStart: primaryAssignment.leaseStart,
       leaseEnd: primaryAssignment.leaseEnd,
@@ -1752,12 +1751,12 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       foodPreference: tenant.foodPreference || "No Preference",
     });
 
-    // ✅ Update tenant deprecated fields (but NOT activation)
+    // ✅ Update tenant deprecated fields and mark active
     tenant.building = building._id;
     tenant.flat = flatId;
     // tenant.owner = flat.owner; // Keep original creator/owner as-is (do not switch)
     tenant.manager = flat.manager || null;
-    tenant.isActiveTenant = false; // 🆕 Wait for acceptance
+    tenant.isActiveTenant = true; // Directly active
     tenant.tenantType = "Roommate";
     await tenant.save();
 
@@ -1779,11 +1778,11 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
     // ✅ Update building stats
     await building.updateFlatStats();
 
-    // 📱 Notify roommate for acceptance
+    // 📱 Notify roommate about direct assignment
     try {
       const { Owner } = await import("../models/users/Owner.model.js");
       const ownerDoc = await Owner.findById(flat.owner).select("fullName").lean();
-      await notifyAssignmentPending(tenant._id, {
+      await notifyTenantAssignedDirectly(tenant._id, {
         flatNumber: flat.flatNumber,
         buildingName: building.buildingName,
         ownerName: ownerDoc?.fullName || "Owner",
@@ -1796,11 +1795,11 @@ const addBachelorToSharedFlat = asyncHandler(async (req, res) => {
       ApiResponse.success(
         {
           assignmentId: roommateAssignment._id,
-          status: "Pending Acceptance",
+          status: "Active",
           tenantName: tenant.fullName,
           flatNumber: flat.flatNumber
         },
-        "Roommate invitation sent successfully. Waiting for tenant acceptance."
+        "Bachelor tenant assigned successfully to shared flat."
       )
     );
   } catch (error) {
