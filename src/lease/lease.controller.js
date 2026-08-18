@@ -105,7 +105,9 @@ export const createLease = asyncHandler(async (req, res) => {
  * Upload or update the agreement document for a lease agreement.
  */
 export const updateLeaseAgreementDocument = asyncHandler(async (req, res) => {
+  const { deleteDocument, removeDocument } = req.body || {};
   let agreementUrl = "";
+
   if (req.s3Uploads && req.s3Uploads.agreementDocument) {
     if (Array.isArray(req.s3Uploads.agreementDocument)) {
       agreementUrl = req.s3Uploads.agreementDocument[0].url;
@@ -114,8 +116,15 @@ export const updateLeaseAgreementDocument = asyncHandler(async (req, res) => {
     }
   }
 
-  if (!agreementUrl) {
-    throw new ApiError(400, "Agreement file (agreementDocument) is required.");
+  const isDelete =
+    deleteDocument === "true" ||
+    deleteDocument === true ||
+    removeDocument === "true" ||
+    removeDocument === true ||
+    req.body?.agreementDocument === "";
+
+  if (!agreementUrl && !isDelete) {
+    throw new ApiError(400, "Agreement file (agreementDocument) or delete parameter is required.");
   }
 
   const result = await leaseService.updateLeaseAgreementDocument({
@@ -123,10 +132,16 @@ export const updateLeaseAgreementDocument = asyncHandler(async (req, res) => {
     user: req.user,
     userType: req.userType,
     agreementUrl,
+    isDelete,
   });
 
   return res.status(200).json(
-    ApiResponse.success(result, "Lease agreement document updated successfully.")
+    ApiResponse.success(
+      result,
+      isDelete
+        ? "Lease agreement document deleted successfully."
+        : "Lease agreement document updated successfully."
+    )
   );
 });
 

@@ -1584,10 +1584,38 @@ const getTenantRequests = asyncHandler(async (req, res) => {
 const uploadAgreement = asyncHandler(async (req, res) => {
   try {
     const { assignmentId } = req.params;
+    const { deleteDocument, removeAgreement } = req.body || {};
 
     const assignment = await Assignment.findById(assignmentId);
     if (!assignment) {
       return res.status(404).json(ApiResponse.error("Assignment not found"));
+    }
+
+    // Initialize conditions object if it doesn't exist
+    if (!assignment.conditions) {
+      assignment.conditions = {};
+    }
+
+    const isDelete =
+      deleteDocument === "true" ||
+      deleteDocument === true ||
+      removeAgreement === "true" ||
+      removeAgreement === true ||
+      req.body?.agreement === "";
+
+    // 🗑️ Handle document deletion if requested
+    if (isDelete) {
+      if (assignment.conditions.agreement) {
+        await deleteObjectByUrl(assignment.conditions.agreement);
+        assignment.conditions.agreement = "";
+        await assignment.save();
+      }
+      return res.status(200).json(
+        ApiResponse.success(
+          { assignmentId: assignment._id, agreement: "" },
+          "Agreement document deleted successfully"
+        )
+      );
     }
 
     // Get the uploaded file URL from req.s3Uploads
@@ -1604,11 +1632,6 @@ const uploadAgreement = asyncHandler(async (req, res) => {
 
     if (!agreementUrl) {
       return res.status(400).json(ApiResponse.error("Agreement file is required"));
-    }
-
-    // Initialize conditions object if it doesn't exist
-    if (!assignment.conditions) {
-      assignment.conditions = {};
     }
 
     // 🗑️ Delete the old agreement from S3 if it exists

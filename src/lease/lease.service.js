@@ -429,13 +429,22 @@ const rejectLease = async ({ leaseId, user }) => {
 /**
  * 🔄 Update or upload agreement document for a lease
  */
-const updateLeaseAgreementDocument = async ({ leaseId, user, userType, agreementUrl }) => {
+const updateLeaseAgreementDocument = async ({ leaseId, user, userType, agreementUrl, isDelete }) => {
   const roleKey = String(userType || user?.role || "").toLowerCase();
   const lease = await leaseRepository.findLeaseById(leaseId);
   if (!lease) throw new ApiError(404, "Lease agreement not found.");
 
   const flat = await leaseRepository.findFlatById(lease.flat);
   await ensureOwnerOrManagerAccess({ flat, user, roleKey });
+
+  if (isDelete) {
+    if (lease.agreementDocument) {
+      await deleteObjectByUrl(lease.agreementDocument);
+      lease.agreementDocument = "";
+      await lease.save();
+    }
+    return lease;
+  }
 
   // 🗑️ Delete old S3 document if it exists
   if (lease.agreementDocument) {
