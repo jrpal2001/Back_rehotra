@@ -1,5 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
+import swaggerUi from 'swagger-ui-express';
+import swaggerSpec from './config/swagger.js';
 import corsMiddleware from './utils/cors.js';     // ✅ CORS setup
 import ApiError from './utils/ApiError.js';        // ✅ Custom error handler class
 import apiRoutes from './routes/routes.js';         // ✅ Import main API router
@@ -14,6 +16,18 @@ const app = express();
 app.use(corsMiddleware); // Enable CORS
 app.use(express.json({ limit: '50mb' })); // Parse JSON bodies
 app.use(express.urlencoded({ extended: true, limit: '50mb' })); // Parse URL-encoded bodies
+
+// ✅ 1. Swagger Interactive API Documentation UI
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+  explorer: true,
+  customSiteTitle: 'Rehotra Backend API Documentation',
+}));
+
+// ✅ 2. Raw OpenAPI JSON specification (for Postman / Swagger import)
+app.get('/api-docs.json', (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.send(swaggerSpec);
+});
 
 // ✅ Health check route
 app.get('/test', (req, res) => {
